@@ -4,6 +4,7 @@ import {
   HIGH_DENSITY_THRESHOLD,
   buildLiveChallengeSeriesIndex,
   computeStarfieldLayout,
+  estimateTextWidth,
   mergeStarfieldChallenges,
   resolveChallengeSeries,
   resolveStarLabels,
@@ -102,6 +103,15 @@ test('[starfield] extracted geometry helpers retain bounds and density tiers', (
   assert.deepEqual(nebulaCentersForCount([{ id: 'solo' }]).get('solo'), { x: 520, y: 338 });
 });
 
+function assertDisjoint(boxes) {
+  for (const [i, a] of boxes.entries()) {
+    for (const b of boxes.slice(i + 1)) {
+      assert.ok(a.maxX <= b.minX || b.maxX <= a.minX || a.maxY <= b.minY || b.maxY <= a.minY,
+        `overlapping boxes ${JSON.stringify(a)} and ${JSON.stringify(b)}`);
+    }
+  }
+}
+
 test('[starfield] liveMemberships classifies newer competition periods out of Other and triggers >=13 high-density sub-clusters with zero label overlap', () => {
   assert.equal(HIGH_DENSITY_THRESHOLD, 13);
   assert.deepEqual([0.72, 1.05, 1.45].map((z) => semanticZoomLevel(z, true)), [0, 1, 2]);
@@ -144,15 +154,210 @@ test('[starfield] liveMemberships classifies newer competition periods out of Ot
     z: 1.45, camX: layout.worldW / 2, camY: layout.worldH / 2,
     worldW: layout.worldW, worldH: layout.worldH,
     focusedKey: layout.stars[0].key, highDensityIds,
+    obstacles: layout.nebulae.map((nb) => nb.pill),
   }).values()];
-  for (let i = 0; i < placed.length; i++) {
-    for (let j = i + 1; j < placed.length; j++) {
-      const a = placed[i].box;
-      const b = placed[j].box;
-      const overlaps = a.minX < b.maxX && a.maxX > b.minX && a.minY < b.maxY && a.maxY > b.minY;
-      assert.equal(overlaps, false, `labels "${placed[i].text}" and "${placed[j].text}" must not overlap`);
-    }
+  assert.ok(placed.length > 1);
+  assertDisjoint([layout.nebulae[0].pill, ...placed.map((label) => label.box)]);
+});
+
+test('[starfield] stacked competition pills stay on canvas and disjoint when several series share one star', () => {
+  const competitions = Array.from({ length: 15 }, (_, i) => 'series-' + i);
+  const groups = [{ key: 'shared', challenge: { id: 'shared', title: 'AI 文献阅读 Group', competitions } }];
+  const { nebulae, stars, worldW, worldH } = computeStarfieldLayout(groups, () => ({ pillW: 280 }));
+  const obstacles = nebulae.map((nb) => nb.pill);
+  assert.equal(obstacles.length, competitions.length);
+  assert.ok(obstacles.every((box) => box.minX >= 0 && box.maxX <= worldW && box.minY >= 0 && box.maxY <= worldH));
+  const label = resolveStarLabels(stars, { obstacles, focusedKey: 'shared' }).get('shared');
+  assertDisjoint([...obstacles, label.box]);
+});
+
+test('[starfield] fixed pills, callouts and captions block every star label placement, including priority fallbacks', () => {
+  const star = { key: 'a', x: 400, y: 300, nebulae: ['weekly'], group: { challenge: { title: 'Star' } } };
+  const pill = { minX: 310, maxX: 490, minY: 253, maxY: 286 };
+  const callout = { minX: 340, maxX: 460, minY: 314, maxY: 348 };
+  const track = { minX: 420, maxX: 490, minY: 290, maxY: 310 };
+  const obstacles = Object.freeze([pill, callout, track]);
+  const below = resolveStarLabels([star], { obstacles: [pill], scoreOf: () => '80 / 90' }).get(star.key);
+  assert.equal(below.placement, 'below');
+  assert.ok(below.score.box.minY >= below.box.maxY + 3);
+  assertDisjoint([pill, below.box, below.score.box]);
+  const right = resolveStarLabels([star], { obstacles: [pill, callout] }).get(star.key);
+  assert.equal(right.placement, 'right');
+  assertDisjoint([pill, callout, right.box]);
+  const left = resolveStarLabels([star], { obstacles, focusedKey: star.key, scoreOf: () => '80 / 90' }).get(star.key);
+  assert.equal(left.placement, 'left');
+  assertDisjoint([...obstacles, left.box]);
+  assert.equal(left.score, undefined, 'the score would overlap the callout');
+
+  const dim = { ...star, group: { ...star.group, unlit: true } };
+  const dimTitle = resolveStarLabels([dim], { z: 1.5, obstacles, hoveredKey: dim.key }).get(dim.key);
+  assert.equal(dimTitle.placement, 'left');
+  assertDisjoint([...obstacles, dimTitle.box]);
+  const blocked = [{ minX: 200, maxX: 600, minY: 150, maxY: 450 }];
+  for (const target of [star, dim]) {
+    assert.equal(resolveStarLabels([target], { focusedKey: target.key, obstacles: blocked }).size, 0);
   }
+});
+
+test('[starfield] both lines of adjacent period callouts clear the outermost star ring, pills and siblings', () => {
+  const groups = Array.from({ length: 16 }, (_, i) => ({ key: `week-${i}`, challenge: { id: `week-${i}` } }));
+  const periods = groups.map(({ key }, i) => ({
+    slug: String(i), labelZh: `第 ${i} 期`, labelEn: `Weekly challenge ${i}`, challengeIds: [key],
+  }));
+  const layout = computeStarfieldLayout(groups, {
+    liveMemberships: { 'bohr-product': { periods } },
+    localize: (_, en) => en,
+  });
+  const [nb] = layout.nebulae;
+  assert.equal(nb.subClusters.length, periods.length);
+  assertDisjoint([nb.pill, ...nb.subClusters.map((sc) => sc.callout)]);
+  for (const sc of nb.subClusters) {
+    const top = Math.min(...sc.stars.map((star) => star.y));
+    assert.ok(sc.calloutY + 14 + 5 < top - 24, `${sc.id} metadata clears the enlarged ring`);
+    assert.ok(sc.callout.minY <= sc.calloutY - 12.5 && sc.callout.maxY >= sc.calloutY + 14);
+    assert.ok(sc.callout.maxX - sc.callout.minX >= estimateTextWidth(sc.calloutTitle, 12.5));
+    assert.match(sc.calloutTitle, /^Weekly challenge /);
+  }
+});
+
+test('[starfield] a crowded period layer preserves the running title and keeps callouts on canvas', () => {
+  const groups = Array.from({ length: 80 }, (_, i) => ({
+    key: `t${i}`, challenge: { id: `t${i}`, title: `图形星域挑战 ${i}` },
+    rows: i === 0 ? [{ state: 'running' }] : [],
+  }));
+  const periods = groups.map(({ key }, i) => ({ slug: String(i), labelZh: `第 ${i} 期 赛题专场`, challengeIds: [key] }));
+  const { nebulae: [nb], stars, worldW, worldH } = computeStarfieldLayout(groups, {
+    liveMemberships: { 'bohr-product': { periods } },
+  });
+  const obstacles = [nb.pill, ...nb.subClusters.map((sc) => sc.callout)];
+  assert.equal(obstacles.length, periods.length + 1);
+  assert.ok(obstacles.every((box) => box.minY >= 0 && box.minX >= 0 && box.maxX <= worldW && box.maxY <= worldH));
+  const titles = resolveStarLabels(stars, {
+    z: 1.05, camX: worldW / 2, camY: worldH / 2, worldW, worldH,
+    highDensityIds: new Set([nb.id]), obstacles,
+  });
+  assert.deepEqual([...titles.keys()], ['t0']);
+  assertDisjoint([...obstacles, titles.get('t0').box]);
+});
+
+test('[starfield] zoom eligibility respects exact boundaries, density, selection and priority', () => {
+  const stars = ['done', 'running', 'hover', 'focus', 'error', 'sparse', 'unlit'].map((key, i) => ({
+    key, x: 220 + i * 100, y: 300, status: key,
+    nebulae: [i < 5 ? 'dense' : 'small'], group: { challenge: { id: key }, unlit: key === 'unlit' },
+  }));
+  const labels = (z, activeNebulaId) => [...resolveStarLabels(stars, {
+    z, highDensityIds: new Set(['dense']), focusedKey: 'focus', hoveredKey: 'hover', activeNebulaId,
+  }).keys()].sort();
+  const priority = ['focus', 'hover', 'running'];
+  assert.deepEqual(labels(0.899, 'small'), priority);
+  assert.deepEqual(labels(0.90, 'dense'), [...priority, 'sparse']);
+  assert.deepEqual(labels(1.05, 'small'), [...priority, 'sparse', 'unlit']);
+  assert.deepEqual(labels(1.349, 'dense'), [...priority, 'sparse']);
+  assert.deepEqual(labels(1.35, 'dense'), stars.map((star) => star.key).sort());
+  assert.deepEqual([0.899, 0.90, 1.349, 1.35].map((z) => semanticZoomLevel(z, true)), [0, 1, 1, 2]);
+});
+
+test('[starfield] slider hands off from periods to dense titles without overlapping visible SVG labels', async (t) => {
+  const ids = Array.from({ length: 15 }, (_, i) => `weekly-${i}`);
+  const periods = [
+    { slug: '1', labelZh: '第一期', challengeIds: ids.slice(0, 13) },
+    { slug: '2', labelZh: '第二期', challengeIds: ids.slice(13) },
+  ];
+  const f = await submitFixture(t, {
+    account: null,
+    platformBase: railBase,
+    query: async ({ action }) => action === 'atlas_schedules'
+      ? { ok: true, memberships: { 'bohr-product': { periods } } }
+      : { ok: true },
+  });
+  f.find(f.renderElement(f.page), (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+  const view = f.component(f.renderElement(f.page), 'StarfieldView');
+  const workspaceTasks = ids.map((id, i) => ({
+    childId: id, state: i === 0 ? 'running' : 'ended', challenge: { id, title: `Task ${i}`, baseUrl: railBase },
+  }));
+  const mounted = renderWithEffects(f, view, (node) => f.renderElement(node, { workspaceTasks }));
+  t.after(() => mounted.unmount());
+  let tree = mounted.update();
+  await settle();
+  tree = mounted.update();
+  const zoom = (value) => {
+    f.find(tree, (n) => n.props?.className === 'pg-starfield-zoom-slider').props.onChange({ target: { value } });
+    tree = mounted.update();
+  };
+  const star = (i) => f.find(tree, (n) => n.props?.['data-challenge-id'] === ids[i]);
+  const titles = () => findAll(tree, (n) => n.props?.className?.includes('pg-star-label'));
+  const callouts = () => findAll(tree, (n) => n.props?.['data-subcluster-callout']);
+  const captions = () => findAll(tree, (n) => n.props?.['data-track-caption']);
+  const level = () => f.find(tree, (n) => n.props?.['data-starfield']).props['data-semantic-level'];
+  const assertClear = () => {
+    const pill = f.find(tree, (n) => n.props?.className === 'pg-nebula-pill-hit').props;
+    const boxes = [{
+      minX: Number(pill.x), maxX: Number(pill.x) + Number(pill.width),
+      minY: Number(pill.y), maxY: Number(pill.y) + Number(pill.height),
+    }];
+    for (const node of [...titles(), ...captions(), ...findAll(tree, (n) => n.props?.className?.includes('pg-star-sub'))]) {
+      const { x, y, fontSize = 10 } = node.props;
+      const half = estimateTextWidth(text(node), fontSize) / 2;
+      boxes.push({ minX: x - half, maxX: Number(x) + half, minY: y - fontSize, maxY: Number(y) + 4 });
+    }
+    for (const callout of callouts()) {
+      const [title, meta] = findAll(callout, (n) => n.type === 'text');
+      const { x, y } = title.props;
+      const half = Math.max(estimateTextWidth(text(title), 12.5), estimateTextWidth(text(meta), 10)) / 2;
+      boxes.push({ minX: x - half, maxX: Number(x) + half, minY: y - 14, maxY: Number(meta.props.y) + 5 });
+    }
+    assertDisjoint(boxes);
+  };
+
+  zoom(0.899);
+  assert.equal(level(), 0);
+  assert.equal(callouts().length, 0);
+  assert.deepEqual(titles().map(text), ['Task 0']);
+  assert.equal(findAll(tree, (n) => n.props?.['data-star']).length, ids.length);
+  assert.ok(f.find(star(1), (n) => n.type === 'circle' && n.props.fill === 'var(--pg-star-card-bg)' && Number(n.props.opacity) > 0));
+  star(13).props.onMouseEnter();
+  tree = mounted.update();
+  assert.deepEqual(titles().map(text), ['Task 0', 'Task 13']);
+  assert.ok(f.find(tree, (n) => n.props?.className === 'pg-star-hover-pill'));
+  star(13).props.onMouseLeave();
+  zoom(0.90);
+  assert.equal(level(), 1);
+  assert.equal(callouts().length, 2);
+  zoom(1.05);
+  f.find(tree, (n) => n.props?.['data-nebula'] === 'bohr-product').props.onClick();
+  tree = mounted.update();
+  assert.equal(callouts().length, 2);
+  assert.equal(captions().length, 0);
+  assert.deepEqual(titles().map(text), ['Task 0'], 'selecting a dense nebula does not reveal its titles');
+  star(13).props.onClick();
+  star(14).props.onMouseEnter();
+  tree = mounted.update();
+  assert.deepEqual(titles().map(text), ['Task 0', 'Task 13', 'Task 14']);
+  assertClear();
+
+  star(14).props.onMouseLeave();
+  zoom(1.32);
+  assert.equal(callouts().length, 2);
+  assert.ok(callouts().every((n) => Number(n.props.style.opacity) > 0 && Number(n.props.style.opacity) < 1));
+  assert.deepEqual(titles().map(text), ['Task 0', 'Task 13']);
+  callouts()[1].props.onMouseEnter();
+  zoom(1.35);
+  assert.equal(level(), 2);
+  assert.equal(callouts().length, 0);
+  zoom(1.38);
+  assert.ok(titles().some((n) => Number(n.props.style.opacity) > 0 && Number(n.props.style.opacity) < 1));
+  zoom(1.50);
+  assert.equal(callouts().length, 0);
+  assert.equal(captions().length, 2);
+  assert.ok(titles().length >= 8, 'ordinary dense challenge titles have space at L2');
+  assert.ok(titles().every((n) => Number(n.props.style.opacity) === 1));
+  assert.equal(Number(star(0).props.style.opacity), 1, 'a hidden period cannot keep sibling stars dimmed');
+  assert.ok(f.find(tree, (n) => n.props?.className === 'pg-starfield-breadcrumb'));
+  assertClear();
+  zoom(1.05);
+  assert.deepEqual(titles().map(text), ['Task 0', 'Task 13']);
+  assert.equal(callouts().length, 2);
+  assertClear();
 });
 
 test('[starfield] mergeStarfieldChallenges merges account-wide submissions with local workspace tasks and respects workspace-only scope', () => {
