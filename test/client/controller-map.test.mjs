@@ -1853,4 +1853,29 @@ test('[A2][A5][B5] collaboration map CSS has no invalid light-dark() values, Wor
   mounted.update();
   tree = mounted.update();
   assert.equal(panel.f.find(tree, (n) => n.props?.className === 'pg-collaboration-canvas').props['data-dragging'], undefined);
+
+  // Floating zoom reset pill lives inside .pg-collaboration-stage (canvas corner), not .pg-collaboration-toolbar.
+  isActive = true;
+  tree = mounted.update();
+  const initialToolbar = panel.f.find(tree, (n) => n.props?.className === 'pg-collaboration-toolbar');
+  const initialStage = panel.f.find(tree, (n) => n.props?.className === 'pg-collaboration-stage');
+  assert.equal(findAll(initialToolbar, (n) => n.props?.['data-action'] === 'reset-map-view').length, 0);
+  const draggedResetBtn = panel.f.find(initialStage, (n) => n.props?.['data-action'] === 'reset-map-view');
+  assert.equal(draggedResetBtn.props.className, 'pg-collaboration-zoom-reset');
+  draggedResetBtn.props.onClick();
+  tree = mounted.update();
+  assert.equal(findAll(tree, (n) => n.props?.['data-action'] === 'reset-map-view').length, 0);
+  const wheelListeners = [...(elListeners.get('wheel') ?? [])];
+  assert.ok(wheelListeners.length > 0);
+  wheelListeners.forEach((fn) => fn({ deltaY: 120, clientX: 200, clientY: 150, preventDefault: () => {} }));
+  tree = mounted.update();
+  const toolbarNode = panel.f.find(tree, (n) => n.props?.className === 'pg-collaboration-toolbar');
+  const stageNode = panel.f.find(tree, (n) => n.props?.className === 'pg-collaboration-stage');
+  assert.equal(findAll(toolbarNode, (n) => n.props?.['data-action'] === 'reset-map-view').length, 0);
+  const resetBtn = panel.f.find(stageNode, (n) => n.props?.['data-action'] === 'reset-map-view');
+  assert.equal(resetBtn.props.className, 'pg-collaboration-zoom-reset');
+  assert.match(text(resetBtn), /\d+% · (复位|Reset)/);
+  resetBtn.props.onClick();
+  tree = mounted.update();
+  assert.equal(findAll(tree, (n) => n.props?.['data-action'] === 'reset-map-view').length, 0);
 });
