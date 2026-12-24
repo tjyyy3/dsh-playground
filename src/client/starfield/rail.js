@@ -310,7 +310,8 @@ export function StarfieldInspectorRail({
           h('span', { className: 'pg-sf-score-text' },
             Number.isFinite(m.bestScore) ? formatNum(m.bestScore, 2) : '—',
             Number.isFinite(m.sota) ? h('small', null, ` / ${formatNum(m.sota, 1)}`) : null),
-          hasRatio ? h('span', { className: 'pg-sf-bar' }, h('span', { className: 'pg-sf-bar-fill', style: { width: `${pct.toFixed(0)}%` } })) : null));
+          hasRatio ? h('span', { className: 'pg-sf-bar', title: msg(`最佳分占 SOTA ${pct.toFixed(0)}%`, `Best score is ${pct.toFixed(0)}% of SOTA`) },
+            h('span', { className: 'pg-sf-bar-fill', style: { width: `${pct.toFixed(0)}%` } })) : null));
       }),
       !filteredLit.length && showSearch ? h('p', { className: 'pg-note', style: { margin: '6px 0' } }, msg('没有匹配的赛题。', 'No matching challenges.')) : null),
     unlitStars.length ? h('div', { className: 'pg-sf-list' },
