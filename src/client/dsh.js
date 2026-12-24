@@ -7,6 +7,7 @@ import { createReleaseChecks } from './settings/release-checks.js';
 import { locales } from './shared/locale.js';
 import { ControllerPanel, ControllerSession, ControllerSessionContent, TRAJECTORY_VIEW_ID } from './controller/index.js';
 import { ControllerStarterDock, ControllerStarterPreview } from './controller/starters.js';
+import { AuthoringSession, AuthoringSessionContent } from './authoring/session.js';
 import { AuthoringStarterDock } from './authoring/starters.js';
 import { PlaygroundWorkbench } from './workbench.js';
 import { TaskStartOverlay } from './tasks/start.js';
@@ -51,9 +52,10 @@ const plugin = {
     const controllerSelection = { workspaceId: '', sessionId: '' };
     const controllerDrafts = new Map();
     const appliedStarters = new WeakMap();
-    function activeComposer(binding, sessionId) {
-      return binding && binding.sessionId === sessionId && ctx.sessions.binding(sessionId) === binding
-        && ctx.sessions.list.getSnapshot().byId[sessionId]?.retainedBy.mainView > 0;
+    function activeComposer(binding, sessionId, authoring = false) {
+      if (!binding || binding.sessionId !== sessionId || ctx.sessions.binding(sessionId) !== binding) return false;
+      const retained = ctx.sessions.list.getSnapshot().byId[sessionId]?.retainedBy;
+      return retained?.mainView > 0 || authoring && retained?.playgroundAuthoring > 0;
     }
     ctx.effect(() => () => { for (const release of controllerDrafts.values()) release(); });
     function retainControllerDraft(sessionId) {
@@ -125,6 +127,7 @@ const plugin = {
       controllerSelection, controllerTaskChanges, retainControllerDraft, credentialChanges,
       diagnostics: createDiagnostics(),
       authoringMemory: { workspaceId: '', workspaces: new Map() },
+      retainAuthoringSession: (sessionId) => ctx.sessions.retain(sessionId, { source: 'playgroundAuthoring' }),
       pickAuthorDirectory: () => ctx.uiWorkspace.pickDirectory(),
       authoring: (input, signal) => requestHost('authoring', input, signal),
       noticeMemory: { state: createSnapshotStore(null) },
@@ -238,16 +241,28 @@ const plugin = {
     ctx.slots.inject('main', () => ctx.slots.register({
       name: 'main', key: 'playground', locale: 'playground',
       inject: () => ({ ...actions, hooks: { controllerTarget, ...(panelInfo && { panelInfo }) } }),
-      children: { 'playground.controller.session': { kind: 'single', scope: 'session-maybe' }, 'playground.library': { kind: 'single', scope: 'root' } },
+      children: {
+        'playground.controller.session': { kind: 'single', scope: 'session-maybe' },
+        'playground.authoring.session': { kind: 'single', scope: 'session-maybe' },
+        'playground.library': { kind: 'single', scope: 'root' },
+      },
     }, ControllerPanel));
     ctx.slots.inject('playground.library', () => ctx.slots.register({ name: 'playground.library', locale: 'playground', inject: () => actions }, PlaygroundWorkbench));
     ctx.slots.inject('playground.controller.session', () => ctx.slots.register({
       name: 'playground.controller.session', children: { 'playground.controller.content': { kind: 'single', scope: 'session' } },
     }, ControllerSession));
-    ctx.slots.inject('conversation.view', () => ctx.slots.inject('playground.controller.content', () => {
+    ctx.slots.inject('playground.authoring.session', () => ctx.slots.register({
+      name: 'playground.authoring.session', children: { 'playground.authoring.content': { kind: 'single', scope: 'session' } },
+    }, AuthoringSession));
+    function conversationStore() {
       // Its owner has registered the shared Session store by the time it declares conversation.view.
       const store = ctx.slots.entries('conversation.session').find((entry) => entry.children?.['conversation.view'])?.store;
-      return ctx.slots.register({ name: 'playground.controller.content', store: typeof store === 'object' ? store : undefined,
+      return typeof store === 'object' ? store : undefined;
+    }
+    ctx.slots.inject('conversation.view', () => ctx.slots.inject('playground.authoring.content', () =>
+      ctx.slots.register({ name: 'playground.authoring.content', store: conversationStore() }, AuthoringSessionContent)));
+    ctx.slots.inject('conversation.view', () => ctx.slots.inject('playground.controller.content', () => {
+      return ctx.slots.register({ name: 'playground.controller.content', store: conversationStore(),
         inject: (sessionId) => {
           const binding = ctx.sessions?.binding?.(sessionId);
           return {
@@ -301,7 +316,7 @@ const plugin = {
         const binding = ctx.sessions.binding?.(sessionId);
         return {
           initializeDraft(expectedId, prompt) {
-            if (expectedId !== sessionId || !activeComposer(binding, sessionId)) return 'stale';
+            if (expectedId !== sessionId || !activeComposer(binding, sessionId, true)) return 'stale';
             const input = ctx.get?.('conversation')?.input;
             try {
               const result = input?.requestDraftInitialization?.(binding, { prompt, whenDraftExists: 'append' });

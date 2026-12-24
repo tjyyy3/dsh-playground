@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { apply } from '../index.js';
 import { createPlaygroundClient } from '../lib/api.js';
+import { createAuthoring } from '../lib/authoring.js';
 import { COMPETITION_IDS } from '../lib/competitions.js';
 import { registerWorkbenchQueries } from '../lib/queries.js';
 import { createWorkflow } from '../lib/workflow.js';
@@ -1626,6 +1627,50 @@ test('[authoring-ai] fixes recheck draft, peer, workspace, marker and current ro
   await reject();
   assert.deepEqual(creates, [{ workspaceId: 'lab' }]);
   assert.equal(prompts.length, 1);
+});
+
+test('[authoring-ai] a fresh Host recovers a projected chat only for the same browser preflight, workspace and role', async (t) => {
+  const f = await authoringChatHost(t);
+  const { sessionId } = await f.send(f.start);
+  const { playgroundAuthoring: marker } = (await f.controller.projections({ sessionId })).values;
+  const request = { ...f.fix, sessionId, draftId: marker.draftId };
+  const prepare = { action: 'prepare', workspaceId: marker.workspaceId, draftId: marker.draftId, taskDir: request.taskDir };
+  const authoring = createAuthoring({ dataDir: join(f.root, 'restarted'), workspaceRegistry: f.registry, sessionController: f.controller });
+  t.after(() => authoring.dispose());
+  registerWorkbenchQueries(f.ctx, {}, {}, undefined, undefined, undefined, { authoring });
+  const reject = async (changes = {}) => assert.equal((await f.send({ ...request, ...changes })).error, 'chat_mismatch');
+  await reject();
+  // The empty directory produces local findings and no ready archive or upload authorization.
+  const report = await f.send(prepare);
+  assert.equal(report.status, 'preflight_failed');
+  assert.ok(report.preflight.findings.length > 0);
+  assert.equal((await f.send({ ...prepare, action: 'preview' })).error, 'prepare_again');
+  await reject({ sessionId: 'foreign' });
+  await reject({ sessionId: 'controller' });
+  await reject({ workspaceId: 'other', taskDir: f.other.path });
+  await reject({ taskDir: f.lab.path });
+  f.ctx.invocation.peer = f.services.connection.browserPeer = { signal: new AbortController().signal };
+  await reject();
+  f.ctx.invocation.peer = f.services.connection.browserPeer = f.browser;
+  const { playgroundController, playgroundTask, playgroundAuthoring } = f.sessions.get(sessionId).state;
+  playgroundController.marker = { sessionId, workspaceId: 'lab' };
+  await reject();
+  playgroundController.marker = null;
+  playgroundTask.task = { challengeId: 'another' };
+  await reject();
+  playgroundTask.task = null;
+  playgroundAuthoring.marker = { ...marker, draftId: crypto.randomUUID() };
+  await reject();
+  playgroundAuthoring.marker = marker;
+  f.registry.archivedSessionIds.push(sessionId);
+  await reject();
+  f.registry.archivedSessionIds.pop();
+  assert.deepEqual(f.prompts, []);
+  assert.deepEqual(await f.send(request), { status: 'started', sessionId });
+  assert.deepEqual(f.prompts.map((prompt) => prompt.sessionId), [sessionId]);
+  assert.doesNotMatch(f.prompts[0].content[0].text, /raw-credential|raw-value/);
+  assert.equal(f.creates.length, 1);
+  assert.equal(f.records.length, 1);
 });
 
 test('[authoring-ai] standalone fixes mark new and replacement chats, keep unsafe shell paths in JSON and never retry unconfirmed sends', async (t) => {

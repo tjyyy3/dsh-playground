@@ -43,6 +43,34 @@ function controllerDisplayLabel(item, showIndex) {
 
 export function ControllerSwitcher({ controllers = [], activeId = '', sessionsById = {}, taskCountsByController = {}, busy = false, onSelect, onCreate }) {
   usePluginLanguage();
+  const list = Array.isArray(controllers) ? controllers : [];
+  const isBlankOf = (item) => sessionsById[item.sessionId]?.blank ?? item.blank === true;
+  const persisted = list.filter((item) => !isBlankOf(item));
+  const activeItem = list.find((item) => item.sessionId === activeId) || (activeId ? { sessionId: activeId, index: 1 } : null);
+  const activeIsDraft = Boolean(activeItem && isBlankOf(activeItem) && persisted.length > 0);
+  // An unused blank controller appears only while active.
+  const visibleItems = activeIsDraft ? [...persisted, activeItem] : (persisted.length ? persisted : list);
+  const activeRunning = sessionsById[activeId]?.running === true;
+  const triggerText = activeIsDraft ? msg('新主控', 'New controller') : controllerDisplayLabel(activeItem, persisted.length > 1);
+  return useChatSwitcher({
+    activeId, activeIsDraft, activeRunning, triggerText, busy, onSelect, onCreate,
+    triggerLabel: activeRunning
+      ? msg(`切换或新建主控（当前：${triggerText}，运行中）`, `Switch or create controller (active: ${triggerText}, running)`)
+      : msg(`切换或新建主控（当前：${triggerText}）`, `Switch or create controller (active: ${triggerText})`),
+    menuLabel: msg('工作区主控列表', 'Workspace controllers'),
+    groupLabel: msg('已有主控', 'Existing controllers'),
+    createDisabled: activeIsDraft,
+    createLabel: activeIsDraft ? msg('当前已在新主控草稿', 'Already in new draft') : msg('新建主控', 'New controller'),
+    items: visibleItems.map((item) => ({
+      ...item, running: sessionsById[item.sessionId]?.running === true,
+      label: activeIsDraft && item.sessionId === activeId ? triggerText : controllerDisplayLabel(item, persisted.length > 1 || activeIsDraft),
+      taskCount: Number(taskCountsByController[item.sessionId] || 0),
+    })),
+  });
+}
+
+export function useChatSwitcher({ items, activeId, activeIsDraft, activeRunning, triggerText, triggerLabel,
+  menuLabel, groupLabel, createLabel, createDisabled = false, busy, onSelect, onCreate }) {
   const [open, setOpen] = React.useState(false);
   const rootRef = React.useRef(null);
   const triggerRef = React.useRef(null);
@@ -95,27 +123,7 @@ export function ControllerSwitcher({ controllers = [], activeId = '', sessionsBy
     }
   };
 
-  const list = Array.isArray(controllers) ? controllers : [];
-  const isBlankOf = (item) => {
-    const live = sessionsById?.[item.sessionId];
-    return live?.blank === true || (live?.blank === undefined && item.blank === true);
-  };
-  const persisted = list.filter((item) => !isBlankOf(item));
-  const activeItem = list.find((item) => item.sessionId === activeId) || (activeId ? { sessionId: activeId, index: 1 } : null);
-  const activeIsDraft = Boolean(activeItem && isBlankOf(activeItem) && persisted.length > 0);
-  // Ephemeral draft model (matching DSH "New chat"): an unused blank controller appears only while active.
-  // Switching away without sending hides it automatically; clicking "+ New controller" reuses it cleanly.
-  const visibleItems = activeIsDraft
-    ? [...persisted, activeItem]
-    : (persisted.length ? persisted : list);
-  const showIndex = persisted.length > 1 || activeIsDraft;
-  const activeRunning = Boolean(activeId && sessionsById?.[activeId]?.running === true);
-  const triggerText = activeIsDraft
-    ? msg('新主控', 'New controller')
-    : controllerDisplayLabel(activeItem, persisted.length > 1);
-  const canOpenMenu = Boolean(onSelect || onCreate);
-
-  if (!canOpenMenu) {
+  if (!onSelect && !onCreate) {
     return h('span', null, triggerText);
   }
 
@@ -128,9 +136,7 @@ export function ControllerSwitcher({ controllers = [], activeId = '', sessionsBy
       title: activeId || undefined,
       'aria-haspopup': 'menu',
       'aria-expanded': open,
-      'aria-label': activeRunning
-        ? msg(`切换或新建主控（当前：${triggerText}，运行中）`, `Switch or create controller (active: ${triggerText}, running)`)
-        : msg(`切换或新建主控（当前：${triggerText}）`, `Switch or create controller (active: ${triggerText})`),
+      'aria-label': triggerLabel,
       onClick: () => setOpen((previous) => !previous),
     },
     activeRunning
@@ -145,24 +151,18 @@ export function ControllerSwitcher({ controllers = [], activeId = '', sessionsBy
       ref: menuRef,
       className: 'pg-controller-switcher-menu',
       role: 'menu',
-      'aria-label': msg('工作区主控列表', 'Workspace controllers'),
+      'aria-label': menuLabel,
       onKeyDown: onMenuKeyDown,
     },
-      visibleItems.length ? h('div', { className: 'pg-controller-switcher-list', role: 'group', 'aria-label': msg('已有主控', 'Existing controllers') },
-        visibleItems.map((item) => {
+      items.length ? h('div', { className: 'pg-controller-switcher-list', role: 'group', 'aria-label': groupLabel },
+        items.map((item) => {
           const isCurrent = item.sessionId === activeId;
-          const live = sessionsById?.[item.sessionId];
-          const isRunning = live?.running === true;
-          const isDraftRow = activeIsDraft && item.sessionId === activeId;
-          const itemLabel = isDraftRow
-            ? msg('新主控', 'New controller')
-            : controllerDisplayLabel(item, showIndex);
-          const taskCount = Number(taskCountsByController?.[item.sessionId] || 0);
+          const { running, taskCount } = item;
           const meta = item.archived
             ? msg('已归档', 'Archived')
-            : isRunning
+            : running
               ? msg('运行中', 'Running')
-              : isDraftRow
+              : activeIsDraft && isCurrent
                 ? msg('未发送', 'Draft')
                 : taskCount > 0
                   ? msg(`${taskCount} 任务`, `${taskCount} ${taskCount === 1 ? 'task' : 'tasks'}`)
@@ -181,7 +181,7 @@ export function ControllerSwitcher({ controllers = [], activeId = '', sessionsBy
           },
           h('span', { className: 'pg-controller-switcher-item-main' },
             h('span', { className: 'pg-controller-switcher-check', 'aria-hidden': true }, isCurrent ? '✓' : ''),
-            h('span', { className: 'pg-controller-switcher-item-title' }, itemLabel)),
+            h('span', { className: 'pg-controller-switcher-item-title' }, item.label)),
           meta ? h('span', { className: 'pg-controller-switcher-meta' }, meta) : null);
         })) : null,
       onCreate ? h('div', { className: 'pg-controller-switcher-footer' },
@@ -189,16 +189,14 @@ export function ControllerSwitcher({ controllers = [], activeId = '', sessionsBy
           type: 'button',
           role: 'menuitem',
           className: 'pg-controller-switcher-new',
-          disabled: busy || activeIsDraft,
+          disabled: busy || createDisabled,
           onClick: () => {
             setOpen(false);
-            if (!activeIsDraft) onCreate();
+            if (!createDisabled) return onCreate();
           },
         },
         h('svg', { width: 13, height: 13, viewBox: '0 0 14 14', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', 'aria-hidden': true },
           h('circle', { cx: 7, cy: 7, r: 5.5 }),
           h('path', { d: 'M7 4.5v5M4.5 7h5' })),
-        h('span', null, activeIsDraft
-          ? msg('当前已在新主控草稿', 'Already in new draft')
-          : msg('新建主控', 'New controller')))) : null) : null);
+        h('span', null, createLabel))) : null) : null);
 }
