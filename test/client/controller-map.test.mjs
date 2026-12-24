@@ -1871,11 +1871,13 @@ test('[A2][A5][B5] collaboration map CSS has no invalid light-dark() values, Wor
   tree = mounted.update();
   const toolbarNode = panel.f.find(tree, (n) => n.props?.className === 'pg-collaboration-toolbar');
   const stageNode = panel.f.find(tree, (n) => n.props?.className === 'pg-collaboration-stage');
+  assert.equal(panel.f.find(tree, (n) => n.props?.className === 'pg-collaboration-canvas').props['data-transformed'], 'true');
   assert.equal(findAll(toolbarNode, (n) => n.props?.['data-action'] === 'reset-map-view').length, 0);
   const resetBtn = panel.f.find(stageNode, (n) => n.props?.['data-action'] === 'reset-map-view');
   assert.equal(resetBtn.props.className, 'pg-collaboration-zoom-reset');
   assert.match(text(resetBtn), /\d+% · (复位|Reset)/);
   resetBtn.props.onClick();
   tree = mounted.update();
+  assert.equal(panel.f.find(tree, (n) => n.props?.className === 'pg-collaboration-canvas').props['data-transformed'], undefined);
   assert.equal(findAll(tree, (n) => n.props?.['data-action'] === 'reset-map-view').length, 0);
 });

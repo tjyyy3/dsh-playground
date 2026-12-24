@@ -525,8 +525,12 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
       }
       dragMapRef.current.lx = event.clientX;
       dragMapRef.current.ly = event.clientY;
+      const sx = el.scrollLeft || 0;
+      const sy = el.scrollTop || 0;
+      if (sx) el.scrollLeft = 0;
+      if (sy) el.scrollTop = 0;
       setViewport((prev) => {
-        const next = { ...prev, x: prev.x + dx, y: prev.y + dy };
+        const next = { ...prev, x: prev.x - sx + dx, y: prev.y - sy + dy };
         viewportRef.current = next;
         return next;
       });
@@ -548,12 +552,16 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
       const nextZoom = Math.max(0.55, Math.min(1.85, cur.zoom * Math.exp(-event.deltaY * unit * 0.0014)));
       if (nextZoom === cur.zoom) return;
       event.preventDefault();
-      const px = event.clientX - rect.left + el.scrollLeft;
-      const py = event.clientY - rect.top + el.scrollTop;
+      const sx = el.scrollLeft || 0;
+      const sy = el.scrollTop || 0;
+      if (sx) el.scrollLeft = 0;
+      if (sy) el.scrollTop = 0;
+      const px = event.clientX - rect.left;
+      const py = event.clientY - rect.top;
       const ratio = nextZoom / cur.zoom;
       const next = {
-        x: px - (px - cur.x) * ratio,
-        y: py - (py - cur.y) * ratio,
+        x: px - (px - (cur.x - sx)) * ratio,
+        y: py - (py - (cur.y - sy)) * ratio,
         zoom: nextZoom,
       };
       viewportRef.current = next;
@@ -657,7 +665,7 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
       : !rows.length && hiddenAutoRows.length ? h('p', { className: 'pg-collaboration-status', role: 'status' }, msg('已隐藏全部自动识别对话，可在下方恢复。', 'All auto-recognized chats are hidden. Restore them below.'))
       : !rows.length ? h('p', { className: 'pg-collaboration-status', role: 'status' }, msg('暂无任务', 'No tasks yet')) : null,
     totalWorkers ? h('div', { className: 'pg-collaboration-stage' },
-      h('div', { ref: canvas, className: 'pg-collaboration-canvas', 'data-dragging': draggingMap ? 'true' : undefined, tabIndex: 0, role: 'region', 'aria-label': msg('协同任务拓扑', 'Collaboration task topology'),
+      h('div', { ref: canvas, className: 'pg-collaboration-canvas', 'data-dragging': draggingMap ? 'true' : undefined, 'data-transformed': mapTransformed ? 'true' : undefined, tabIndex: 0, role: 'region', 'aria-label': msg('协同任务拓扑', 'Collaboration task topology'),
         onPointerDown: (event) => {
           if (event.button && event.button !== 0) return;
           if (event.target?.closest?.('button, a, input, select, summary, details')) return;
