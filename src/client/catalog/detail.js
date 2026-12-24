@@ -300,7 +300,7 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
     jumpTo(sections[next][0]);
     event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus();
   };
-  React.useLayoutEffect(() => {
+  (React.useLayoutEffect ?? React.useEffect)(() => {
     setCopyStatus('');
     return () => {
       clearTimeout(copyRequest.current?.timer);
