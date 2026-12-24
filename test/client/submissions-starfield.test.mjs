@@ -9,6 +9,13 @@ import {
   resolveStarLabels,
   semanticZoomLevel,
 } from '../../src/client/starfield/layout.js';
+import * as starfieldLayoutModule from '../../src/client/starfield/layout.js';
+import {
+  buildOrganicNebulaHull,
+  clamp,
+} from '../../src/client/starfield/geometry.js';
+import { constellationGeometry } from '../../src/client/starfield/constellation.js';
+import { nebulaCentersForCount } from '../../src/client/starfield/domains.js';
 import { computeProgressFrontier } from '../../src/client/starfield/progress-frontier.js';
 import { starfieldCss } from '../../src/client/starfield/styles.js';
 import {
@@ -21,6 +28,78 @@ import {
   submitFixture,
   text,
 } from './harness.mjs';
+
+test('[starfield] shared stars connect to both competitions at the same coordinates', () => {
+  const groups = [['a', 'alpha'], ['b', 'beta'], ['shared', 'alpha', 'beta']].map(
+    ([id, ...ids]) => ({
+      key: id,
+      challenge: { id, title: id, competitions: ids.map((id) => ({ id, nameEn: id })) },
+      rows: [],
+    }),
+  );
+  const layout = computeStarfieldLayout(groups);
+  assert.deepEqual(layout, computeStarfieldLayout(groups));
+  assert.equal(layout.stars.length, 3);
+  assert.equal(layout.nebulae.length, 2);
+  const shared = layout.stars.find((star) => star.key === 'shared');
+  for (const { threads } of layout.nebulae) {
+    assert.equal(threads.length, 1);
+    const { x1, y1, x2, y2 } = threads[0];
+    assert.ok((x1 === shared.x && y1 === shared.y) || (x2 === shared.x && y2 === shared.y));
+  }
+});
+
+test('[starfield] dense layouts connect subclusters instead of individual stars', () => {
+  const groups = Array.from({ length: 34 }, (_, i) => ({
+    key: String(i),
+    challenge: { id: String(i), title: String(i), competitions: [{ id: 'gamma', nameEn: 'Gamma' }] },
+    rows: [],
+  }));
+  const { subClusters, subClusterWeb, threads } = computeStarfieldLayout(groups).nebulae[0];
+  assert.deepEqual(threads, []);
+  assert.ok(subClusters.length > 1);
+  assert.equal(subClusterWeb.length, subClusters.length - 1);
+  subClusterWeb.forEach(({ x1, y1, x2, y2 }, i) => {
+    const from = subClusters[i];
+    const to = subClusters[i + 1];
+    assert.deepEqual([x1, y1, x2, y2], [from.x, from.y, to.x, to.y]);
+  });
+});
+
+test('[starfield] layout preserves its public exports', () => {
+  assert.deepEqual(Object.keys(starfieldLayoutModule).sort(), [
+    'HIGH_DENSITY_THRESHOLD',
+    'WORLD_H',
+    'WORLD_W',
+    'ZOOM_MAX',
+    'ZOOM_MIN',
+    'ZOOM_MIN_DENSE',
+    'atlasCompetitionIds',
+    'buildLiveChallengeSeriesIndex',
+    'clamp',
+    'computeStarfieldLayout',
+    'estimateTextWidth',
+    'fitCamera',
+    'mergeStarfieldChallenges',
+    'resolveChallengeSeries',
+    'resolveStarLabels',
+    'semanticZoomLevel',
+    'shortChallengeTitle',
+    'smoothstep',
+    'starStatusOf',
+  ].sort());
+});
+
+test('[starfield] extracted geometry helpers retain bounds and density tiers', () => {
+  assert.equal(clamp(12, 0, 10), 10);
+  assert.equal(constellationGeometry('solo', 1, 1).tier, 1);
+  assert.equal(constellationGeometry('dense', 13, 13).name, 'spiral');
+
+  const hull = buildOrganicNebulaHull([{ x: 200, y: 180 }, { x: 260, y: 220 }], 64, 1040, 660);
+  assert.match(hull.path, /^M /);
+  assert.ok(hull.bounds.minX < hull.bounds.maxX && hull.bounds.minY < hull.bounds.maxY);
+  assert.deepEqual(nebulaCentersForCount([{ id: 'solo' }]).get('solo'), { x: 520, y: 338 });
+});
 
 test('[starfield] liveMemberships classifies newer competition periods out of Other and triggers >=13 high-density sub-clusters with zero label overlap', () => {
   assert.equal(HIGH_DENSITY_THRESHOLD, 13);
