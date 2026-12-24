@@ -1468,3 +1468,278 @@ test('[M1] ControllerSwitcher hides unused blank drafts, omits duplicate subtitl
   await settle();
   assert.ok(archivedOpenCalls.some((c) => c.createNew === true));
 });
+
+test('[A8] stale open/switchController/createNewController/onPromote promises never overwrite state after switching workspaces', async (t) => {
+  const f = await clientFixture(t);
+  const Main = f.registrations.get('main').Component;
+  const pendingOpen = deferred();
+  const pendingPromote = deferred();
+  const openedChats = [];
+
+  const selection = { view: 'controller', workspaceId: 'ws-a' };
+  const props = {
+    ...f.registrations.get('main').definition.inject(),
+    controllerSelection: selection,
+    useControllerTarget: (fn) => fn(null),
+    useWorkspaces: (fn) => fn({
+      phase: 'ready',
+      items: [
+        { workspaceId: 'ws-a', title: 'WS A', path: '/ws-a', sessionIds: [] },
+        { workspaceId: 'ws-b', title: 'WS B', path: '/ws-b', sessionIds: ['ctrl-b'] },
+      ],
+      archivedSessionIds: [],
+    }),
+    useSessions: (fn) => fn({ ids: [], byId: {}, projectionsBySession: {} }),
+    inspectController: async ({ workspaceId }) => (workspaceId === 'ws-b'
+      ? { kind: 'existing', sessionId: 'ctrl-b', archived: false, blank: false, controllers: [{ sessionId: 'ctrl-b', index: 1, archived: false, blank: false }] }
+      : { kind: 'absent', controllers: [] }),
+    openController: async ({ workspaceId }) => {
+      if (workspaceId === 'ws-a') return pendingOpen.promise;
+      return { kind: 'opened', sessionId: 'ctrl-b', created: false, blank: false };
+    },
+    promoteController: async () => pendingPromote.promise,
+    openControllerChat: async (sessionId) => { openedChats.push(sessionId); },
+    controllerTasks: async () => ({ kind: 'ready', rows: [] }),
+    renderSlot: (name, data) => ({ type: 'slot', props: { name, data, children: [] } }),
+  };
+
+  const mounted = renderWithEffects(f, { type: Main, props }, (node, extra) => f.render(node.type, { ...node.props, ...extra }));
+  t.after(() => mounted.unmount());
+  mounted.update();
+  await settle();
+  let tree = mounted.update();
+
+  // Start open() in ws-a, then immediately switch workspace to ws-b before ws-a resolves.
+  const openRun = buttonLabeled(f, tree, '创建主控对话').props.onClick();
+  tree = mounted.update();
+  f.find(tree, (n) => n.type === 'select').props.onChange({ target: { value: 'ws-b' } });
+  mounted.update();
+  await settle();
+  tree = mounted.update();
+  assert.equal(selection.workspaceId, 'ws-b');
+  assert.equal(selection.sessionId, 'ctrl-b');
+
+  // Now stale ws-a open() resolves: it MUST NOT call openControllerChat('stale-a') or overwrite ws-b's sessionId!
+  pendingOpen.resolve({ kind: 'opened', sessionId: 'stale-a', created: true, blank: true });
+  await openRun;
+  await settle();
+  assert.equal(openedChats.includes('stale-a'), false, 'stale open() must not hijack active chat');
+  assert.equal(selection.sessionId, 'ctrl-b', 'stale open() must not overwrite ws-b selection');
+
+  // Switch back to ws-a and verify onPromote is also guarded against workspace change.
+  f.find(mounted.update(), (n) => n.type === 'select').props.onChange({ target: { value: 'ws-a' } });
+  mounted.update();
+  await settle();
+  tree = mounted.update();
+  const slot = f.find(tree, (n) => n.props?.name === 'playground.controller.session');
+  assert.equal(typeof slot.props.data.onPromote, 'function');
+  const promoteRun = slot.props.data.onPromote('promoted-a');
+  f.find(mounted.update(), (n) => n.type === 'select').props.onChange({ target: { value: 'ws-b' } });
+  mounted.update();
+  await settle();
+  pendingPromote.resolve({ kind: 'opened', sessionId: 'promoted-a' });
+  await promoteRun;
+  await settle();
+  assert.equal(openedChats.includes('promoted-a'), false, 'stale onPromote() must not hijack active chat');
+  assert.equal(selection.sessionId, 'ctrl-b', 'stale onPromote() must not overwrite ws-b selection');
+});
+
+async function flush(mounted) {
+  mounted.update();
+  await settle();
+  return mounted.update();
+}
+
+test('[B3] explicit controllerTarget carries requested sessionId across inspection and reports unavailable targets instead of snapping back to A', async (t) => {
+  const f = await clientFixture(t);
+  const Main = f.registrations.get('main').Component;
+
+  let target = null;
+  const inspected = [];
+  const openedChats = [];
+  const selection = { view: 'controller', workspaceId: 'ws-1', sessionId: 'ctrl-a' };
+  let inspectImpl = async ({ workspaceId, preferredSessionId }) => {
+    inspected.push({ workspaceId, preferredSessionId });
+    if (workspaceId === 'ws-1') {
+      const id = preferredSessionId === 'ctrl-b' ? 'ctrl-b' : 'ctrl-a';
+      return {
+        kind: 'existing',
+        sessionId: id,
+        archived: false,
+        blank: false,
+        controllers: [
+          { sessionId: 'ctrl-a', index: 1, archived: false, blank: false },
+          { sessionId: 'ctrl-b', index: 2, archived: false, blank: false },
+        ],
+      };
+    }
+    return {
+      kind: 'existing',
+      sessionId: preferredSessionId === 'ctrl-w2-b' ? 'ctrl-w2-b' : 'ctrl-w2-a',
+      archived: false,
+      blank: false,
+      controllers: [
+        { sessionId: 'ctrl-w2-a', index: 1, archived: false, blank: false },
+        { sessionId: 'ctrl-w2-b', index: 2, archived: false, blank: false },
+      ],
+    };
+  };
+
+  const props = {
+    ...f.registrations.get('main').definition.inject(),
+    controllerSelection: selection,
+    useControllerTarget: (fn) => fn(target),
+    clearControllerTarget: (seen) => { if (target === seen) target = null; },
+    useWorkspaces: (fn) => fn({
+      phase: 'ready',
+      items: [
+        { workspaceId: 'ws-1', title: 'WS 1', path: '/ws-1', sessionIds: ['ctrl-a', 'ctrl-b'] },
+        { workspaceId: 'ws-2', title: 'WS 2', path: '/ws-2', sessionIds: ['ctrl-w2-a', 'ctrl-w2-b'] },
+      ],
+      archivedSessionIds: [],
+    }),
+    useSessions: (fn) => fn({ ids: [], byId: {}, projectionsBySession: {} }),
+    openController: async ({ preferredSessionId }) => ({ kind: 'opened', sessionId: preferredSessionId, blank: false }),
+    inspectController: (input, signal) => inspectImpl(input, signal),
+    openControllerChat: async (sessionId) => { openedChats.push(sessionId); },
+    controllerTasks: async () => ({ kind: 'ready', rows: [] }),
+    renderSlot: (name, data) => ({ type: 'slot', props: { name, data, children: [] } }),
+  };
+
+  const mounted = renderWithEffects(f, { type: Main, props }, (node, extra) => f.render(node.type, { ...node.props, ...extra }));
+  t.after(() => mounted.unmount());
+
+  await flush(mounted);
+  assert.equal(selection.sessionId, 'ctrl-a');
+  const pendingInspection = deferred();
+  const inspectNormally = inspectImpl;
+  inspectImpl = () => pendingInspection.promise;
+  target = { workspaceId: 'ws-1', sessionId: 'ctrl-b' };
+  mounted.update();
+  const switching = mounted.update();
+  const slot = f.find(switching, (n) => n.props?.name === 'playground.controller.session');
+  await slot.props.data.switcher.props.onSelect('ctrl-b');
+  assert.equal(selection.sessionId, 'ctrl-b');
+  pendingInspection.resolve(await inspectNormally({ workspaceId: 'ws-1', preferredSessionId: 'ctrl-a' }));
+  await flush(mounted);
+  assert.equal(selection.sessionId, 'ctrl-b');
+  assert.equal(openedChats.at(-1), 'ctrl-b');
+  inspectImpl = inspectNormally;
+  target = { workspaceId: 'ws-1', sessionId: 'ctrl-a' };
+  await flush(mounted);
+  await flush(mounted);
+
+
+  // 1. Same-workspace explicit target ctrl-b opens ctrl-b without snapping back to ctrl-a.
+  target = { workspaceId: 'ws-1', sessionId: 'ctrl-b' };
+  await flush(mounted);
+  await flush(mounted);
+  assert.equal(inspected.at(-1).preferredSessionId, 'ctrl-b');
+  assert.equal(openedChats.at(-1), 'ctrl-b');
+  assert.equal(selection.sessionId, 'ctrl-b');
+
+  // 2. Cross-workspace explicit target ctrl-w2-b preserves ctrl-w2-b across selectWorkspace().
+  target = { workspaceId: 'ws-2', sessionId: 'ctrl-w2-b' };
+  await flush(mounted);
+  await flush(mounted);
+  assert.deepEqual(inspected.at(-1), { workspaceId: 'ws-2', preferredSessionId: 'ctrl-w2-b' });
+  assert.equal(openedChats.at(-1), 'ctrl-w2-b');
+  assert.equal(selection.workspaceId, 'ws-2');
+  assert.equal(selection.sessionId, 'ctrl-w2-b');
+
+  // 3. Explicit target that is unavailable/archived reports an error instead of silently opening ctrl-w2-a.
+  const chatsBefore = openedChats.length;
+  inspectImpl = async ({ workspaceId, preferredSessionId }) => {
+    inspected.push({ workspaceId, preferredSessionId });
+    return {
+      kind: 'existing',
+      sessionId: 'ctrl-w2-a',
+      archived: false,
+      blank: false,
+      controllers: [
+        { sessionId: 'ctrl-w2-a', index: 1, archived: false, blank: false },
+        { sessionId: 'ctrl-w2-archived', index: 2, archived: true, blank: false },
+      ],
+    };
+  };
+  target = { workspaceId: 'ws-2', sessionId: 'ctrl-w2-archived' };
+  await flush(mounted);
+  const treeAfter = await flush(mounted);
+  assert.equal(openedChats.length, chatsBefore, 'unavailable/archived target must not snap back to ctrl-w2-a');
+  assert.match(text(treeAfter), /已归档/);
+
+  target = { workspaceId: 'ws-2', sessionId: 'missing' };
+  await flush(mounted);
+  const unavailable = await flush(mounted);
+  assert.equal(selection.sessionId, '');
+  f.find(unavailable, (n) => n.props?.role === 'tab' && text(n) === '首页').props.onClick();
+  const home = f.find(mounted.update(), (n) => n.type?.name === 'HomePanel');
+  assert.equal(home.props.controllerId, '');
+  assert.equal(home.props.inspection.sessionId, '');
+  assert.ok(!home.props.handoff.direct, 'fallback controller cannot receive direct handoff');
+  assert.equal(home.props.inspection.controllers.length, 2);
+  assert.equal(openedChats.length, chatsBefore);
+});
+
+test('[B3][A8] same-workspace explicit controllerTarget invalidates an in-flight controller mutation and clears busy', async (t) => {
+  const f = await clientFixture(t);
+  const Main = f.registrations.get('main').Component;
+  const pendingCreate = deferred();
+  let target = null;
+  const openedChats = [];
+  const selection = { view: 'controller', workspaceId: 'ws-1', sessionId: 'ctrl-a' };
+  const props = {
+    ...f.registrations.get('main').definition.inject(),
+    controllerSelection: selection,
+    useControllerTarget: (fn) => fn(target),
+    clearControllerTarget: (seen) => { if (target === seen) target = null; },
+    useWorkspaces: (fn) => fn({
+      phase: 'ready',
+      items: [{ workspaceId: 'ws-1', title: 'WS 1', path: '/ws-1', sessionIds: ['ctrl-a', 'ctrl-b'] }],
+      archivedSessionIds: [],
+    }),
+    useSessions: (fn) => fn({ ids: [], byId: {}, projectionsBySession: {} }),
+    inspectController: async ({ preferredSessionId }) => ({
+      kind: 'existing',
+      sessionId: preferredSessionId === 'ctrl-b' ? 'ctrl-b' : 'ctrl-a',
+      archived: false,
+      blank: false,
+      controllers: [
+        { sessionId: 'ctrl-a', index: 1, archived: false, blank: false },
+        { sessionId: 'ctrl-b', index: 2, archived: false, blank: false },
+      ],
+    }),
+    openController: async ({ createNew }) => (createNew ? pendingCreate.promise : { kind: 'opened', sessionId: 'ctrl-a', blank: false }),
+    openControllerChat: async (sessionId) => { openedChats.push(sessionId); },
+    controllerTasks: async () => ({ kind: 'ready', rows: [] }),
+    renderSlot: (name, data) => ({ type: 'slot', props: { name, data, children: [] } }),
+  };
+
+  const mounted = renderWithEffects(f, { type: Main, props }, (node, extra) => f.render(node.type, { ...node.props, ...extra }));
+  t.after(() => mounted.unmount());
+
+  let tree = await flush(mounted);
+  assert.equal(selection.sessionId, 'ctrl-a');
+
+  // Start createNewController() in ws-1 (in-flight).
+  const slot = f.find(tree, (n) => n.props?.name === 'playground.controller.session');
+  const switcher = slot.props.data.switcher;
+  const createRun = switcher.props.onCreate();
+  tree = mounted.update();
+  assert.equal(f.find(tree, (n) => n.props?.name === 'playground.controller.session').props.data.switcher.props.busy, true);
+
+  // Explicit controllerTarget for ctrl-b in the SAME workspace arrives while createNewController is pending.
+  target = { workspaceId: 'ws-1', sessionId: 'ctrl-b' };
+  await flush(mounted);
+  tree = await flush(mounted);
+  assert.equal(selection.sessionId, 'ctrl-b');
+  assert.equal(openedChats.at(-1), 'ctrl-b');
+  assert.equal(f.find(tree, (n) => n.props?.name === 'playground.controller.session').props.data.switcher.props.busy, false);
+
+  // Now the superseded createNewController resolves: it MUST NOT overwrite ctrl-b!
+  pendingCreate.resolve({ kind: 'opened', sessionId: 'ctrl-stale-new', created: true, blank: true });
+  await createRun;
+  await settle();
+  assert.equal(openedChats.includes('ctrl-stale-new'), false, 'same-workspace controllerTarget must invalidate prior mutation');
+  assert.equal(selection.sessionId, 'ctrl-b');
+});

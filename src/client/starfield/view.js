@@ -110,19 +110,32 @@ function saveAccountEvidenceCache(authScope, items) {
 function loadSotaCache(authScope) {
   const parsed = readStorageJson(SOTA_STORAGE_KEY);
   if (parsed?.authScope !== authScope || !Array.isArray(parsed.entries)) return null;
-  if (Date.now() - (parsed.savedAt ?? 0) > SOTA_TTL_MS) return null;
+  const now = Date.now();
+  const fallbackAt = Number.isFinite(parsed.savedAt) ? parsed.savedAt : 0;
   const scores = new Map();
-  for (const pair of parsed.entries) {
-    if (Array.isArray(pair) && typeof pair[0] === 'string' && Number.isFinite(pair[1])) scores.set(pair[0], pair[1]);
+  for (const item of parsed.entries) {
+    if (!Array.isArray(item) || typeof item[0] !== 'string') continue;
+    const score = item[1];
+    const fetchedAt = Number.isFinite(item[2]) ? item[2] : fallbackAt;
+    if (now - fetchedAt >= SOTA_TTL_MS) continue;
+    if (score === null || Number.isFinite(score)) {
+      scores.set(item[0], { score, fetchedAt });
+    }
   }
   return scores.size ? scores : null;
 }
 
 function saveSotaCache(authScope, scores) {
+  const now = Date.now();
+  const entries = [];
+  for (const [key, { score, fetchedAt }] of scores) {
+    if (now - fetchedAt >= SOTA_TTL_MS) continue;
+    if (score === null || Number.isFinite(score)) entries.push([key, score, fetchedAt]);
+  }
   writeStorageJson(SOTA_STORAGE_KEY, {
     authScope,
-    entries: [...scores.entries()].slice(-300),
-    savedAt: Date.now(),
+    entries: entries.slice(-300),
+    savedAt: now,
   });
 }
 
@@ -263,7 +276,8 @@ export function StarfieldView({
   const animFrameRef = React.useRef(null);
   const dragRef = React.useRef({ dragging: false, moved: false, suppressClick: false, lx: 0, ly: 0 });
   const [railWidth, setRailWidth] = React.useState(() => {
-    const saved = Number(readStorageJson(RAIL_WIDTH_STORAGE_KEY));
+    const raw = readStorageJson(RAIL_WIDTH_STORAGE_KEY);
+    const saved = raw != null && raw !== '' ? Number(raw) : NaN;
     return Number.isFinite(saved) ? clamp(saved, RAIL_WIDTH_MIN, RAIL_WIDTH_MAX) : RAIL_WIDTH_DEFAULT;
   });
   const railWidthRef = React.useRef(railWidth);
@@ -452,13 +466,21 @@ export function StarfieldView({
     [entries],
   );
   const sotaSig = sotaTargets.join('|');
+  const [sotaTick, setSotaTick] = React.useState(0);
+  const [sotaRetryAt, setSotaRetryAt] = React.useState(0);
+  React.useEffect(() => {
+    setSotaRetryAt(0);
+  }, [authScope, sotaSig]);
   React.useEffect(() => {
     if (!active || !query || !sotaTargets.length) return undefined;
-    const pending = sotaTargets.filter((key) => !sotaByKey.has(key));
+    const now = Date.now();
+    const pending = sotaTargets.filter((key) => {
+      const entry = sotaByKey.get(key);
+      return !entry || !Number.isFinite(entry.fetchedAt) || now - entry.fetchedAt >= SOTA_TTL_MS;
+    });
     if (!pending.length) return undefined;
     const abort = new AbortController();
     const scores = new Map();
-    let disposed = false;
     const run = async () => {
       await mapWithConcurrency(pending, SOTA_CONCURRENCY, async (key) => {
         let base;
@@ -472,26 +494,66 @@ export function StarfieldView({
           const result = await query({ action: 'challenge_leaderboard', challengeId: id, ...(base ? { baseUrl: base } : {}) }, abort.signal);
           if (abort.signal.aborted || !result?.ok) return;
           const score = Number.isFinite(result.sota?.score) ? result.sota.score : null;
-          scores.set(key, score);
+          scores.set(key, { score, fetchedAt: Date.now() });
         } catch {
           // One failed leaderboard read must not blank the rest of the atlas.
         }
       });
-      if (disposed || abort.signal.aborted || !scores.size) return;
+      if (abort.signal.aborted) return;
+      if (!scores.size) {
+        setSotaRetryAt(Date.now() + 5 * 60 * 1000);
+        return;
+      }
+      setSotaRetryAt(0);
       setSotaState((previous) => {
         const baseScores = previous.authScope === authScope ? previous.scores : (loadSotaCache(authScope) ?? new Map());
         const merged = new Map(baseScores);
-        for (const [key, score] of scores) merged.set(key, score);
+        for (const [key, entry] of scores) merged.set(key, entry);
         saveSotaCache(authScope, merged);
         return { authScope, scores: merged };
       });
     };
     void run();
-    return () => {
-      disposed = true;
-      abort.abort();
+    return () => abort.abort();
+  }, [active, query, authScope, sotaSig, sotaTick]);
+
+  // Refresh expired SOTA scores while Starfield remains continuously active (pausing when tab is hidden).
+  React.useEffect(() => {
+    if (!active || !query || !sotaTargets.length) return undefined;
+    const pageVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
+    const now = Date.now();
+    let nextWakeAt = Infinity;
+    for (const key of sotaTargets) {
+      const entry = sotaByKey.get(key);
+      if (!entry || !Number.isFinite(entry.fetchedAt)) continue;
+      const expiresAt = entry.fetchedAt + SOTA_TTL_MS;
+      if (expiresAt > now && expiresAt < nextWakeAt) nextWakeAt = expiresAt;
+    }
+    if (Number.isFinite(sotaRetryAt) && sotaRetryAt > now && sotaRetryAt < nextWakeAt) {
+      nextWakeAt = sotaRetryAt;
+    }
+    if (!Number.isFinite(nextWakeAt)) return undefined;
+    let dueWhileHidden = false;
+    const bump = () => {
+      if (!pageVisible()) { dueWhileHidden = true; return; }
+      dueWhileHidden = false;
+      setSotaTick((tick) => tick + 1);
     };
-  }, [active, query, authScope, sotaSig]);
+    const timer = setTimeout(bump, Math.max(0, nextWakeAt - now + 1));
+    timer?.unref?.();
+    const onVisibility = () => {
+      if (!pageVisible()) return;
+      if (dueWhileHidden || Date.now() > nextWakeAt) {
+        dueWhileHidden = false;
+        setSotaTick((tick) => tick + 1);
+      }
+    };
+    if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', onVisibility);
+    return () => {
+      clearTimeout(timer);
+      if (typeof document !== 'undefined') document.removeEventListener?.('visibilitychange', onVisibility);
+    };
+  }, [active, query, authScope, sotaSig, sotaByKey, sotaRetryAt]);
 
   // Submission count feeds only nebula pill widths in the layout pass, so it is
   // kept independent of `sotaByKey`: leaderboard responses must not re-run the
@@ -513,7 +575,7 @@ export function StarfieldView({
         bestScore = finalScore;
       }
     }
-    const rawSota = sotaByKey.get(group.key);
+    const rawSota = sotaByKey.get(group.key)?.score;
     const sota = Number.isFinite(rawSota) ? rawSota : undefined;
     return { bestScore, sota, submissionCount: pillSubmissionsOf(group), attempts };
   }, [attemptsByKey, sotaByKey, pillSubmissionsOf]);
@@ -551,21 +613,28 @@ export function StarfieldView({
   const cameraRef = React.useRef(camera);
   cameraRef.current = camera;
 
-  // Reset camera cleanly when switching scope mode or density tier.
-  React.useEffect(() => {
-    setCamera(null);
-    setSelectedNebula(null);
-    setActiveSubClusterId(null);
-    setFocusedKey(null);
-    setRailMode('all');
-  }, [scopeMode, hasHighDensity]);
-
   const cancelCameraAnimation = React.useCallback(() => {
     if (animFrameRef.current != null && typeof globalThis.cancelAnimationFrame === 'function') {
       globalThis.cancelAnimationFrame(animFrameRef.current);
     }
     animFrameRef.current = null;
   }, []);
+
+  // Reset camera and selection cleanly when switching scope mode, density tier, or account/platform.
+  React.useEffect(() => {
+    cancelCameraAnimation();
+    setCamera(null);
+    setSelectedNebula(null);
+    setActiveSubClusterId(null);
+    setHoveredSubClusterId(null);
+    setFocusedKey(null);
+    setHoveredStarKey(null);
+    setRailMode('all');
+  }, [scopeMode, hasHighDensity, authScope, cancelCameraAnimation]);
+
+  React.useEffect(() => {
+    setDrawerChallenge(null);
+  }, [authScope]);
 
   const animateCamera = React.useCallback((tx, ty, tz, duration = 420) => {
     cancelCameraAnimation();
@@ -598,9 +667,18 @@ export function StarfieldView({
   // Drag pan + wheel zoom around cursor (re-binds when svg mounts after initializing gate / async load)
   const canvasReady = !initializing && entries.length > 0;
   React.useEffect(() => {
+    const resetDrag = () => {
+      dragRef.current.dragging = false;
+      dragRef.current.moved = false;
+      dragRef.current.suppressClick = false;
+      setIsDragging(false);
+    };
     const svg = svgRef.current;
     const win = svg?.ownerDocument?.defaultView ?? globalThis.window;
-    if (!active || !canvasReady || !svg || typeof win?.addEventListener !== 'function') return undefined;
+    if (!active || !canvasReady || !svg || typeof win?.addEventListener !== 'function') {
+      resetDrag();
+      return undefined;
+    }
     const onMove = (event) => {
       if (!dragRef.current.dragging) return;
       const targetSvg = svgRef.current;
@@ -633,10 +711,15 @@ export function StarfieldView({
     win.addEventListener('pointermove', onMove);
     win.addEventListener('pointerup', onUp);
     win.addEventListener('pointercancel', onUp);
+    win.addEventListener('blur', resetDrag);
+    svg.addEventListener?.('lostpointercapture', onUp);
     return () => {
       win.removeEventListener('pointermove', onMove);
       win.removeEventListener('pointerup', onUp);
       win.removeEventListener('pointercancel', onUp);
+      win.removeEventListener('blur', resetDrag);
+      svg.removeEventListener?.('lostpointercapture', onUp);
+      resetDrag();
     };
   }, [active, canvasReady, worldW, worldH]);
 
@@ -679,8 +762,16 @@ export function StarfieldView({
   }, [maxRailWidth]);
 
   React.useEffect(() => {
-    const win = pageRef.current?.ownerDocument?.defaultView ?? globalThis.window;
-    if (!active || typeof win?.addEventListener !== 'function') return undefined;
+    const resetRailDrag = () => {
+      resizeRailRef.current.dragging = false;
+      setResizingRail(false);
+    };
+    const page = pageRef.current;
+    const win = page?.ownerDocument?.defaultView ?? globalThis.window;
+    if (!active || typeof win?.addEventListener !== 'function') {
+      resetRailDrag();
+      return undefined;
+    }
     const onMove = (event) => {
       if (!resizeRailRef.current.dragging) return;
       const delta = resizeRailRef.current.startX - event.clientX;
@@ -697,10 +788,15 @@ export function StarfieldView({
     win.addEventListener('pointermove', onMove);
     win.addEventListener('pointerup', onUp);
     win.addEventListener('pointercancel', onUp);
+    win.addEventListener('blur', onUp);
+    page?.addEventListener?.('lostpointercapture', onUp);
     return () => {
       win.removeEventListener('pointermove', onMove);
       win.removeEventListener('pointerup', onUp);
       win.removeEventListener('pointercancel', onUp);
+      win.removeEventListener('blur', onUp);
+      page?.removeEventListener?.('lostpointercapture', onUp);
+      resetRailDrag();
     };
   }, [active, maxRailWidth]);
 
