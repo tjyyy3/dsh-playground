@@ -124,8 +124,8 @@ export const starfieldCss = `
 .pg-sf-row-score{display:flex;flex-direction:column;align-items:flex-end;gap:3px;flex:none;min-width:64px}
 .pg-sf-score-text{font:600 11px var(--pg-font-mono);font-variant-numeric:tabular-nums;color:var(--pg-text)}
 .pg-sf-score-text small{color:var(--pg-muted);font-weight:400}
-.pg-sf-bar{width:64px;height:4px;border-radius:99px;background:var(--pg-line-strong);overflow:hidden}
-.pg-sf-bar-fill{height:100%;border-radius:99px;background:var(--pg-star-done,var(--pg-accent))}
+.pg-sf-bar{display:block;width:64px;height:4px;border-radius:99px;background:var(--pg-line-strong);overflow:hidden}
+.pg-sf-bar-fill{display:block;height:100%;border-radius:99px;background:var(--pg-star-done,var(--pg-accent))}
 .pg-sf-overlap-tag{flex:none;font-size:10px;padding:0 5px;border-radius:4px;background:var(--pg-accent-soft);color:var(--pg-accent);font-weight:600}
 .pg-sf-detail-card{display:flex;flex-direction:column;gap:9px;padding:11px;border:1px solid var(--pg-line);border-radius:10px;background:var(--pg-base)}
 .pg-sf-detail-head{display:flex;flex-direction:column;gap:4px}

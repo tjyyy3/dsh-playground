@@ -16,14 +16,16 @@ function statusDotTone(tone) {
   return 'done';
 }
 
-export function OfficialProgressChart({ attempts, sota }) {
+export function OfficialProgressChart({ attempts, sota, scoreMax }) {
   usePluginLanguage();
-  const frontier = computeProgressFrontier(attempts, { sota, width: 292, height: 124 });
+  const frontier = computeProgressFrontier(attempts, { sota, scoreMax, width: 292, height: 124 });
+  const sotaLabel = Number.isFinite(sota)
+    ? `SOTA ${Math.abs(sota) < 0.01 ? Number(sota.toPrecision(3)) : formatNum(sota, 3)}` : null;
   if (!frontier.points.length) {
     return h('div', { className: 'pg-sf-chart-box' },
       h('div', { className: 'pg-sf-chart-head' },
         h('span', null, msg('官方成绩爬升曲线', 'Official progress frontier')),
-        Number.isFinite(sota) ? h('span', { className: 'pg-mono' }, `SOTA ${formatNum(sota, 1)}`) : null),
+        Number.isFinite(sota) ? h('span', { className: 'pg-mono' }, sotaLabel) : null),
       h('p', { className: 'pg-note', style: { margin: '6px 0 2px', fontSize: '11.5px' } },
         msg('暂无已出分的本人提交记录。', 'No scored personal submissions yet.')));
   }
@@ -31,17 +33,17 @@ export function OfficialProgressChart({ attempts, sota }) {
   return h('div', { className: 'pg-sf-chart-box', 'data-chart': 'progress-frontier' },
     h('div', { className: 'pg-sf-chart-head' },
       h('span', null, msg(`成绩爬升 (${points.length} 次出分)`, `Progress (${points.length} scored)`)),
-      Number.isFinite(sota) ? h('span', { style: { fontFamily: 'var(--pg-font-mono)' } }, `SOTA ${formatNum(sota, 1)}`) : null),
+      Number.isFinite(sota) ? h('span', { style: { fontFamily: 'var(--pg-font-mono)' } }, sotaLabel) : null),
     h('svg', { viewBox: `0 0 ${width} ${height}`, width: '100%', height: 124, style: { display: 'block' }, role: 'img', 'aria-label': msg('官方成绩爬升曲线', 'Official progress frontier') },
       ticks.map((tick) => {
         const y = toY(tick);
         return h('g', { key: tick },
           h('line', { x1: padL, x2: width - padR, y1: y.toFixed(1), y2: y.toFixed(1), stroke: 'var(--pg-line)', strokeDasharray: tick > 0 ? '2 3' : undefined }),
-          h('text', { x: padL - 5, y: (y + 3).toFixed(1), textAnchor: 'end', fontSize: 9, fill: 'var(--pg-label)', fontFamily: 'var(--pg-font-mono)' }, String(Math.round(tick))));
+          h('text', { x: padL - 5, y: (y + 3).toFixed(1), textAnchor: 'end', fontSize: 9, fill: 'var(--pg-label)', fontFamily: 'var(--pg-font-mono)' }, String(tick)));
       }),
       sotaY !== null ? h('g', { 'data-sota-line': 'true' },
         h('line', { x1: padL, x2: width - padR, y1: sotaY.toFixed(1), y2: sotaY.toFixed(1), stroke: 'var(--pg-warning)', strokeWidth: 1.2, strokeDasharray: '4 3' }),
-        h('text', { x: width - padR, y: Math.max(padT + 8, sotaY - 4).toFixed(1), textAnchor: 'end', fontSize: 9, fill: 'var(--pg-warning)', fontFamily: 'var(--pg-font-mono)' }, `SOTA ${formatNum(sota, 1)}`)) : null,
+        h('text', { x: width - padR, y: Math.max(padT + 8, sotaY - 4).toFixed(1), textAnchor: 'end', fontSize: 9, fill: 'var(--pg-warning)', fontFamily: 'var(--pg-font-mono)' }, sotaLabel)) : null,
       stepCoords.length >= 2 ? h('polyline', {
         'data-step-frontier': 'true',
         points: stepCoords.join(' '),
@@ -166,7 +168,7 @@ export function StarfieldInspectorRail({
               localTaskCount > 0
                 ? msg(`次提交 · ${localTaskCount} 本地任务`, `subs · ${localTaskCount} local`)
                 : msg('次提交', 'submissions')))),
-        h(OfficialProgressChart, { attempts: metrics.attempts, sota: metrics.sota }),
+        h(OfficialProgressChart, { attempts: metrics.attempts, sota: metrics.sota, scoreMax: metrics.scoreMax }),
         h('div', { className: 'pg-sf-actions' },
           localTaskCount > 0 && onOpenController
             ? h('button', { type: 'button', className: 'pg-button pg-primary', 'data-action': 'open-controller', onClick: () => onOpenController(ch) }, msg('前往主控', 'Open controller'))
@@ -308,7 +310,8 @@ export function StarfieldInspectorRail({
           h('span', { className: 'pg-sf-score-text' },
             Number.isFinite(m.bestScore) ? formatNum(m.bestScore, 2) : '—',
             Number.isFinite(m.sota) ? h('small', null, ` / ${formatNum(m.sota, 1)}`) : null),
-          hasRatio ? h('span', { className: 'pg-sf-bar' }, h('span', { className: 'pg-sf-bar-fill', style: { width: `${pct.toFixed(0)}%` } })) : null));
+          hasRatio ? h('span', { className: 'pg-sf-bar', title: msg(`最佳分占 SOTA ${pct.toFixed(0)}%`, `Best score is ${pct.toFixed(0)}% of SOTA`) },
+            h('span', { className: 'pg-sf-bar-fill', style: { width: `${pct.toFixed(0)}%` } })) : null));
       }),
       !filteredLit.length && showSearch ? h('p', { className: 'pg-note', style: { margin: '6px 0' } }, msg('没有匹配的赛题。', 'No matching challenges.')) : null),
     unlitStars.length ? h('div', { className: 'pg-sf-list' },
