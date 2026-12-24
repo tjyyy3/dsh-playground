@@ -1348,3 +1348,98 @@ test('[A6] ChallengeDetailDrawer reloads details when account or baseUrl changes
   assert.match(text(mounted.update() ?? tree), /Title acc-2 https:\/\/beta\.example/);
   mounted.unmount();
 });
+
+const mockClipboard = (t) => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { clipboard: { writeText: async () => {} } },
+    configurable: true,
+    writable: true,
+  });
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis, 'navigator', descriptor);
+    else delete globalThis.navigator;
+  });
+};
+
+test('the challenge drawer auto-resets copy feedback after a short delay', async (t) => {
+  mockClipboard(t);
+  const h = await challengeDrawerHarness(t);
+  h.open();
+  await h.respond(0, challengeDetail());
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.after(() => t.mock.timers.reset());
+
+  const copyButton = () => h.f.find(h.view(), (n) => n.type === 'button' && n.props?.['aria-label'] === '复制题目编号');
+  const copyStatus = () => text(h.f.find(h.view(), (n) => n.props?.className === 'pg-detail-copy-status'));
+
+  assert.equal(copyStatus(), '');
+  await copyButton().props.onClick();
+  assert.equal(copyStatus(), '已复制题目编号');
+  t.mock.timers.tick(2000);
+  assert.equal(copyStatus(), '');
+});
+
+test('rapid repeated copy clicks keep the latest feedback until its own timer expires', async (t) => {
+  mockClipboard(t);
+  const h = await challengeDrawerHarness(t);
+  h.open();
+  await h.respond(0, challengeDetail());
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.after(() => t.mock.timers.reset());
+
+  const copyButton = () => h.f.find(h.view(), (n) => n.type === 'button' && n.props?.['aria-label'] === '复制题目编号');
+  const copyStatus = () => text(h.f.find(h.view(), (n) => n.props?.className === 'pg-detail-copy-status'));
+
+  await copyButton().props.onClick();
+  t.mock.timers.tick(1000);
+  await copyButton().props.onClick();
+  t.mock.timers.tick(1000);
+  assert.equal(copyStatus(), '已复制题目编号');
+  t.mock.timers.tick(1000);
+  assert.equal(copyStatus(), '');
+});
+
+test('switching the displayed challenge clears stale copy feedback', async (t) => {
+  mockClipboard(t);
+  const h = await challengeDrawerHarness(t);
+  const opened = h.open();
+  await h.respond(0, challengeDetail());
+
+
+  const copyButton = () => h.f.find(h.view(), (n) => n.type === 'button' && n.props?.['aria-label'] === '复制题目编号');
+  await copyButton().props.onClick();
+  assert.equal(text(h.f.find(h.view(), (n) => n.props?.className === 'pg-detail-copy-status')), '已复制题目编号');
+
+  const pending = Promise.withResolvers();
+  navigator.clipboard.writeText = () => pending.promise;
+  const copy = copyButton().props.onClick();
+  const props = opened.element.props;
+  opened.element = { ...opened.element, props: { ...props, challenge: { ...props.challenge, id: 'other' } } };
+  h.view();
+  const timer = t.mock.method(globalThis, 'setTimeout');
+  t.after(() => timer.mock.restore());
+  pending.reject(new Error('denied'));
+  await copy;
+  assert.equal(timer.mock.callCount(), 0);
+  assert.equal(text(h.f.find(h.view(), (n) => n.props?.className === 'pg-detail-copy-status')), '');
+  h.unmountDrawer();
+  h.f.unmount(opened.element.type);
+});
+
+test('a clipboard write completing after unmount schedules no feedback', async (t) => {
+  mockClipboard(t);
+  const h = await challengeDrawerHarness(t);
+  const opened = h.open();
+  await h.respond(0, challengeDetail());
+  const pending = Promise.withResolvers();
+  navigator.clipboard.writeText = () => pending.promise;
+  const copy = h.f.find(h.view(), (n) => n.props?.['aria-label'] === '复制题目编号').props.onClick();
+  h.f.unmount(opened.element.type);
+  h.unmountDrawer();
+  const timer = t.mock.method(globalThis, 'setTimeout');
+  t.after(() => timer.mock.restore());
+  pending.resolve();
+  await copy;
+  assert.equal(timer.mock.callCount(), 0);
+});

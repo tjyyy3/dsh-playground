@@ -9,11 +9,19 @@ import {
   resolveStarLabels,
   semanticZoomLevel,
 } from '../../src/client/starfield/layout.js';
+import * as starfieldLayoutModule from '../../src/client/starfield/layout.js';
+import {
+  buildOrganicNebulaHull,
+  clamp,
+} from '../../src/client/starfield/geometry.js';
+import { constellationGeometry } from '../../src/client/starfield/constellation.js';
+import { nebulaCentersForCount } from '../../src/client/starfield/domains.js';
 import { computeProgressFrontier } from '../../src/client/starfield/progress-frontier.js';
 import { starfieldCss } from '../../src/client/starfield/styles.js';
 import {
   clientFixture,
   deferred,
+  findAll,
   focusDom,
   railAccount,
   railBase,
@@ -22,6 +30,78 @@ import {
   submitFixture,
   text,
 } from './harness.mjs';
+
+test('[starfield] shared stars connect to both competitions at the same coordinates', () => {
+  const groups = [['a', 'alpha'], ['b', 'beta'], ['shared', 'alpha', 'beta']].map(
+    ([id, ...ids]) => ({
+      key: id,
+      challenge: { id, title: id, competitions: ids.map((id) => ({ id, nameEn: id })) },
+      rows: [],
+    }),
+  );
+  const layout = computeStarfieldLayout(groups);
+  assert.deepEqual(layout, computeStarfieldLayout(groups));
+  assert.equal(layout.stars.length, 3);
+  assert.equal(layout.nebulae.length, 2);
+  const shared = layout.stars.find((star) => star.key === 'shared');
+  for (const { threads } of layout.nebulae) {
+    assert.equal(threads.length, 1);
+    const { x1, y1, x2, y2 } = threads[0];
+    assert.ok((x1 === shared.x && y1 === shared.y) || (x2 === shared.x && y2 === shared.y));
+  }
+});
+
+test('[starfield] dense layouts connect subclusters instead of individual stars', () => {
+  const groups = Array.from({ length: 34 }, (_, i) => ({
+    key: String(i),
+    challenge: { id: String(i), title: String(i), competitions: [{ id: 'gamma', nameEn: 'Gamma' }] },
+    rows: [],
+  }));
+  const { subClusters, subClusterWeb, threads } = computeStarfieldLayout(groups).nebulae[0];
+  assert.deepEqual(threads, []);
+  assert.ok(subClusters.length > 1);
+  assert.equal(subClusterWeb.length, subClusters.length - 1);
+  subClusterWeb.forEach(({ x1, y1, x2, y2 }, i) => {
+    const from = subClusters[i];
+    const to = subClusters[i + 1];
+    assert.deepEqual([x1, y1, x2, y2], [from.x, from.y, to.x, to.y]);
+  });
+});
+
+test('[starfield] layout preserves its public exports', () => {
+  assert.deepEqual(Object.keys(starfieldLayoutModule).sort(), [
+    'HIGH_DENSITY_THRESHOLD',
+    'WORLD_H',
+    'WORLD_W',
+    'ZOOM_MAX',
+    'ZOOM_MIN',
+    'ZOOM_MIN_DENSE',
+    'atlasCompetitionIds',
+    'buildLiveChallengeSeriesIndex',
+    'clamp',
+    'computeStarfieldLayout',
+    'estimateTextWidth',
+    'fitCamera',
+    'mergeStarfieldChallenges',
+    'resolveChallengeSeries',
+    'resolveStarLabels',
+    'semanticZoomLevel',
+    'shortChallengeTitle',
+    'smoothstep',
+    'starStatusOf',
+  ].sort());
+});
+
+test('[starfield] extracted geometry helpers retain bounds and density tiers', () => {
+  assert.equal(clamp(12, 0, 10), 10);
+  assert.equal(constellationGeometry('solo', 1, 1).tier, 1);
+  assert.equal(constellationGeometry('dense', 13, 13).name, 'spiral');
+
+  const hull = buildOrganicNebulaHull([{ x: 200, y: 180 }, { x: 260, y: 220 }], 64, 1040, 660);
+  assert.match(hull.path, /^M /);
+  assert.ok(hull.bounds.minX < hull.bounds.maxX && hull.bounds.minY < hull.bounds.maxY);
+  assert.deepEqual(nebulaCentersForCount([{ id: 'solo' }]).get('solo'), { x: 520, y: 338 });
+});
 
 test('[starfield] liveMemberships classifies newer competition periods out of Other and triggers >=13 high-density sub-clusters with zero label overlap', () => {
   assert.equal(HIGH_DENSITY_THRESHOLD, 13);
@@ -114,6 +194,108 @@ test('[starfield] OfficialProgressFrontier computes monotonic step curve accurat
   assert.equal(frontier.bestScore, 81);
   assert.equal(frontier.points.filter((p) => p.isBest).length, 3);
   assert.ok(frontier.sotaY !== null);
+});
+
+test('[starfield] computeProgressFrontier picks fractional and integer y-axis ceilings without drift', () => {
+  const attempt = (score, id) => ({ id, scoringState: { scoreIsFinal: true, displayScore: score } });
+  for (const { scores, scoreMax, yMax, ticks } of [
+    { scores: [0, 0.5], yMax: 0.5, ticks: [0, 0.25, 0.5] },
+    { scores: [0, 1], yMax: 1, ticks: [0, 0.5, 1] },
+    { scores: [0, 10], yMax: 10, ticks: [0, 5, 10] },
+    { scores: [42, 78], yMax: 100, ticks: [0, 50, 100] },
+    { scores: [142], yMax: 160, ticks: [0, 80, 160] },
+    { scores: [0.3], scoreMax: 0.5, yMax: 0.5, ticks: [0, 0.25, 0.5] },
+    { scores: [140], scoreMax: 150, yMax: 200, ticks: [0, 100, 200] },
+    { scores: [1.2], scoreMax: 0.5, yMax: 2, ticks: [0, 1, 2] },
+  ]) {
+    const frontier = computeProgressFrontier(scores.map((score, index) => attempt(score, index + 1)), { scoreMax });
+    assert.equal(frontier.yMax, yMax);
+    assert.deepEqual(frontier.ticks, ticks);
+    assert.ok(frontier.ticks.every((tick) => Number.isFinite(tick) && tick === Number(tick.toFixed(12))));
+  }
+
+  for (const [scoreMax, expected] of [[0.005, 0.005], [0.05, 0.05], [3, 5], [157, 200], [1000, 1000], [5e-15, 5e-15]]) {
+    const chart = computeProgressFrontier([attempt(-1, 1)], { scoreMax });
+    assert.equal(chart.yMax, expected);
+    assert.deepEqual(chart.ticks, [0, expected / 2, expected]);
+    assert.equal(chart.points[0].y, chart.toY(0));
+    for (const tick of chart.ticks) assert.ok(chart.padL - 5 >= String(tick).length * 6);
+  }
+  for (const scoreMax of [NaN, Infinity, 0, -1, 0.1]) {
+    const chart = computeProgressFrontier([], { scoreMax, sota: 0.425 });
+    assert.equal(chart.yMax, 0.5);
+    assert.ok(Number.isFinite(chart.sotaY));
+  }
+
+  for (const attempts of [[], [attempt(0, 1)]]) {
+    const frontier = computeProgressFrontier(attempts);
+    assert.equal(frontier.yMax, 100);
+    assert.deepEqual(frontier.ticks, [0, 50, 100]);
+  }
+});
+
+test('[starfield] OfficialProgressChart renders fractional tick labels without rounding', async (t) => {
+  const f = await submitFixture(t, {
+    account: railAccount,
+    platformBase: railBase,
+    sessions: [],
+    query: async (input) => {
+      if (input.action === 'atlas_schedules') {
+        return {
+          ok: true,
+          memberships: {
+            'bohr-product': {
+              competitionId: 'bohr-product',
+              periods: [{ slug: '2026-12', labelZh: '2026-12期', challengeIds: ['small-scale'] }],
+            },
+          },
+        };
+      }
+      if (input.action === 'my_attempts') {
+        return {
+          ok: true,
+          baseUrl: railBase,
+          attemptEvidence: [{ id: 701, challengeId: 'small-scale', challengeTitleZh: '小分值赛题', baseUrl: railBase, scoringState: { scoreIsFinal: true, displayScore: 0.3, scoreMax: 0.5 }, createdAt: '2026-12-20T08:00:00Z' }],
+          challenges: [['small-scale', '小分值赛题']],
+          challengeTitles: [['small-scale', { title: 'Small', titleZh: '小分值赛题' }]],
+        };
+      }
+      if (input.action === 'catalog') {
+        return { ok: true, currentPeriodIds: ['small-scale'], challenges: { total: 1, items: [] } };
+      }
+      if (input.action === 'challenge_leaderboard') {
+        return { ok: true, sota: { score: 0.425 } };
+      }
+      return { ok: true };
+    },
+  });
+
+  const mounted = renderWithEffects(
+    f,
+    f.page,
+    (node, extra) => f.expand(f.render(node.type, { ...node.props, ...extra }), ['SubmitPage', 'StarfieldView', 'StarfieldInspectorRail', 'OfficialProgressChart'], 'submit-small-scale'),
+  );
+  t.after(() => mounted.unmount());
+
+  let tree = mounted.update();
+  const starTab = f.find(tree, (n) => n.props?.['data-submit-tab'] === 'starfield');
+  starTab.props.onClick();
+  tree = mounted.update();
+  await settle();
+  tree = mounted.update();
+  await settle();
+  tree = mounted.update();
+
+  const litStar = f.find(tree, (n) => n.props?.['data-challenge-id'] === 'small-scale' && n.props?.['data-star']);
+  assert.ok(litStar, 'small-scale star appears in account scope');
+  litStar.props.onClick();
+  tree = mounted.update();
+
+  const chart = f.find(tree, (n) => n.props?.['data-chart'] === 'progress-frontier');
+  assert.ok(chart, 'progress-frontier chart renders for the selected star');
+  const tickLabels = findAll(chart, (n) => n.type === 'text' && n.props?.fontSize === 9 && n.props?.fill === 'var(--pg-label)').map(text);
+  assert.deepEqual(tickLabels, ['0', '0.25', '0.5']);
+  assert.ok(text(chart).includes('SOTA 0.425'), 'fractional SOTA keeps its precision');
 });
 
 test('[starfield] SubmitPage mounts 参赛星海 as 3rd subview, loads atlas_schedules, and jumps to filtered submissions on click', async (t) => {

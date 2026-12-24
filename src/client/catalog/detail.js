@@ -151,6 +151,7 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
   const pendingJump = React.useRef(initialSection !== 'overview' ? initialSection : null);
   const loadedChallenge = React.useRef(null);
   const [copyStatus, setCopyStatus] = React.useState('');
+  const copyRequest = React.useRef(null);
   const sectionId = React.useId();
   const [status, setStatus] = React.useState(null);
   // Mutable holder (not render state): only the newest read may update the drawer, and none after closing.
@@ -312,13 +313,26 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
     jumpTo(sections[next][0]);
     event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus();
   };
+  (React.useLayoutEffect ?? React.useEffect)(() => {
+    setCopyStatus('');
+    return () => {
+      clearTimeout(copyRequest.current?.timer);
+      copyRequest.current = null;
+    };
+  }, [challengeId]);
   const copyText = async (value, success) => {
+    clearTimeout(copyRequest.current?.timer);
+    const request = {};
+    copyRequest.current = request;
+    let feedback = success;
     try {
       await navigator.clipboard.writeText(value);
-      if (!latest.closed) setCopyStatus(success);
     } catch {
-      if (!latest.closed) setCopyStatus(msg('复制失败，请选中文本后复制。', 'Copy failed. Select the text to copy it.'));
+      feedback = msg('复制失败，请选中文本后复制。', 'Copy failed. Select the text to copy it.');
     }
+    if (latest.closed || copyRequest.current !== request) return;
+    setCopyStatus(feedback);
+    request.timer = setTimeout(() => setCopyStatus(''), 2000);
   };
   const renderStatement = () => {
     if (detail.contentGated) return h('p', { className: 'pg-note' }, msg('题面需要权限，请在网页中查看', 'Access is required. Open the statement on the web.'));
