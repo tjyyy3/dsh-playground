@@ -25,6 +25,7 @@ test('Client builds are deterministic and freshness checks detect missing or sta
   await cp(join(root, 'lib/release-versions.js'), join(fixture, 'lib/release-versions.js'));
   await mkdir(join(fixture, 'lib/submission'));
   await cp(join(root, 'lib/submission/policy.js'), join(fixture, 'lib/submission/policy.js'));
+  await cp(join(root, 'lib/submission/activity.js'), join(fixture, 'lib/submission/activity.js'));
   await mkdir(join(fixture, 'scripts'));
   await cp(join(root, 'scripts/build-client.mjs'), join(fixture, 'scripts/build-client.mjs'));
   await writeFile(join(fixture, 'package.json'), '{"type":"module"}\n');

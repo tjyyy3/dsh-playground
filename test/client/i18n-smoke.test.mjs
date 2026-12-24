@@ -211,7 +211,7 @@ test('all localized slot and panel roots subscribe to language changes via usePl
       const homeEl = f.find(f.render(main.Component, props), (n) => n.type?.name === 'HomePanel');
       f.unmount(main.Component);
       return () => f.render(homeEl.type, homeEl.props);
-    }, '从一道题直击科研现场', 'Start with a real research challenge'],
+    }, '欢迎使用 Playground 工作台', 'Welcome to Playground Workbench'],
     ['CatalogPanel', (f) => {
       const { catalog } = f.workbench('s1');
       f.unmount(f.registrations.get('playground.library').Component);
@@ -326,7 +326,6 @@ test('HomePanel renders cleanly in English with zero unintended CJK leaks', asyn
     renderSlot: () => null,
   };
 
-  // Readiness view (no controller initialized yet)
   const mainTree = f.render(main.Component, baseProps);
   const homeEl = f.find(mainTree, (n) => n.type?.name === 'HomePanel');
   assert.ok(homeEl, 'HomePanel should render on Home tab');
@@ -336,32 +335,38 @@ test('HomePanel renders cleanly in English with zero unintended CJK leaks', asyn
       { status: 'ready', entry: homeSectionReply(englishHomeReply, { action: 'home_section', section }) },
     ]),
   );
-  const readinessTree = expandComponents(f, f.render(homeEl.type, {
-    ...homeEl.props,
-    sections,
-    workspace: { workspaceId: 'ws', title: 'Lab Workspace' },
+  const props = {
+    ...homeEl.props, sections, workspace: { workspaceId: 'ws', title: 'Lab Workspace' },
     inspection: { kind: 'absent', codex: 'registered', delegation: 'available' },
     authStatus: 'unauthenticated',
-  }, 'home-readiness'));
-  const readinessCopy = assertNoUnintendedCjk(readinessTree, { label: 'HomePanel (readiness)' });
-  for (const phrase of ['Start with a real research challenge', 'Readiness check', 'Ongoing competitions', 'Latest challenges', 'Live activity', 'Saved challenges']) {
-    assert.ok(readinessCopy.includes(phrase), `missing HomePanel phrase: ${phrase}`);
-  }
+  };
+  const render = () => f.render(homeEl.type, props);
+  const check = (tree, label, phrases) => {
+    const copy = assertNoUnintendedCjk(expandComponents(f, tree), { label });
+    for (const phrase of phrases) assert.ok(copy.includes(phrase), `missing ${label} phrase: ${phrase}`);
+  };
 
-  // My work view (initialized controller + running task)
-  const myWorkTree = expandComponents(f, f.render(homeEl.type, {
-    ...homeEl.props,
-    sections,
-    workspace: { workspaceId: 'ws', title: 'Lab Workspace' },
-    controllerId: 'ctrl-1',
-    taskRows: [{ childId: 'child-1', state: 'running' }],
-    authStatus: 'authenticated',
-    account: 'acct-1',
-  }, 'home-my-work'));
-  const myWorkCopy = assertNoUnintendedCjk(myWorkTree, { label: 'HomePanel (my work)' });
-  for (const phrase of ['My work', 'Initialized', 'Dispatched tasks', 'Open controller', 'View submissions']) {
-    assert.ok(myWorkCopy.includes(phrase), `missing HomePanel my-work phrase: ${phrase}`);
-  }
+  check(render(), 'Home with only a bookmark', ['No controller', 'Saved challenges', 'Saved Benchmark',
+    'Create controller', 'AI Author Task', 'Sign in', 'Starfield →', 'Show platform plaza']);
+  f.find(render(), (node) => node.props?.['aria-label'] === 'Remove saved challenge: Saved Benchmark').props.onClick();
+  check(render(), 'Home welcome', ['Welcome to Playground Workbench', 'Readiness check', 'Set up workspace controller',
+    'Browse challenges', 'AI Author Task', 'Live competitions', 'Live activity']);
+  buttonLabeled(f, render(), 'Show platform plaza').props.onClick();
+  check(render(), 'Expanded plaza', ['Latest challenges', 'Compare Synthetic Maps', 'Sample Researcher', 'Hide platform plaza']);
+
+  const attempt = (id, score) => ({ id, authorId: 'acct-1', challengeTitle: 'Synthetic Maps', challengeTitleZh: '虚构地图',
+    createdAt: new Date().toISOString(), scoringState: { scoreIsFinal: true, displayScore: score } });
+  const active = { ...props, controllerId: 'ctrl-1', taskRows: [{ childId: 'child-1', state: 'running', label: 'Model tuning' }],
+    authStatus: 'authenticated', account: 'acct-1', webBase: 'https://example.test',
+    query: async () => ({ ok: true, byId: { maps: { items: [{ ...attempt(4, 0), status: 'failed' }, attempt(3, 0), attempt(2, 72)] } } }),
+  };
+  const dashboard = await f.mount({ ...homeEl, props: active });
+  check(dashboard, 'Active Home', ['1 task running', '3 submissions today', '1 challenge lit', 'Latest score #3',
+    'Open controller', 'AI Author Task', 'Browse challenges', 'Continue working', 'Best 72', '4-Week Activity',
+    'Beijing time', 'Total submissions', 'Workspace tasks', 'My Activity', 'View submissions', 'Failed', 'Synthetic Maps']);
+  assert.equal(findAll(dashboard, (node) => node.type === 'title').length, 28);
+  check(f.render(homeEl.type, { ...active, taskRows: [], active: false }), 'Inactive Home',
+    ['Controller ready', 'Running tasks, saved challenges', 'No running tasks']);
 });
 
 test('CatalogPanel and ChallengeDetailDrawer render cleanly in English with zero unintended CJK leaks', async (t) => {
