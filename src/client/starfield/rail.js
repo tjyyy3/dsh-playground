@@ -136,6 +136,7 @@ export function StarfieldInspectorRail({
     const hasSota = Number.isFinite(metrics.bestScore) && Number.isFinite(metrics.sota) && metrics.sota > 0;
     const gap = hasSota ? metrics.sota - metrics.bestScore : null;
     const localTaskCount = focusedStar.group.rows?.length ?? 0;
+    const sortedAttempts = [...(metrics.attempts ?? [])].sort(sortSubmissionRows);
     return h('div', { className: 'pg-starfield-rail-body', 'data-rail-mode': 'challenge' },
       h('div', { className: 'pg-sf-rail-header' },
         h('h3', { className: 'pg-sf-rail-title' },
@@ -173,10 +174,12 @@ export function StarfieldInspectorRail({
             : null,
           onOpenStatement ? h('button', {
             type: 'button', className: 'pg-button', 'data-action': 'open-statement',
-            onClick: () => onOpenStatement(ch),
+            onClick: () => onOpenStatement({ ...ch, revisit: {
+              bestScore: metrics.bestScore, sota: metrics.sota, submissionCount: metrics.submissionCount || undefined,
+              latestAttemptId: sortedAttempts[0]?.id, localTaskCount,
+            } }),
           }, msg('查看题面', 'View statement')) : null)),
       (() => {
-        const sortedAttempts = [...(metrics.attempts ?? [])].sort(sortSubmissionRows);
         const visibleAttempts = showAllAttempts ? sortedAttempts : sortedAttempts.slice(0, 8);
         return h('section', { className: 'pg-sf-attempts-box', 'data-starfield-attempts': 'true', 'aria-label': msg('提交记录', 'Submissions') },
           h('div', { className: 'pg-sf-attempts-head' },

@@ -14,6 +14,7 @@ import { starfieldCss } from '../../src/client/starfield/styles.js';
 import {
   clientFixture,
   deferred,
+  focusDom,
   railAccount,
   railBase,
   renderWithEffects,
@@ -219,10 +220,27 @@ test('[starfield] SubmitPage mounts 参赛星海 as 3rd subview, loads atlas_sch
   assert.equal(challengeSelect.props.value, 'new-p5-xrd');
 });
 
-test('[A1] ControllerPanel -> PlaygroundWorkbench -> SubmitPage -> StarfieldView forwards 2-arg handoff and requestTask to ChallengeDetailDrawer', async (t) => {
+test('[starfield] lit stars prefill the native controller draft and unlit stars keep direct handoff and standalone tasks', async (t) => {
   const dispatchCalls = [];
   const requestedTasks = [];
+  const drafts = [];
+  const opened = [];
+  const binding = { sessionId: 'ctrl-star', ctx: {} };
+  let focused = 0;
+  const attempts = [
+    { id: 701, challengeId: 'star-ch-1', challengeTitle: 'Star Challenge', baseUrl: railBase,
+      score: 85, scoringState: { scoreIsFinal: true }, createdAt: '2026-12-20T08:00:00Z' },
+    { id: 703, challengeId: 'star-ch-1', challengeTitle: 'Star Challenge', baseUrl: railBase,
+      score: 0, scoringState: { scoreIsFinal: true }, createdAt: '2026-12-21T08:00:00Z' },
+  ];
   const f = await clientFixture(t, {
+    sessions: { binding: (id) => id === binding.sessionId ? binding : undefined,
+      list: { getSnapshot: () => ({ byId: { 'ctrl-star': { retainedBy: { mainView: 1 } } } }) } },
+    get: () => ({ input: {
+      for: () => ({ state: { getSnapshot: () => ({ phase: 'plain', draft: 'My notes', occurrences: [], attachmentIds: [] }) },
+        focus: () => { focused++; } }),
+      requestDraftInitialization(target, options) { drafts.push([target, options]); return 'applied'; },
+    } }),
     connection: {
       rpc: {
         call: async (_route, method, { args: { input } }) => {
@@ -230,15 +248,19 @@ test('[A1] ControllerPanel -> PlaygroundWorkbench -> SubmitPage -> StarfieldView
             dispatchCalls.push(input);
             return { ok: true, value: { kind: 'accepted', sessionId: input.sessionId } };
           }
-          if (input?.action === 'challenge') return { ok: true, value: { id: 'star-ch-1', title: 'Star Challenge', content: 'Body', contentGated: false } };
-          if (input?.action === 'atlas_schedules') return { ok: true, value: { ok: true, memberships: {} } };
+          if (input?.action === 'challenge') return { ok: true, value: { ok: true, id: input.challengeId, title: 'Star Challenge', content: 'Body', contentGated: false } };
+          if (input?.action === 'atlas_schedules') return { ok: true, value: { ok: true, memberships: {
+            'bohr-product': { competitionId: 'bohr-product', periods: [{ slug: '2026-12', challengeIds: ['star-ch-1', 'unlit-1'] }] },
+          } } };
+          if (input?.action === 'catalog') return { ok: true, value: { ok: true, currentPeriodIds: ['star-ch-1', 'unlit-1'],
+            challenges: { total: 2, items: [{ id: 'unlit-1', title: 'Unlit Star' }] } } };
           if (input?.action === 'my_attempts') return {
             ok: true,
             value: {
               ok: true,
               baseUrl: railBase,
-              items: [{ id: 701, challengeId: 'star-ch-1', challengeTitle: 'Star Challenge', baseUrl: railBase, score: 85, scoringState: { scoreIsFinal: true } }],
-              attemptEvidence: [{ id: 701, challengeId: 'star-ch-1', challengeTitle: 'Star Challenge', baseUrl: railBase, score: 85, scoringState: { scoreIsFinal: true } }],
+              items: attempts,
+              attemptEvidence: attempts,
             },
           };
           if (input?.action === 'challenge_leaderboard') return { ok: true, value: { ok: true, sota: { score: 95 } } };
@@ -251,18 +273,20 @@ test('[A1] ControllerPanel -> PlaygroundWorkbench -> SubmitPage -> StarfieldView
   const library = f.registrations.get('playground.library');
   const baseInjected = main.definition.inject();
   let libraryProps;
+  let sessionProps;
   const controllerProps = {
     ...baseInjected,
-    controllerSelection: { view: 'submissions', workspaceId: 'ws-star', sessionId: 'ctrl-star' },
+    controllerSelection: Object.assign(baseInjected.controllerSelection, { view: 'submissions', workspaceId: 'ws-star', sessionId: 'ctrl-star' }),
     useControllerTarget: (fn) => fn(null),
     useWorkspaces: (fn) => fn({ phase: 'ready', items: [{ workspaceId: 'ws-star', title: 'Star WS', path: '/ws/star', sessionIds: ['ctrl-star'] }], archivedSessionIds: [] }),
     useSessions: (fn) => fn({ ids: ['ctrl-star'], byId: { 'ctrl-star': { id: 'ctrl-star', workspaceId: 'ws-star', blank: false } }, projectionsBySession: {} }),
     inspectController: async () => ({ kind: 'existing', sessionId: 'ctrl-star', archived: false, blank: false, controllers: [{ sessionId: 'ctrl-star', index: 1, archived: false, blank: false }] }),
-    openControllerChat: async () => {},
+    openControllerChat: async (id) => { opened.push(id); },
     controllerTasks: async () => ({ kind: 'ready', rows: [] }),
     requestTask: (req) => requestedTasks.push(req),
     renderSlot: (name, data) => {
       if (name === 'playground.library' && data.section === 'submissions') libraryProps = data;
+      if (name === 'playground.controller.session') sessionProps = data;
       return null;
     },
   };
@@ -287,18 +311,19 @@ test('[A1] ControllerPanel -> PlaygroundWorkbench -> SubmitPage -> StarfieldView
   assert.equal(wbTree.props.handoff, libraryProps.handoff, 'PlaygroundWorkbench forwards handoff to SubmitPage');
   assert.equal(wbTree.props.requestTask, libraryProps.requestTask, 'PlaygroundWorkbench forwards requestTask to SubmitPage');
 
-  // Verify 2-arg handoff.start({ id, title }, { direct: true }) triggers direct dispatch without treating options as notice
   const mounted = renderWithEffects(f, wbTree, (node) =>
-    f.expand(f.render(node.type, { ...node.props, active: true }), ['StarfieldView'], 'drawer-starfield'));
+    f.expand(f.render(node.type, { ...node.props, active: true }), ['StarfieldView', 'StarfieldInspectorRail'], 'drawer-starfield'));
   t.after(() => mounted.unmount());
   let page = mounted.update();
   f.find(page, (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
   mounted.update();
   await settle();
+  mounted.update();
+  await settle();
   page = mounted.update();
-  const rail = f.find(page, (n) => n.type?.name === 'StarfieldInspectorRail');
+  const statement = () => f.find(mounted.update(), (n) => n.type === 'button' && text(n) === '查看题面');
   const openDrawer = () => {
-    rail.props.onOpenStatement({ id: 'star-ch-1', title: 'Star Challenge' });
+    statement().props.onClick();
     const drawer = f.find(mounted.update(), (n) => n.type?.name === 'ChallengeDetailDrawer');
     return f.expand(drawer, ['ChallengeDetailDrawer', 'DispatchChallengeButton'], 'star-drawer');
   };
@@ -306,11 +331,45 @@ test('[A1] ControllerPanel -> PlaygroundWorkbench -> SubmitPage -> StarfieldView
     f.find(openDrawer(), (n) => n.props?.className === 'pg-button pg-detail-more-trigger').props.onClick();
     return f.find(openDrawer(), (n) => n.props?.role === 'menuitem' && text(n).includes(label));
   };
-  const primary = f.find(openDrawer(), (n) => n.type === 'button' && n.props?.className?.includes('pg-primary'));
-  await primary.props.onClick();
-  await settle();
+  const primary = () => f.find(openDrawer(), (n) => n.type === 'button' && n.props?.className?.includes('pg-primary'));
+  f.find(page, (n) => n.props?.['data-challenge-id'] === 'star-ch-1').props.onClick();
+  const revisit = primary();
+  assert.match(text(revisit), /继续交给主控.*预填/);
+  assert.match(revisit.props.title, /不会自动发送.*Star WS/s);
+  opened.length = 0;
+  await revisit.props.onClick();
+  root = f.render(main.Component, controllerProps);
+  assert.equal(f.find(root, (n) => n.type?.name === 'ControllerHandoffDialog'), undefined);
+  assert.deepEqual(opened, ['ctrl-star']);
+  assert.equal(baseInjected.controllerSelection.view, 'controller');
+  const content = f.registrations.get('playground.controller.content');
+  await f.mount({ type: content.Component, props: { ...sessionProps, ...content.definition.inject('ctrl-star'),
+    sessionId: 'ctrl-star', phase: 'active', renderFactorySlot: () => null } });
+  assert.equal(drafts.length, 1);
+  const [[target, { prompt, whenDraftExists }]] = drafts;
+  assert.equal(target, binding);
+  assert.equal(whenDraftExists, 'append');
+  assert.equal(focused, 1);
+  assert.match(prompt, /Star Challenge.*star-ch-1.*最佳得分 85.*SOTA 95.*提交 2 次.*最近提交 #703/s);
+  assert.deepEqual(dispatchCalls, []);
+  assert.deepEqual(requestedTasks, []);
+  f.render(main.Component, controllerProps);
+  assert.equal(sessionProps.pendingDraft, null);
+
+  menuItem('在其他工作区预填').props.onClick();
+  root = f.render(main.Component, controllerProps);
+  const picker = f.find(root, (n) => n.type?.name === 'ControllerHandoffDialog');
+  assert.equal(picker.props.state.context.revisit.latestAttemptId, 703);
+  picker.props.close();
+
+  f.find(page, (n) => n.props?.['data-unlit'] === 'unlit-1').props.onClick();
+  await f.find(mounted.update(), (n) => n.type === 'button' && text(n).includes('交给主控点亮')).props.onClick();
   assert.equal(dispatchCalls.length, 1);
-  assert.equal(dispatchCalls[0].challengeId, 'star-ch-1');
+  const unlit = primary();
+  assert.equal(text(unlit), '交给 Star WS 主控');
+  await unlit.props.onClick();
+  assert.deepEqual(dispatchCalls.map((call) => call.challengeId), ['unlit-1', 'unlit-1']);
+  assert.equal(drafts.length, 1);
   assert.equal(dispatchCalls[0].workspaceId, 'ws-star');
   assert.equal(dispatchCalls[0].notice, undefined, '2nd arg options must never be misinterpreted as a notice');
 
@@ -319,11 +378,45 @@ test('[A1] ControllerPanel -> PlaygroundWorkbench -> SubmitPage -> StarfieldView
   root = f.render(main.Component, controllerProps);
   const dialog = f.find(root, (n) => n.type?.name === 'ControllerHandoffDialog');
   assert.ok(dialog, '{ openDialog: true } opens ControllerHandoffDialog');
-  assert.equal(dialog.props.state.challenge.id, 'star-ch-1');
+  assert.equal(dialog.props.state.challenge.id, 'unlit-1');
+  assert.equal(dialog.props.state.context.revisit, undefined);
 
   // Verify requestTask works end-to-end
   menuItem('新建独立对话').props.onClick();
-  assert.deepEqual(requestedTasks, [{ id: 'star-ch-1', title: 'Star Challenge', mode: 'participate' }]);
+  assert.deepEqual(requestedTasks, [{ id: 'unlit-1', title: 'Unlit Star', mode: 'participate' }]);
+});
+
+test('[starfield] a workspace task alone opens an English revisit drawer without claiming submission history', async (t) => {
+  focusDom(t);
+  const challenge = { id: 'local-only', title: 'Optics', titleZh: '光学', baseUrl: railBase };
+  const f = await submitFixture(t, {
+    account: null, platformBase: railBase,
+    browser: { localStorage: { getItem: (key) => key.endsWith('ui-language') ? 'en' : null } },
+    query: async ({ action }) => action === 'challenge'
+      ? { ...challenge, ok: true, contentGated: false, attempts: 120 }
+      : { ok: true, memberships: {} },
+  });
+  const requests = [];
+  const workspaceTasks = [{ childId: 'worker', challenge, state: 'running' }];
+  const mounted = renderWithEffects(f, f.page, (node) => f.expand(f.renderElement(node, {
+    workspaceTasks, handoff: { start: (payload) => requests.push(payload) },
+  }), ['StarfieldView', 'StarfieldInspectorRail']));
+  t.after(() => mounted.unmount());
+  f.find(mounted.update(), (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+  mounted.update();
+  await settle();
+  f.find(mounted.update(), (n) => n.props?.['data-challenge-id'] === challenge.id).props.onClick();
+  f.find(mounted.update(), (n) => n.props?.['data-action'] === 'open-statement').props.onClick();
+  const drawer = f.component(mounted.update(), 'ChallengeDetailDrawer');
+  const button = f.renderElement(f.component(await f.mount(drawer), 'DispatchChallengeButton'));
+  assert.equal(text(button), 'Continue in controller (prefill)');
+  assert.match(button.props.title, /without sending/);
+  assert.doesNotMatch(button.props.title, /[\u4e00-\u9fff]/);
+  assert.equal(button.props['aria-haspopup'], 'dialog');
+  button.props.onClick();
+  assert.deepEqual(requests, [{ id: challenge.id, title: 'Optics', revisit: {
+    localTaskCount: 1, bestScore: undefined, sota: undefined, submissionCount: undefined, latestAttemptId: undefined,
+  } }]);
 });
 
 test('[A6][B4][B5][B6] Starfield defaults rail width to 340px, resets selection/drawer on authScope change, revalidates expired SOTA per-challenge, and cleans drag state on blur/deactivate', async (t) => {
