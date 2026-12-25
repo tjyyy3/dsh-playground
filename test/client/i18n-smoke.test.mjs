@@ -619,7 +619,7 @@ test('AuthoringPanel renders cleanly in English with zero unintended CJK leaks',
   for (const phrase of [
     'Authoring Studio',
     'Local preflight and package previews do not write to the platform.',
-    'Hide inspector', 'Inspect & upload', 'Ask AI to fix findings',
+    'Task inspector', 'Ask AI to fix findings',
     'Pick & preflight', 'Review & fix', 'Package & upload',
     'Metadata', 'File preflight', 'Package preview', 'Warning',
     'Snapshot source', 'Agent-visible', 'Hidden grading', 'Package again', 'Fixture task',

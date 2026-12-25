@@ -481,9 +481,9 @@ test('[authoring-ai] discovers workspace chats after reload, switches native ref
   const rail = () => f.find(render(), (node) => node.type === 'aside');
   assert.equal(rail().props.hidden, true);
   assert.equal(f.find(render(), (node) => node.props?.className === 'pg-author-splitter'), undefined);
-  buttonLabeled(f, render(), '展开核验栏').props.onClick();
+  buttonLabeled(f, render(), '题目检查器').props.onClick();
   assert.equal(rail().props.hidden, false);
-  assert.ok(buttonLabeled(f, render(), '收起核验栏'));
+  assert.equal(buttonLabeled(f, render(), '题目检查器').props['aria-expanded'], true);
   assert.equal(f.find(render(), (node) => node.props?.className === 'pg-author-splitter'), undefined);
   assert.ok(f.find(rail(), (node) => node.type?.name === 'UploadPanel'));
   await buttonLabeled(f, rail(), '选择题目目录').props.onClick();
@@ -674,13 +674,13 @@ test('[authoring-ui] resizable split rail persists width, resets on double-click
   const render = () => f.render(view().type, view().props);
   await f.mount(view());
 
-  // Brand name, 3-segment header pill, explicit toggle label, onboarding hint, and default rail width.
+  // Brand name, hidden status pill before choosing a directory, Task inspector toggle, onboarding hint, and default rail width.
   const initial = render();
   assert.match(text(initial), /出题工坊/);
   assert.match(text(initial), /左侧与 AI 对话生成 Harbor 题目文件/);
   const pill = () => f.find(render(), (node) => node.props?.className === 'pg-author-status-pill');
-  assert.match(text(pill()), /未选题目目录.*未预检/);
-  assert.ok(buttonLabeled(f, initial, '收起核验栏'));
+  assert.equal(pill(), undefined, 'status pill stays hidden until a task directory is bound');
+  assert.equal(buttonLabeled(f, initial, '题目检查器').props['aria-expanded'], true);
   const rail = () => f.find(render(), (node) => node.type === 'aside');
   assert.equal(rail().props.style.width, '380px');
   const splitter = () => f.find(render(), (node) => node.props?.className === 'pg-author-splitter');
@@ -702,12 +702,12 @@ test('[authoring-ui] resizable split rail persists width, resets on double-click
   assert.equal(rail().props.style.width, '380px');
   assert.equal(storage.get('playground.authoring.railWidth.v1'), '380');
 
-  // Hiding inspector removes splitter and updates toggle text; clicking status pill with no dir opens rail + picker.
-  buttonLabeled(f, render(), '收起核验栏').props.onClick();
+  // Hiding inspector removes splitter and updates aria-expanded; choosing a directory reveals the status pill.
+  buttonLabeled(f, render(), '题目检查器').props.onClick();
   assert.equal(rail().props.hidden, true);
   assert.equal(splitter(), undefined);
-  assert.ok(buttonLabeled(f, render(), '展开核验栏'));
-  await pill().props.onClick();
+  assert.equal(buttonLabeled(f, render(), '题目检查器').props['aria-expanded'], false);
+  await buttonLabeled(f, render(), '核验已有的 Harbor 目录').props.onClick();
   assert.equal(pickCount, 1);
   assert.equal(rail().props.hidden, false);
   assert.match(text(pill()), /harbor-demo.*未预检/);

@@ -386,8 +386,8 @@ export function AuthoringPanel(props) {
   const starting = draft?.chatPending === 'start';
   const cannotStart = !workspaceId || !authoring || picking || starting;
   const cannotPick = !workspaceId || !pickAuthorDirectory || picking || Boolean(draft?.chatPending);
-  const inspectLabel = msg('核验与发布', 'Inspect & upload');
-  const toggleLabel = showInspector ? msg('收起核验栏', 'Hide inspector') : msg('展开核验栏', 'Inspect & upload');
+  const inspectLabel = msg('题目检查器', 'Task inspector');
+  const toggleTitle = showInspector ? msg('收起题目检查器', 'Hide task inspector') : msg('展开题目检查器', 'Open task inspector');
   const errorCount = report?.summary?.errors ?? 0;
   const warningCount = report?.summary?.warnings ?? 0;
   const issueCount = report?.findings?.length ?? (errorCount + warningCount);
@@ -417,29 +417,32 @@ export function AuthoringPanel(props) {
       !workspaceId
         ? h('span', { className: 'pg-author-notice', role: 'status' },
           msg('请先在顶栏选择已注册的工作区。', 'Choose a registered workspace in the top bar.'))
-        : h('button', {
-          type: 'button',
-          className: 'pg-author-status-pill',
-          'data-tone': indicatorTone || undefined,
-          disabled: cannotPick && !draft?.directory,
-          title: draft?.directory || msg('选择题目目录并打开核验栏', 'Choose a task directory and open the inspector'),
-          onClick: () => {
-            setInspector(true);
-            if (!draft?.directory) return chooseDirectory();
+        : draft?.directory
+          ? h('button', {
+            type: 'button',
+            className: 'pg-author-status-pill',
+            'data-tone': indicatorTone || undefined,
+            title: draft.directory,
+            onClick: () => setInspector(true),
           },
-        },
-          h('span', { className: 'pg-author-status-dir' }, dirName || msg('未选题目目录', 'No task directory')),
-          h('span', { className: 'pg-author-status-sep', 'aria-hidden': true }, '·'),
-          h('span', { className: 'pg-author-status-stage' }, stageLabel)),
+            h('span', { className: 'pg-author-status-dir' }, dirName),
+            h('span', { className: 'pg-author-status-sep', 'aria-hidden': true }, '·'),
+            h('span', { className: 'pg-author-status-stage' }, stageLabel))
+          : null,
       h('button', {
         type: 'button',
         className: 'pg-button pg-author-toggle',
+        title: toggleTitle,
         'aria-expanded': showInspector,
         'aria-controls': railId,
         onClick: () => setInspector(!showInspector),
       },
+        h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4,
+          strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+          h('rect', { x: 2, y: 2.5, width: 12, height: 11, rx: 1.8 }),
+          h('line', { x1: 10, y1: 2.5, x2: 10, y2: 13.5 })),
         indicatorTone ? h('span', { className: 'pg-author-toggle-dot', 'data-tone': indicatorTone, 'aria-hidden': true }) : null,
-        toggleLabel)),
+        inspectLabel)),
     error ? h('p', { className: 'pg-author-error', role: 'alert' }, message(error)) : null,
     h('div', { className: 'pg-author-body' },
       h('section', { className: 'pg-controller-chat pg-author-chat', 'aria-label': msg('出题对话', 'Authoring chat'),
