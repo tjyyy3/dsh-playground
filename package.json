@@ -47,7 +47,6 @@
     "check:client": "node scripts/build-client.mjs --check",
     "verify:package": "npm run build:client && npm run check:client && node scripts/verify-package.mjs",
     "test": "npm run build:client && npm run check:client && node test/build-client.test.mjs && node test/i18n.test.mjs && node test/read-cache.test.mjs && node test/api.test.mjs && node test/competition-schedules.test.mjs && node test/competitions.test.mjs && node test/challenge-groups.test.mjs && node test/plugin.test.mjs && node test/catalog-tools.test.mjs && node test/controller.test.mjs && node test/codex-chats.test.mjs && node test/workflow.test.mjs && node test/validation.test.mjs && node test/submission.test.mjs && node test/material-access.test.mjs && node test/phase4-statement.test.mjs && node test/phase4-picker.test.mjs && node test/client/cards-authoring.test.mjs && node test/client/catalog-competitions.test.mjs && node test/client/catalog-groups.test.mjs && node test/client/catalog-progress.test.mjs && node test/client/catalog.test.mjs && node test/client/read-perf.test.mjs && node test/client/challenge.test.mjs && node test/client/controller-handoff.test.mjs && node test/client/controller-map.test.mjs && node test/client/controller-navigation.test.mjs && node test/client/controller-rail.test.mjs && node test/client/controller.test.mjs && node test/client/external-chats.test.mjs && node test/client/home.test.mjs && node test/client/i18n-smoke.test.mjs && node test/client/notices.test.mjs && node test/client/settings-auth.test.mjs && node test/client/settings-diagnostics.test.mjs && node test/client/settings-releases.test.mjs && node test/client/settings.test.mjs && node test/client/task-results.test.mjs && node test/client/task-start.test.mjs && node test/client/tasks-history.test.mjs && node test/client/tasks-refresh.test.mjs && node test/client/tasks-submit.test.mjs && node test/client/submissions-starfield.test.mjs && node test/client/tasks.test.mjs && node test/solution-picker.test.mjs && node test/queries.test.mjs && node test/cli.test.mjs && node test/authoring.test.mjs && node test/authoring-upload.test.mjs && node test/releases.test.mjs && node test/validate-release.test.mjs",
-    "test:statement-rendering": "node test/statement-rendering.mjs test/fixtures/statement-renderer",
     "smoke": "node scripts/smoke.mjs",
     "demo:local": "node scripts/demo-local.mjs"
   },
@@ -75,7 +74,6 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@lezer/markdown": "1.8.3",
     "esbuild": "0.28.2"
   }
 }
