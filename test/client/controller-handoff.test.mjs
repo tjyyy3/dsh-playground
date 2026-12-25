@@ -1413,6 +1413,7 @@ test('drawer hands off directly to the selected top-bar workspace initialized co
   });
   assert.deepEqual(h.calls.at(-1), ['open', 'main-one']);
   assert.equal(h.f.find(h.view(), buttonLabelled('主控')).props['aria-selected'], true);
+  assert.equal(h.f.find(h.view(), (node) => node.type === 'controller-slot').props.data.pendingDraft, null);
 
   // Switch back to Catalog; "交给其他工作区主控…" inside the ⋯ menu explicitly opens the modal.
   h.f.find(h.view(), buttonLabelled('赛题')).props.onClick();
@@ -1439,6 +1440,74 @@ test('drawer hands off directly to the selected top-bar workspace initialized co
   assert.deepEqual(taskRequest.getSnapshot(), { id: challengeCard.id, title: challengeCard.titleZh, mode: 'participate' });
   assert.equal(h.dispatchCalls().length, 1);
 });
+
+test('a revisit survives workspace selection and controller creation without dispatching a solve request', async (t) => {
+  const h = await controllerHandoffHarness(t, { inspections: { two: { kind: 'absent' } },
+    query: noticeQuery(singleNotice), dispatch: admittedController });
+  const { handoff } = h.catalog().props;
+  handoff.start({ id: challengeCard.id, title: challengeCard.titleZh }, undefined, { revisit: {
+    bestScore: 0, sota: 92.5, submissionCount: 3, latestAttemptId: 42, localTaskCount: 2,
+  } });
+  assert.equal(h.modalWorkspace(), '');
+  assert.match(text(h.modal()), /不会自动发送/);
+  h.chooseModalWorkspace('two');
+  await h.refresh();
+  await h.checkStatement();
+  assert.deepEqual(h.calls, []);
+  await h.modalButton('创建主控并预填').props.onClick();
+  assert.deepEqual(h.calls, [
+    ['initialize', { workspaceId: 'two', createIfMissing: true, expectedSessionId: null, deferWelcome: true }],
+    ['open', 'new-controller'],
+  ]);
+  assert.equal(h.modal(), undefined);
+  const { pendingDraft, stage } = h.f.find(h.view(), (node) => node.type === 'controller-slot').props.data;
+  assert.equal(stage, 'chat');
+  assert.equal(pendingDraft.workspaceId, 'two');
+  assert.equal(pendingDraft.controllerId, 'new-controller');
+  assert.ok(pendingDraft.prompt.includes(challengeCard.id));
+  assert.ok(pendingDraft.prompt.includes(challengeCard.titleZh));
+  assert.match(pendingDraft.prompt, /最佳得分 0.*SOTA 92\.5.*提交 3 次.*最近提交 #42.*任务 2 个/);
+  assert.match(pendingDraft.prompt, /复用.*工作区.*评分反馈.*不授权提交.*\n本轮目标：$/);
+  assert.doesNotMatch(pendingDraft.prompt, /请协调处理 Playground 赛题|派发子智能体|登记参数/);
+});
+
+for (const result of ['blocked', 'stale']) {
+  test(`a ${result} revisit draft offers one-click copy in chat without sending or inventing scores`, async (t) => {
+    const h = await controllerHandoffHarness(t, { workspaceId: 'one',
+      inspections: { one: { ...existingController('main-one'), blank: false } }, dispatch: admittedController });
+    const menu = () => renderPreferenceMenu(h.f, h.view(), 'language');
+    h.f.find(menu(), (node) => node.props?.['aria-label'] === '界面语言').props.onClick();
+    h.f.find(menu(), (node) => node.props?.role === 'menuitemradio' && /English/.test(text(node))).props.onClick();
+    await h.catalog().props.handoff.start({ id: 'optics', title: 'Optics' }, undefined, undefined,
+      { direct: true, revisit: { localTaskCount: 1 } });
+    assert.deepEqual(h.calls, [['open', 'main-one']]);
+    assert.equal(h.modal(), undefined);
+    const { Component } = h.f.registrations.get('playground.controller.content');
+    const requests = [];
+    const copied = [];
+    t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { writeText: async (value) => copied.push(value) } }));
+    const content = () => ({ type: Component, props: {
+      ...h.f.find(h.view(), (node) => node.type === 'controller-slot').props.data,
+      sessionId: 'main-one', phase: 'active', renderFactorySlot: () => null,
+      initializeDraft: (id, prompt) => { requests.push([id, prompt]); return result; },
+    } });
+    await h.f.mount(content());
+    const fallback = await h.f.mount(content());
+    assert.equal(requests.length, 1);
+    const [[id, prompt]] = requests;
+    assert.equal(id, 'main-one');
+    assert.match(prompt, /Optics.*optics.*1 local task.*reuse existing.*latest attempt and scoring feedback.*No submissions.*My goal/s);
+    assert.doesNotMatch(prompt, /Best score|SOTA|Known submissions|Latest attempt #|undefined|null|NaN|[\u4e00-\u9fff]/);
+    const notice = h.f.find(fallback, (node) => node.props?.role === 'status' && text(node).includes('Could not prefill'));
+    assert.doesNotMatch(text(notice), /[\u4e00-\u9fff]/);
+    assert.deepEqual(copied, []);
+    await buttonLabeled(h.f, notice, 'Copy prompt').props.onClick();
+    assert.deepEqual(copied, [prompt]);
+    h.f.find(notice, (node) => node.props?.['aria-label'] === 'Dismiss notice').props.onClick();
+    assert.equal(content().props.pendingDraft, null);
+    assert.deepEqual(h.dispatchCalls(), []);
+  });
+}
 
 test('drawer preserves the confirmation modal when workspace is unselected or controller is absent, incomplete, blank, unknown-blank, archived, or notice-scoped, and falls back to modal on direct dispatch refusal', async (t) => {
   focusDom(t);

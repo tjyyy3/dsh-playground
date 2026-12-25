@@ -32,6 +32,34 @@ const catalogCss = `
   .pg-catalog-periods .pg-button[aria-pressed=true]{background:var(--pg-control-line);color:var(--pg-text)}
   .pg-catalog-deadline{display:flex;align-items:baseline;gap:6px;font-size:12px;color:var(--pg-muted)}
   .pg-catalog-deadline strong{font-family:var(--pg-font-mono);font-size:26px;font-weight:500;color:var(--pg-accent)}
+  .pg-catalog-deadlines{display:grid;gap:6px;margin:12px 0 0;padding:10px 12px;border:1px solid var(--pg-line);border-radius:var(--pg-r8);background:var(--pg-panel)}
+  .pg-catalog-deadline-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 10px;font-size:12px;color:var(--pg-text)}
+  .pg-catalog-deadline-head-main{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;min-width:0}
+  .pg-catalog-deadline-heading{margin:0;font:600 12.5px/1.4 var(--pg-font-title);color:var(--pg-text)}
+  .pg-catalog-deadline-summary{color:var(--pg-muted);font-size:11px}
+  .pg-catalog .pg-catalog-deadline-toggle{flex:none;display:inline-flex;align-items:center;min-height:28px;padding:4px 10px;border:1px solid var(--pg-control-line);border-radius:var(--pg-r6);background:var(--pg-panel);color:var(--pg-muted);font:500 11.5px var(--pg-font-body);cursor:pointer}
+  .pg-catalog .pg-catalog-deadline-toggle:hover{background:var(--pg-hover);color:var(--pg-text)}
+  .pg-catalog .pg-catalog-deadline-toggle:focus-visible{outline:2px solid var(--pg-accent);outline-offset:2px}
+  .pg-catalog-deadline-lists{display:grid;gap:6px;min-width:0}
+  .pg-catalog-deadline-group{display:flex;align-items:flex-start;gap:8px;min-width:0}
+  .pg-catalog-deadline-kind{flex:none;min-height:28px;margin-top:4px;display:inline-flex;align-items:center;padding:0 6px;border-radius:var(--pg-r4);background:var(--pg-inset);color:var(--pg-muted);font:11px/1 var(--pg-font-mono)}
+  /* One row that scrolls sideways, so the rail stays two rows tall in a narrow panel; the 4px keeps the focus ring
+     unclipped, the extra 12px on the right keeps the last chip clear of the fade that hints at more to scroll. */
+  .pg-catalog .pg-catalog-deadline-list{display:flex;flex-wrap:nowrap;flex:1;gap:6px;min-width:0;margin:-4px;padding:4px 12px 4px 4px;overflow-x:auto;list-style:none;scrollbar-width:thin;-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 14px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 14px),transparent)}
+  .pg-catalog .pg-catalog-deadline-list>li{flex:0 0 auto;min-width:0;max-width:min(100%,340px)}
+  .pg-catalog .pg-deadline-chip{display:inline-flex;align-items:center;gap:8px;min-height:28px;max-width:100%;padding:3px 10px 3px 8px;border:1px solid var(--pg-control-line);border-radius:var(--pg-r6);background:var(--pg-base);color:var(--pg-text);font-size:12px;text-align:start;cursor:pointer}
+  .pg-catalog .pg-deadline-chip:focus-visible{outline:2px solid var(--pg-accent);outline-offset:2px}
+  .pg-deadline-when{display:inline-flex;flex:none;align-items:baseline;gap:3px;font-size:11px;white-space:nowrap;color:var(--pg-muted)}
+  .pg-deadline-when strong{font:500 13px/1 var(--pg-font-mono);color:var(--pg-text)}
+  .pg-deadline-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pg-catalog .pg-deadline-chip[data-kind=start]{border-color:var(--pg-info-line);background:var(--pg-info-soft)}
+  .pg-catalog .pg-deadline-chip[data-kind=start] .pg-deadline-when strong{color:var(--pg-info)}
+  .pg-catalog .pg-deadline-chip[data-urgent=true]{border-color:var(--pg-warning-line);background:var(--pg-warning-soft)}
+  .pg-deadline-chip[data-urgent=true] .pg-deadline-when{color:var(--pg-warning-text)}
+  .pg-deadline-chip[data-urgent=true] .pg-deadline-when strong{color:var(--pg-warning)}
+  .pg-catalog .pg-deadline-chip:hover{background:var(--pg-hover);border-color:var(--pg-input-outline)}
+  .pg-catalog .pg-deadline-chip[data-kind=start]:hover{background:var(--pg-info-soft);border-color:var(--pg-info)}
+  .pg-catalog .pg-deadline-chip[data-urgent=true]:hover{background:var(--pg-warning-soft);border-color:var(--pg-warning)}
   .pg-catalog-incomplete{display:flex;flex:1 0 100%;align-items:center;gap:8px}
   .pg-catalog-open.pg-button{min-height:34px;padding:4px 12px;border-radius:var(--pg-r6);font-size:12.5px}
   .pg-catalog-open::after{content:' ↗'}

@@ -5,6 +5,7 @@ import {
   buildOrganicNebulaHull,
   clamp,
   hashString,
+  placeFixedLabels,
 } from './geometry.js';
 import {
   buildHighDensitySubClusters,
@@ -47,8 +48,15 @@ export {
 } from './domains.js';
 
 export function computeStarfieldLayout(groups, options = {}) {
-  const { measurePill = () => ({ pillW: 320 }), unlitByCompetition, showUnlit = true, bookmarks = [], liveMemberships = null } =
-    typeof options === 'function' ? { measurePill: options } : options;
+  const {
+    measurePill = () => ({ pillW: 320 }),
+    localize = (zh) => zh,
+    titleOf,
+    unlitByCompetition,
+    showUnlit = true,
+    bookmarks = [],
+    liveMemberships = null,
+  } = typeof options === 'function' ? { measurePill: options } : options;
   const list = Array.isArray(groups) ? [...groups] : [];
   if (!list.length) {
     return { nebulae: [], stars: [], worldW: WORLD_W, worldH: WORLD_H, hasHighDensity: false };
@@ -126,23 +134,16 @@ export function computeStarfieldLayout(groups, options = {}) {
     subClusters.forEach((sc, idx) => {
       let sx = nbCenter.x;
       let sy = nbCenter.y;
-      let dirX = 0;
-      let dirY = -1;
       if (putLastCenter && idx === scCount - 1) {
         sx = nbCenter.x - 8;
         sy = nbCenter.y - 6;
-        dirX = 0;
-        dirY = -1;
       } else if (ringCount > 1) {
         const angle = -Math.PI * 0.78 + (idx / ringCount) * Math.PI * 2;
-        dirX = Math.cos(angle);
-        dirY = Math.sin(angle);
-        sx = nbCenter.x + dirX * orbitRx;
-        sy = nbCenter.y + dirY * orbitRy;
+        sx = nbCenter.x + Math.cos(angle) * orbitRx;
+        sy = nbCenter.y + Math.sin(angle) * orbitRy;
       }
       sc.anchorX = clamp(sx, 140, worldW - 140);
       sc.anchorY = clamp(sy, 150, worldH - 130);
-      sc.calloutDir = [dirX, dirY];
 
       const trCount = sc.tracks.length;
       const trOrbit = trCount <= 2 ? 78 : trCount === 3 ? 98 : 114;
@@ -330,13 +331,7 @@ export function computeStarfieldLayout(groups, options = {}) {
     const placeBottom = !shared && !nb.highDensity && nb.shape.tier !== 1 && members.length > 1 && nebulae.length >= 3 && hull.cy > worldH * 0.60;
     const labelX = clamp(hull.cx, 166, worldW - 166);
     const labelY = clamp(placeBottom ? hull.bounds.maxY + 2 : hull.bounds.minY - 2, 34, worldH - 26);
-    const { threads, subClusters, subClusterWeb } = buildNebulaConnections(
-      nb,
-      members,
-      starByKey,
-      worldW,
-      worldH,
-    );
+    const { threads, subClusters, subClusterWeb } = buildNebulaConnections(nb, members, starByKey, localize);
 
     const dust = nb.highDensity ? [] : Array.from({ length: Math.min(48, nb.remaining) }, (_, i) => {
       const anchor = members[members.length - 1 - i % Math.ceil(members.length / 2)];
@@ -391,11 +386,10 @@ export function computeStarfieldLayout(groups, options = {}) {
     });
   }
 
-  // Keep nebula title pills clear of lit-star titles, then separate overlapping pills upward first.
-  const litStars = stars.filter((star) => !star.group?.unlit);
+  // Leave room for lit titles before fixing the global label positions.
   for (const nb of laidNebulae) {
     const placeBottom = nb.labelY > nb.cy;
-    for (const star of litStars) {
+    for (const star of lit) {
       if (Math.abs(nb.labelX - star.x) < nb.pillW / 2 + 64 && Math.abs(nb.labelY - (star.y - 35)) < 24) {
         nb.labelY = placeBottom
           ? clamp(Math.max(nb.labelY, star.y + 46), 28, worldH - 28)
@@ -403,21 +397,7 @@ export function computeStarfieldLayout(groups, options = {}) {
       }
     }
   }
-  for (let i = 0; i < laidNebulae.length; i++) {
-    for (let j = i + 1; j < laidNebulae.length; j++) {
-      const a = laidNebulae[i];
-      const b = laidNebulae[j];
-      if (Math.abs(a.labelX - b.labelX) < (a.pillW + b.pillW) / 2 && Math.abs(a.labelY - b.labelY) < 38) {
-        const [upper, lower] = a.labelY <= b.labelY ? [a, b] : [b, a];
-        const shiftedUp = lower.labelY - 38;
-        if (shiftedUp >= 28) {
-          upper.labelY = Math.min(upper.labelY, shiftedUp);
-        } else {
-          lower.labelY = clamp(upper.labelY + 38, 28, worldH - 28);
-        }
-      }
-    }
-  }
+  placeFixedLabels(laidNebulae, stars, { worldW, worldH, titleOf });
 
   return { nebulae: laidNebulae, stars, worldW, worldH, hasHighDensity };
 }
