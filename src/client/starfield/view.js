@@ -29,7 +29,7 @@ import { starfieldLabelAlphas } from './geometry.js';
 import { periodLabelPair } from './constellation.js';
 import { builtInPeriodsForCompetition } from './domains.js';
 import { challengeDisplayTitle, formatScore, nebulaDisplayName, starSearchText } from './format.js';
-import { attemptTimestampMs } from './progress-frontier.js';
+import { attemptTimestampMs, scoreProgressOf } from './progress-frontier.js';
 import { StarfieldInspectorRail } from './rail.js';
 import { starfieldCss } from './styles.js';
 
@@ -858,7 +858,9 @@ export function StarfieldView({
   const worldW = layout.worldW ?? WORLD_W;
   const worldH = layout.worldH ?? WORLD_H;
   const hasHighDensity = Boolean(layout.hasHighDensity);
-  const zoomMin = hasHighDensity ? ZOOM_MIN_DENSE : ZOOM_MIN;
+  const worldScale = Math.max(1, worldW / WORLD_W);
+  const zoomMin = hasHighDensity ? (worldScale > 1.35 ? 0.78 : ZOOM_MIN_DENSE) : ZOOM_MIN;
+  const zoomMax = Number(clamp(ZOOM_MAX * worldScale, ZOOM_MAX, 5.5).toFixed(2));
   const fit = fitCamera(layout.stars.length, worldW, worldH, hasHighDensity);
   const [manualCamera, setCamera] = React.useState(null);
   const camera = manualCamera ?? fit;
@@ -890,7 +892,7 @@ export function StarfieldView({
 
   const animateCamera = React.useCallback((tx, ty, tz, duration = 420) => {
     cancelCameraAnimation();
-    const target = { x: tx, y: ty, zoom: clamp(tz, zoomMin, ZOOM_MAX) };
+    const target = { x: tx, y: ty, zoom: clamp(tz, zoomMin, zoomMax) };
     if (prefersReducedMotion() || typeof globalThis.requestAnimationFrame !== 'function' || duration <= 0) {
       setCamera(target);
       return;
@@ -912,7 +914,7 @@ export function StarfieldView({
       else animFrameRef.current = null;
     };
     animFrameRef.current = globalThis.requestAnimationFrame(step);
-  }, [cancelCameraAnimation, zoomMin]);
+  }, [cancelCameraAnimation, zoomMin, zoomMax]);
 
   React.useEffect(() => cancelCameraAnimation, [cancelCameraAnimation]);
 
@@ -985,7 +987,7 @@ export function StarfieldView({
       if (!scale) return;
       const cam = cameraRef.current;
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? rect.height : 1;
-      const zoom = clamp(cam.zoom * Math.exp(-event.deltaY * unit * 0.0015), zoomMin, ZOOM_MAX);
+      const zoom = clamp(cam.zoom * Math.exp(-event.deltaY * unit * 0.0015), zoomMin, zoomMax);
       if (zoom === cam.zoom) return;
       event.preventDefault();
       cancelCameraAnimation();
@@ -998,7 +1000,7 @@ export function StarfieldView({
     };
     svg.addEventListener('wheel', onWheel, { passive: false });
     return () => svg.removeEventListener('wheel', onWheel);
-  }, [active, canvasReady, worldW, worldH, zoomMin, cancelCameraAnimation]);
+  }, [active, canvasReady, worldW, worldH, zoomMin, zoomMax, cancelCameraAnimation]);
 
   const maxRailWidth = React.useCallback(() => {
     const hostW = pageRef.current?.getBoundingClientRect?.().width;
@@ -1139,7 +1141,7 @@ export function StarfieldView({
     if (selectedNebula && !star.nebulae.includes(selectedNebula)) setSelectedNebula(null);
     setActiveSubClusterId(star.subClusterKey ?? null);
     setRailMode(star.group.unlit ? 'unlit' : 'star');
-    if (zoom) animateCamera(star.x, star.y, Math.max(cameraRef.current.zoom, 1.48), 420);
+    if (zoom) animateCamera(star.x, star.y, Math.min(zoomMax, Math.max(cameraRef.current.zoom, 1.48 * Math.min(worldScale, 1.65))), 420);
   };
   const flyToStar = (star) => selectStar(star, { zoom: true });
 
@@ -1169,13 +1171,13 @@ export function StarfieldView({
     if (lv === 2) {
       if (hasHighDensity && activeSubCluster) {
         setActiveSubClusterId(activeSubCluster.id);
-        animateCamera(activeSubCluster.x, activeSubCluster.y, 1.46, 420);
+        animateCamera(activeSubCluster.x, activeSubCluster.y, Math.min(zoomMax, Math.max(1.46, 1.25 * worldScale)), 420);
         return;
       }
       if (activeContextNebula) {
         setSelectedNebula(activeContextNebula.id);
         setRailMode('nebula');
-        animateCamera(activeContextNebula.cx, activeContextNebula.cy, 1.36, 420);
+        animateCamera(activeContextNebula.cx, activeContextNebula.cy, Math.min(zoomMax, Math.max(1.36, 1.15 * worldScale)), 420);
       }
     }
   };
@@ -1249,13 +1251,13 @@ export function StarfieldView({
               type: 'range',
               className: 'pg-starfield-zoom-slider',
               min: zoomMin,
-              max: ZOOM_MAX,
+              max: zoomMax,
               step: 0.01,
               value: Number(z.toFixed(2)),
               'aria-label': msg('画布缩放', 'Canvas zoom'),
               onChange: (event) => {
                 cancelCameraAnimation();
-                const nextZoom = clamp(Number(event.target.value), zoomMin, ZOOM_MAX);
+                const nextZoom = clamp(Number(event.target.value), zoomMin, zoomMax);
                 const next = { ...(cameraRef.current ?? fit), zoom: nextZoom };
                 cameraRef.current = next;
                 setCamera(next);
@@ -1338,6 +1340,8 @@ export function StarfieldView({
             const rx = solo ? 54 : (nb.bounds.maxX - nb.bounds.minX) * 0.72;
             const ry = solo ? 54 : (nb.bounds.maxY - nb.bounds.minY) * 0.72;
             const { pillName, pillMeta, pillText, pillW } = nb;
+            const pillScale = Number(clamp(vw / 1280, 1, 2).toFixed(3));
+            const dotOffsetX = -Math.min(pillW / 2 - 8, estimateTextWidth(pillName, 13) / 2 + 9);
             return h('g', {
               key: nb.id,
               'data-nebula': nb.id,
@@ -1416,6 +1420,7 @@ export function StarfieldView({
               tabIndex: 0,
               'aria-pressed': isActive,
               'aria-label': pillText,
+              transform: `translate(${nb.labelX.toFixed(1)} ${nb.labelY.toFixed(1)}) scale(${pillScale})`,
               onClick: nb.highDensity && semLevel === 0 ? (event) => {
                 event?.stopPropagation?.();
                 if (dragRef.current.suppressClick) { dragRef.current.suppressClick = false; return; }
@@ -1431,15 +1436,15 @@ export function StarfieldView({
                 toggleNebula(nb.id);
               },
             },
-            h('rect', { x: (nb.labelX - pillW / 2).toFixed(1), y: (nb.labelY - 17).toFixed(1), width: pillW.toFixed(1), height: 33, rx: 8, className: 'pg-nebula-pill-hit' }),
+            h('rect', { x: (-pillW / 2).toFixed(1), y: '-17', width: pillW.toFixed(1), height: 33, rx: 8, className: 'pg-nebula-pill-hit' }),
             h('circle', {
-              cx: (nb.labelX - Math.min(pillW / 2 - 8, estimateTextWidth(pillName, 13) / 2 + 9)).toFixed(1),
-              cy: (nb.labelY - 5).toFixed(1),
+              cx: dotOffsetX.toFixed(1),
+              cy: '-5',
               r: isActive ? 4 : 3.4,
               fill: nb.color,
             }),
-            h('text', { x: (nb.labelX + 5).toFixed(1), y: (nb.labelY - 1).toFixed(1), textAnchor: 'middle', className: 'pg-atlas-nebula-title' }, pillName),
-            h('text', { x: nb.labelX.toFixed(1), y: (nb.labelY + 12).toFixed(1), textAnchor: 'middle', className: 'pg-atlas-nebula-sub' }, pillMeta)));
+            h('text', { x: '5', y: '-1', textAnchor: 'middle', className: 'pg-atlas-nebula-title' }, pillName),
+            h('text', { x: '0', y: '12', textAnchor: 'middle', className: 'pg-atlas-nebula-sub' }, pillMeta)));
           })),
         h('g', { className: 'pg-star-nodes' },
           layout.stars.map((star) => {
@@ -1477,9 +1482,10 @@ export function StarfieldView({
             }
             const toneColor = statusStrokeVar(star.status);
             const metrics = metricsOf(star.group);
-            const { bestScore, sota } = metrics;
-            const hasSotaRatio = Number.isFinite(bestScore) && Number.isFinite(sota) && sota > 0 && bestScore >= 0;
-            const pct = hasSotaRatio ? clamp(bestScore / sota, 0, 1) : null;
+            const progress = scoreProgressOf(metrics);
+            const hasProgressTrack = progress !== null;
+            const pct = progress ? progress.pct : null;
+            const showProgressArc = progress !== null && (progress.mode === 'sota' || progress.pct > 0);
             const morph = inDense ? starScaleMorph : 1;
             const ringAlpha = inDense ? 0.32 + 0.68 * smoothstep(0.25, 0.82, morph) : 1;
             const r = isActive ? 10.5 : 8.5;
@@ -1519,16 +1525,18 @@ export function StarfieldView({
               star.status === 'running' ? h('circle', { cx: star.x.toFixed(1), cy: star.y.toFixed(1), r: inDense ? (6 + morph * 6) : 12, fill: 'none', stroke: toneColor, strokeWidth: 1.3, className: 'pg-star-pulse' }) : null,
               h('circle', {
                 cx: star.x.toFixed(1), cy: star.y.toFixed(1), r, fill: 'var(--pg-star-card-bg)',
-                stroke: hasSotaRatio ? 'var(--pg-track)' : toneColor, style: { '--pg-tone': toneColor },
-                strokeOpacity: hasSotaRatio ? 0.44 : (isActive ? 0.58 : 0.38),
+                stroke: hasProgressTrack ? 'var(--pg-track)' : toneColor, style: { '--pg-tone': toneColor },
+                strokeOpacity: hasProgressTrack ? 0.44 : (isActive ? 0.58 : 0.38),
                 opacity: ringAlpha < 1 ? ringAlpha.toFixed(2) : undefined, strokeWidth: 1.8,
               }),
-              pct !== null ? h('circle', {
+              showProgressArc ? h('circle', {
                 cx: star.x.toFixed(1), cy: star.y.toFixed(1), r, fill: 'none', stroke: toneColor, strokeWidth: 2, strokeLinecap: 'round',
                 opacity: ringAlpha < 1 ? ringAlpha.toFixed(2) : undefined,
                 strokeDasharray: `${(circ * pct).toFixed(1)} ${circ.toFixed(1)}`,
                 transform: `rotate(-90 ${star.x.toFixed(1)} ${star.y.toFixed(1)})`,
-                'data-sota-arc': Math.round(pct * 100),
+                ...(progress.mode === 'sota'
+                  ? { 'data-sota-arc': Math.round(pct * 100) }
+                  : { 'data-score-arc': Math.round(pct * 100) }),
               }) : null,
               h('path', { transform: `translate(${star.x} ${star.y})`, fill: toneColor,
                 d: `M0 -${coreH} Q${coreQ} -${coreQ} ${coreW} 0 Q${coreQ} ${coreQ} 0 ${coreH} Q-${coreQ} ${coreQ} -${coreW} 0 Q-${coreQ} -${coreQ} 0 -${coreH}` }),

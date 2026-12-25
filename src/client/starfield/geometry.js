@@ -1,7 +1,7 @@
 export const WORLD_W = 1040;
 export const WORLD_H = 660;
 export const ZOOM_MIN = 0.6;
-export const ZOOM_MIN_DENSE = 0.54;
+export const ZOOM_MIN_DENSE = 0.45;
 export const ZOOM_MAX = 2.2;
 const ZOOM_L1 = 0.90;
 export const ZOOM_L2 = 1.35;
@@ -27,9 +27,10 @@ export function starfieldLabelAlphas(z, hasHighDensity) {
 
 export function fitCamera(count, worldW = WORLD_W, worldH = WORLD_H, hasHighDensity = false) {
   if (hasHighDensity) {
-    return { x: worldW / 2, y: worldH / 2, zoom: 0.72 };
+    const zoom = worldW > 1800 ? 0.88 : 0.72;
+    return { x: worldW / 2, y: worldH / 2, zoom };
   }
-  const zoom = count === 1 ? 1.4 : count === 2 || count === 3 ? 1.2 : 1;
+  const zoom = count === 1 ? 1.4 : count === 2 || count === 3 ? 1.2 : worldW > WORLD_W ? 0.94 : 1;
   return { x: worldW / 2, y: worldH / 2, zoom };
 }
 
@@ -190,12 +191,19 @@ export function placeFixedLabels(nebulae, stars, { worldW, worldH, titleOf }) {
     const radius = star.group.unlit ? 5 : 16;
     return labelBox(star.x, star.y, radius * 2, radius, radius);
   });
+  const hasDense = nebulae.some((nb) => nb.highDensity);
+  const overviewZoom = hasDense ? (worldW > 1800 ? 0.88 : 0.72) : 1;
+  const pillScale = clamp((worldW / overviewZoom) / 1280, 1, 2);
+  const pillAscent = Math.ceil(17 * pillScale);
+  const pillDescent = Math.ceil(16 * pillScale);
+  const pillStep = Math.ceil(38 * pillScale);
   for (const nb of [...nebulae].sort((a, b) => b.labelY - a.labelY)) {
     // Shared stars can stack several rows of pills against the top edge.
     // Only pills may move down when all the slots above are occupied.
-    const slotAt = (y) => findSlotAbove(nb.labelX, y, nb.pillW, 17, 16, periodBoxes, worldW);
+    const scaledW = Math.ceil(nb.pillW * pillScale);
+    const slotAt = (y) => findSlotAbove(nb.labelX, y, scaledW, pillAscent, pillDescent, periodBoxes, worldW);
     let pill = slotAt(nb.labelY);
-    for (let y = nb.labelY + 38; pill.box.minY < 0 && y <= worldH - 16; y += 38) {
+    for (let y = nb.labelY + pillStep; pill.box.minY < 0 && y <= worldH - pillDescent; y += pillStep) {
       pill = slotAt(y);
     }
     periodBoxes.push(pill.box);

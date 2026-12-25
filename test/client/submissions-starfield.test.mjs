@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   HIGH_DENSITY_THRESHOLD,
+  ZOOM_MIN_DENSE,
   buildLiveChallengeSeriesIndex,
   computeStarfieldLayout,
   estimateTextWidth,
+  fitCamera,
   mergeStarfieldChallenges,
   resolveChallengeSeries,
   resolveStarLabels,
@@ -17,7 +19,7 @@ import {
 } from '../../src/client/starfield/geometry.js';
 import { constellationGeometry } from '../../src/client/starfield/constellation.js';
 import { nebulaCentersForCount } from '../../src/client/starfield/domains.js';
-import { computeProgressFrontier } from '../../src/client/starfield/progress-frontier.js';
+import { computeProgressFrontier, scoreProgressOf } from '../../src/client/starfield/progress-frontier.js';
 import { starfieldCss } from '../../src/client/starfield/styles.js';
 import { challengeDetailCss } from '../../src/client/catalog/styles.js';
 import { collaborationMapCss } from '../../src/client/controller/collaboration-map-styles.js';
@@ -1468,4 +1470,310 @@ test('[starfield] Starfield views preserve significant precision for tiny fracti
   assert.match(text(detailCard), /SOTA 0\.00425/);
   const attemptRow = f.find(tree, (n) => n.props?.['data-attempt-id'] === '901');
   assert.match(text(attemptRow), /0\.003/);
+});
+
+test('[starfield] multi-nebula layout separates a 56-star mega-nebula, medium nebula, and 1-star nebulae with zero hull or pill overlap', () => {
+  const mkGroup = (id, title, competitions) => ({
+    key: JSON.stringify([railBase, id]),
+    challenge: { id, title, baseUrl: railBase, ...(competitions ? { competitions } : {}) },
+    rows: [],
+  });
+
+  // 56 lit stars in bohr-product across 6 periods (period 1 has 16 stars across 3 tracks).
+  const bohrP1 = Array.from({ length: 16 }, (_, i) => `bohr-p1-${i}`);
+  const bohrP2 = Array.from({ length: 10 }, (_, i) => `bohr-p2-${i}`);
+  const bohrP3 = Array.from({ length: 9 }, (_, i) => `bohr-p3-${i}`);
+  const bohrP4 = Array.from({ length: 8 }, (_, i) => `bohr-p4-${i}`);
+  const bohrP5 = Array.from({ length: 7 }, (_, i) => `bohr-p5-${i}`);
+  const bohrP6 = Array.from({ length: 6 }, (_, i) => `bohr-p6-${i}`);
+  const pkuIds = Array.from({ length: 9 }, (_, i) => `pku-c-${i}`);
+  const liveMemberships = {
+    'bohr-product': {
+      competitionId: 'bohr-product',
+      periods: [
+        {
+          slug: '1',
+          labelZh: '第一期',
+          challengeIds: bohrP1,
+          groups: [
+            { key: 'writing', labelZh: '学术写作', challengeIds: bohrP1.slice(0, 6) },
+            { key: 'reading', labelZh: '文献阅读', challengeIds: bohrP1.slice(6, 11) },
+            { key: 'plotting', labelZh: '科研绘图', challengeIds: bohrP1.slice(11) },
+          ],
+        },
+        { slug: '2', labelZh: '第二期', challengeIds: bohrP2 },
+        { slug: '3', labelZh: '第三期', challengeIds: bohrP3 },
+        { slug: '4', labelZh: '第四期', challengeIds: bohrP4 },
+        { slug: '5', labelZh: '第五期', challengeIds: bohrP5 },
+        { slug: '6', labelZh: '第六期', challengeIds: bohrP6 },
+      ],
+    },
+    pku: {
+      competitionId: 'pku',
+      periods: [
+        { slug: '1', labelZh: '第一单元', challengeIds: pkuIds.slice(0, 3) },
+        { slug: '2', labelZh: '第二单元', challengeIds: pkuIds.slice(3, 6) },
+        { slug: '3', labelZh: '第三单元', challengeIds: pkuIds.slice(6) },
+      ],
+    },
+  };
+
+  const groups = [
+    ...[...bohrP1, ...bohrP2, ...bohrP3, ...bohrP4, ...bohrP5, ...bohrP6].map((id, i) => mkGroup(id, `周赛题 ${i + 1}`)),
+    ...pkuIds.map((id, i) => mkGroup(id, `北大题 ${i + 1}`)),
+    mkGroup('solo-knight', '科学骑士单题', [{ id: 'knight-s4', nameZh: '科学骑士大师赛', nameEn: 'Science Knight Masters' }]),
+    mkGroup('solo-light', '追光者单题', [{ id: 'light-chasing', nameZh: '追光者计划', nameEn: 'Light Chasing' }]),
+    mkGroup('solo-other', '其他赛题单题'),
+  ];
+
+  const unlitByCompetition = new Map([
+    ['pku', {
+      total: 20,
+      items: Array.from({ length: 11 }, (_, i) => ({ id: `pku-unlit-${i}`, title: `PKU Unlit ${i}` })),
+      currentPeriodIds: [],
+    }],
+  ]);
+
+  for (const showUnlit of [false, true]) {
+    const layout = computeStarfieldLayout(groups, {
+      liveMemberships,
+      unlitByCompetition,
+      showUnlit,
+      measurePill: () => ({ pillW: 220 }),
+    });
+    assert.deepEqual(
+      layout,
+      computeStarfieldLayout(groups, { liveMemberships, unlitByCompetition, showUnlit, measurePill: () => ({ pillW: 220 }) }),
+      'multi-nebula layout is deterministic',
+    );
+    assert.equal(layout.nebulae.length, 5);
+    assert.equal(layout.hasHighDensity, true);
+
+    const hullBoxes = layout.nebulae.map((nb) => nb.bounds);
+    const pillBoxes = layout.nebulae.map((nb) => nb.pill);
+    const unionBoxes = layout.nebulae.map((nb) => ({
+      minX: Math.min(nb.bounds.minX, nb.pill.minX),
+      maxX: Math.max(nb.bounds.maxX, nb.pill.maxX),
+      minY: Math.min(nb.bounds.minY, nb.pill.minY),
+      maxY: Math.max(nb.bounds.maxY, nb.pill.maxY),
+    }));
+
+    assertDisjoint(hullBoxes);
+    assertDisjoint(pillBoxes);
+    assertDisjoint(unionBoxes);
+
+    for (const box of unionBoxes) {
+      assert.ok(box.minX >= 0 && box.maxX <= layout.worldW && box.minY >= 0 && box.maxY <= layout.worldH,
+        `nebula union box stays inside world ${layout.worldW}x${layout.worldH}: ${JSON.stringify(box)}`);
+    }
+
+    const cam = fitCamera(layout.stars.length, layout.worldW, layout.worldH, layout.hasHighDensity);
+    assert.ok(cam.zoom >= ZOOM_MIN_DENSE && cam.zoom < 0.90, `overview fit zoom ${cam.zoom} stays in L0 and within zoomMin`);
+    assert.ok(layout.worldW / cam.zoom >= layout.worldW && layout.worldH / cam.zoom >= layout.worldH, 'fitCamera frames full world');
+  }
+});
+
+test('[starfield] overview filter dropdown groups multi-period contests in optgroups and includes small contests', async (t) => {
+  const bohrIds = Array.from({ length: 14 }, (_, i) => `bohr-f-${i}`);
+  const knightIds = ['kn-1', 'kn-2'];
+  const otherId = 'misc-solo';
+  const attempts = [
+    ...bohrIds.map((id, i) => ({
+      id: i + 1, challengeId: id, challengeTitle: `Bohr ${i}`, challengeTitleZh: `周赛题 ${i}`, score: 60 + i, scoringState: { scoreIsFinal: true },
+    })),
+    ...knightIds.map((id, i) => ({
+      id: 100 + i, challengeId: id, challengeTitle: `Knight ${i}`, challengeTitleZh: `骑士题 ${i}`, score: 75 + i, scoringState: { scoreIsFinal: true },
+    })),
+    { id: 200, challengeId: otherId, challengeTitle: 'Solo Other', challengeTitleZh: '其他单题', score: 50, scoringState: { scoreIsFinal: true } },
+  ];
+  const f = await submitFixture(t, {
+    account: railAccount,
+    platformBase: railBase,
+    query: async ({ action }) => {
+      if (action === 'atlas_schedules') {
+        return {
+          ok: true,
+          memberships: {
+            'bohr-product': {
+              periods: [
+                { slug: '1', labelZh: '第一期', challengeIds: bohrIds.slice(0, 7) },
+                { slug: '2', labelZh: '第二期', challengeIds: bohrIds.slice(7) },
+              ],
+            },
+            'knight-s4': {
+              periods: [{ slug: 'main', labelZh: '主赛道', challengeIds: knightIds }],
+            },
+          },
+        };
+      }
+      if (action === 'my_attempts') return { ok: true, baseUrl: railBase, attemptEvidence: attempts };
+      if (action === 'catalog') return { ok: true, challenges: { items: [] } };
+      return { ok: true };
+    },
+  });
+  f.find(f.renderElement(f.page), (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+  const view = f.component(f.renderElement(f.page), 'StarfieldView');
+  const mounted = renderWithEffects(f, view, (node) => f.expand(f.renderElement(node, { workspaceTasks: [] }),
+    ['StarfieldQuickSearch', 'StarfieldInspectorRail', 'OfficialProgressChart'], 'starfield-filter'));
+  t.after(() => mounted.unmount());
+  mounted.update();
+  await settle();
+  mounted.update();
+  await settle();
+  let tree = mounted.update();
+
+  const rail = () => f.find(tree, (n) => n.props?.['data-rail-mode']);
+  const filterSelect = () => f.find(rail(), (n) => n.props?.className === 'pg-sf-period-select');
+  const rowIds = () => findAll(rail(), (n) => n.props?.className === 'pg-sf-row' && n.props?.['data-challenge-id']).map((n) => n.props['data-challenge-id']);
+  const pickFilter = (value) => {
+    filterSelect().props.onChange({ target: { value } });
+    tree = mounted.update();
+  };
+
+  assert.equal(rail().props['data-rail-mode'], 'all');
+  const select = filterSelect();
+  assert.ok(select, 'overview mode renders competition + period filter dropdown');
+  assert.equal(select.props.value, 'all');
+
+  const topOptions = findAll(select, (n) => n.type === 'option');
+  assert.equal(topOptions[0].props.value, 'all');
+  assert.equal(text(topOptions[0]), '全部赛事 / 分期');
+
+  const optgroups = findAll(select, (n) => n.type === 'optgroup');
+  assert.equal(optgroups.length, 1, 'only multi-subcluster competition renders an optgroup');
+  assert.equal(optgroups[0].props.label, '玻尔AI产品周赛');
+  assert.deepEqual(
+    findAll(optgroups[0], (n) => n.type === 'option').map((o) => [o.props.value, text(o)]),
+    [
+      ['nebula:bohr-product', '全部 · 玻尔AI产品周赛'],
+      ['period:bohr-product:p:1', '第一期'],
+      ['period:bohr-product:p:2', '第二期'],
+    ],
+  );
+  assert.ok(topOptions.some((o) => o.props.value === 'nebula:knight-s4'), 'small competition is directly selectable');
+  assert.ok(topOptions.some((o) => o.props.value === 'nebula:other'), 'other competition is directly selectable');
+
+  // Filter by whole multi-period competition
+  pickFilter('nebula:bohr-product');
+  assert.equal(rowIds().length, 14);
+  assert.ok(rowIds().every((id) => id.startsWith('bohr-f-')));
+
+  // Filter by specific period inside multi-period competition
+  pickFilter('period:bohr-product:p:1');
+  assert.equal(rowIds().length, 7);
+  assert.deepEqual(rowIds().sort(), bohrIds.slice(0, 7).sort());
+
+  // Filter by small single-period competition
+  pickFilter('nebula:knight-s4');
+  assert.deepEqual(rowIds().sort(), knightIds);
+
+  // Filter by 1-star Other competition
+  pickFilter('nebula:other');
+  assert.deepEqual(rowIds(), [otherId]);
+
+  // Reset to all
+  pickFilter('all');
+  assert.equal(rowIds().length, 17);
+
+  // Enter single competition mode -> clean period-only dropdown without optgroups or sibling contests
+  f.find(tree, (n) => n.props?.['data-nebula'] === 'bohr-product').props.onClick();
+  tree = mounted.update();
+  assert.equal(rail().props['data-rail-mode'], 'nebula');
+  const activeSelect = filterSelect();
+  assert.equal(findAll(activeSelect, (n) => n.type === 'optgroup').length, 0);
+  assert.deepEqual(
+    findAll(activeSelect, (n) => n.type === 'option').map((o) => [o.props.value, text(o)]),
+    [
+      ['all', '全部分期'],
+      ['period:bohr-product:p:1', '第一期'],
+      ['period:bohr-product:p:2', '第二期'],
+    ],
+  );
+
+  // Small overview (< 5 lit stars across 2 contests) still renders and applies competition filter
+  const smallFixture = await starfieldFixture(t, {
+    attempts: [
+      { id: 1, challengeId: 'c-bohr', challengeTitleZh: '周赛单题', score: 80, scoringState: { scoreIsFinal: true } },
+      { id: 2, challengeId: 'c-other', challengeTitleZh: '其他单题', score: 60, scoringState: { scoreIsFinal: true } },
+    ],
+    periods: [{ slug: '1', labelZh: '第一期', challengeIds: ['c-bohr'] }],
+  });
+  let smallTree = smallFixture.renderStarfield();
+  const smallSelect = smallFixture.find(smallTree, (n) => n.props?.className === 'pg-sf-period-select');
+  assert.ok(smallSelect, 'overview with 2 contests shows filter dropdown even with < 5 lit stars');
+  smallSelect.props.onChange({ target: { value: 'nebula:other' } });
+  smallTree = smallFixture.renderStarfield();
+  assert.deepEqual(
+    findAll(smallTree, (n) => n.props?.className === 'pg-sf-row' && n.props?.['data-challenge-id']).map((n) => n.props['data-challenge-id']),
+    ['c-other'],
+  );
+});
+
+test('[starfield] stars and rail rows fall back to score scale progress ring and bar when SOTA is unavailable', async (t) => {
+  const p72 = scoreProgressOf({ bestScore: 72.33 });
+  assert.equal(p72.mode, 'score');
+  assert.equal(p72.denominator, 100);
+  assert.ok(Math.abs(p72.pct - 0.7233) < 1e-12);
+  assert.deepEqual(scoreProgressOf({ bestScore: 0.85 }), { mode: 'score', pct: 0.85, denominator: 1 });
+  assert.deepEqual(scoreProgressOf({ bestScore: 7.5 }), { mode: 'score', pct: 0.75, denominator: 10 });
+  const pCustom = scoreProgressOf({ bestScore: 0.35, scoreMax: 0.5 });
+  assert.equal(pCustom.mode, 'score');
+  assert.equal(pCustom.denominator, 0.5);
+  assert.ok(Math.abs(pCustom.pct - 0.7) < 1e-12);
+  assert.deepEqual(scoreProgressOf({ bestScore: 0 }), { mode: 'score', pct: 0, denominator: 100 });
+  assert.equal(scoreProgressOf({ bestScore: undefined }), null);
+
+  const f = await starfieldFixture(t, {
+    attempts: [
+      { id: 1, challengeId: 'no-sota-72', challengeTitle: 'Fallback 72', challengeTitleZh: '无SOTA七十二分', score: 72.33, scoringState: { scoreIsFinal: true } },
+      { id: 2, challengeId: 'no-sota-zero', challengeTitle: 'Fallback Zero', challengeTitleZh: '无SOTA零分', score: 0, scoringState: { scoreIsFinal: true } },
+      { id: 3, challengeId: 'no-sota-max', challengeTitle: 'Fallback Max', challengeTitleZh: '无SOTA指定满分', scoringState: { scoreIsFinal: true, displayScore: 0.35, scoreMax: 0.5 } },
+      { id: 4, challengeId: 'with-sota', challengeTitle: 'With SOTA', challengeTitleZh: '有SOTA赛题', score: 72, scoringState: { scoreIsFinal: true } },
+      { id: 5, challengeId: 'unscored', challengeTitle: 'Unscored', challengeTitleZh: '未出分赛题' },
+    ],
+    sota: { 'with-sota': 90 },
+    periods: [{ slug: '1', labelZh: '第一期', challengeIds: ['no-sota-72', 'no-sota-zero', 'no-sota-max', 'with-sota', 'unscored'] }],
+  });
+  const tree = f.renderStarfield();
+
+  // 1. 72.33 without SOTA draws a 72% fallback progress arc on the star and a 72% bar in the rail
+  const star72 = f.find(tree, (n) => n.props?.['data-challenge-id'] === 'no-sota-72' && n.props?.className === 'pg-star-group');
+  const arc72 = f.find(star72, (n) => n.props?.['data-score-arc'] !== undefined);
+  assert.ok(arc72, '72.33-score star without SOTA renders fallback data-score-arc');
+  assert.equal(arc72.props['data-score-arc'], 72);
+  assert.equal(f.find(star72, (n) => n.props?.['data-sota-arc'] !== undefined), undefined);
+
+  const row72 = f.find(tree, (n) => n.props?.['data-challenge-id'] === 'no-sota-72' && n.props?.className === 'pg-sf-row');
+  const bar72 = f.find(row72, (n) => n.props?.className === 'pg-sf-bar');
+  assert.equal(bar72?.props?.['data-progress-mode'], 'score');
+  assert.equal(bar72?.props?.title, '按满分 100 估算 72%（暂缺 SOTA）');
+  assert.equal(f.find(bar72, (n) => n.props?.className === 'pg-sf-bar-fill')?.props?.style?.width, '72%');
+
+  // 2. 0 without SOTA shows empty track (no colored arc) and 0% rail bar
+  const starZero = f.find(tree, (n) => n.props?.['data-challenge-id'] === 'no-sota-zero' && n.props?.className === 'pg-star-group');
+  assert.equal(f.find(starZero, (n) => n.props?.['data-score-arc'] !== undefined || n.props?.['data-sota-arc'] !== undefined), undefined);
+  const rowZero = f.find(tree, (n) => n.props?.['data-challenge-id'] === 'no-sota-zero' && n.props?.className === 'pg-sf-row');
+  const barZero = f.find(rowZero, (n) => n.props?.className === 'pg-sf-bar');
+  assert.equal(f.find(barZero, (n) => n.props?.className === 'pg-sf-bar-fill')?.props?.style?.width, '0%');
+
+  // 3. Explicit scoreMax=0.5 with score=0.35 without SOTA -> 70%
+  const starMax = f.find(tree, (n) => n.props?.['data-challenge-id'] === 'no-sota-max' && n.props?.className === 'pg-star-group');
+  assert.equal(f.find(starMax, (n) => n.props?.['data-score-arc'] !== undefined)?.props?.['data-score-arc'], 70);
+  const rowMax = f.find(tree, (n) => n.props?.['data-challenge-id'] === 'no-sota-max' && n.props?.className === 'pg-sf-row');
+  const barMax = f.find(rowMax, (n) => n.props?.className === 'pg-sf-bar');
+  assert.equal(barMax?.props?.title, '按满分 0.5 估算 70%（暂缺 SOTA）');
+
+  // 4. SOTA available -> primary mode with data-sota-arc
+  const starSota = f.find(tree, (n) => n.props?.['data-challenge-id'] === 'with-sota' && n.props?.className === 'pg-star-group');
+  assert.equal(f.find(starSota, (n) => n.props?.['data-sota-arc'] !== undefined)?.props?.['data-sota-arc'], 80);
+  const rowSota = f.find(tree, (n) => n.props?.['data-challenge-id'] === 'with-sota' && n.props?.className === 'pg-sf-row');
+  const barSota = f.find(rowSota, (n) => n.props?.className === 'pg-sf-bar');
+  assert.equal(barSota?.props?.['data-progress-mode'], 'sota');
+  assert.equal(barSota?.props?.title, '最佳分占 SOTA 80%');
+
+  // 5. Unscored challenge -> no arc, no rail bar
+  const starUnscored = f.find(tree, (n) => n.props?.['data-challenge-id'] === 'unscored' && n.props?.className === 'pg-star-group');
+  assert.equal(f.find(starUnscored, (n) => n.props?.['data-score-arc'] !== undefined || n.props?.['data-sota-arc'] !== undefined), undefined);
+  const rowUnscored = f.find(tree, (n) => n.props?.['data-challenge-id'] === 'unscored' && n.props?.className === 'pg-sf-row');
+  assert.equal(f.find(rowUnscored, (n) => n.props?.className === 'pg-sf-bar'), undefined);
 });

@@ -19,7 +19,7 @@ import {
   addCatalogStars,
   buildLiveChallengeSeriesIndex,
   builtInPeriodsForCompetition,
-  nebulaCentersForCount,
+  planNebulaLayout,
   resolveChallengeSeries,
   starStatusOf,
 } from './domains.js';
@@ -96,24 +96,24 @@ export function computeStarfieldLayout(groups, options = {}) {
   const hasHighDensity = nebulae.some((nb) => nb.highDensity);
   const totalLit = list.filter((g) => !g.unlit).length;
   const grow = Math.max(0, totalLit - 36);
-  const worldW = hasHighDensity ? Math.min(2200, Math.round(1560 + grow * 8)) : WORLD_W;
-  const worldH = hasHighDensity ? Math.min(1320, Math.round(940 + grow * 5)) : WORLD_H;
+  const baseWorldW = hasHighDensity ? Math.min(2200, Math.round(1560 + grow * 8)) : WORLD_W;
+  const baseWorldH = hasHighDensity ? Math.min(1320, Math.round(940 + grow * 5)) : WORLD_H;
 
-  const centers = nebulaCentersForCount(nebulae, worldW, worldH);
-  const globalCenter = {
-    x: [...centers.values()].reduce((sum, pt) => sum + pt.x, 0) / centers.size,
-    y: [...centers.values()].reduce((sum, pt) => sum + pt.y, 0) / centers.size,
-  };
-
-  // Build hierarchical period/track sub-clusters for every high-density nebula (>= 13 lit stars).
-  const denseStarAnchors = new Map();
+  // Build hierarchical period/track sub-clusters and measure pills before placing nebulae
+  // so radius-aware spacing accounts for every mega-nebula's real sub-cluster & pill footprint.
   const starMetaByKey = new Map();
+  const pillMetricsById = new Map();
   for (const nb of nebulae) {
+    const pillMetrics = measurePill({
+      ...nb,
+      members: nb.memberKeys.map((k) => ({ group: groupByKey.get(k) })).filter((m) => m.group),
+    });
+    pillMetricsById.set(nb.id, pillMetrics);
+    if (Number.isFinite(pillMetrics?.pillW)) nb.pillW = pillMetrics.pillW;
     if (!nb.highDensity) {
       nb.subClusters = [];
       continue;
     }
-    const nbCenter = centers.get(nb.id) ?? globalCenter;
     const { subClusters, starMetaByKey: metaMap } = buildHighDensitySubClusters(
       nb,
       groupByKey,
@@ -124,7 +124,20 @@ export function computeStarfieldLayout(groups, options = {}) {
     for (const [k, v] of metaMap) {
       if (!starMetaByKey.has(k)) starMetaByKey.set(k, v);
     }
+  }
 
+  const { centers, worldW, worldH } = planNebulaLayout(nebulae, baseWorldW, baseWorldH);
+  const globalCenter = {
+    x: [...centers.values()].reduce((sum, pt) => sum + pt.x, 0) / centers.size,
+    y: [...centers.values()].reduce((sum, pt) => sum + pt.y, 0) / centers.size,
+  };
+
+  // Position sub-cluster & track star anchors around each high-density nebula's relaxed center.
+  const denseStarAnchors = new Map();
+  for (const nb of nebulae) {
+    if (!nb.highDensity) continue;
+    const nbCenter = centers.get(nb.id) ?? globalCenter;
+    const subClusters = nb.subClusters;
     const scCount = subClusters.length;
     const orbitRx = clamp(165 + nb.litCount * 3.1, 175, Math.min(340, worldW * 0.24));
     const orbitRy = clamp(128 + nb.litCount * 2.2, 136, Math.min(255, worldH * 0.27));
@@ -194,7 +207,13 @@ export function computeStarfieldLayout(groups, options = {}) {
   });
 
   const bucketSizes = new Map();
-  for (const star of stars) bucketSizes.set(star.bucketKey, (bucketSizes.get(star.bucketKey) ?? 0) + 1);
+  const overlappingNebulaIds = new Set();
+  for (const star of stars) {
+    bucketSizes.set(star.bucketKey, (bucketSizes.get(star.bucketKey) ?? 0) + 1);
+    if (star.nebulae.length > 1) {
+      for (const nid of star.nebulae) overlappingNebulaIds.add(nid);
+    }
+  }
 
   for (const star of stars) {
     const denseAnchor = denseStarAnchors.get(star.key);
@@ -217,9 +236,9 @@ export function computeStarfieldLayout(groups, options = {}) {
     cx /= star.nebulae.length;
     cy /= star.nebulae.length;
 
-    if (!isMulti && nebulae.length > 1) {
+    if (!isMulti && nebulae.length > 1 && overlappingNebulaIds.has(star.nebulae[0])) {
       // Gently bias pure single-series challenges outward into their nebula's own lobe
-      // so they do not drift into neighboring nebulae.
+      // when that nebula shares cross-competition stars with a neighbor.
       const vx = cx - globalCenter.x;
       const vy = cy - globalCenter.y;
       const len = Math.hypot(vx, vy) || 1;
@@ -343,7 +362,7 @@ export function computeStarfieldLayout(groups, options = {}) {
       ...nb,
       members, dust, tier: nb.shape.tier, template: nb.shape.name,
       subClusters, subClusterWeb,
-      ...measurePill({ ...nb, members }),
+      ...pillMetricsById.get(nb.id),
       path: hull.path,
       bounds: hull.bounds,
       cx: hull.cx,

@@ -142,3 +142,29 @@ export function computeProgressFrontier(attempts, { sota, scoreMax, width = 296,
     toY,
   };
 }
+
+export function scoreProgressOf({ bestScore, sota, scoreMax } = {}) {
+  if (!Number.isFinite(bestScore) || bestScore < 0) return null;
+  if (Number.isFinite(sota) && sota > 0) {
+    return {
+      mode: 'sota',
+      pct: clamp(bestScore / sota, 0, 1),
+      denominator: sota,
+    };
+  }
+  if (bestScore === 0) {
+    return {
+      mode: 'score',
+      pct: 0,
+      denominator: Number.isFinite(scoreMax) && scoreMax > 0 ? scoreMax : 100,
+    };
+  }
+  const fallbackMax = Number.isFinite(scoreMax) && scoreMax > 0
+    ? Math.max(scoreMax, bestScore)
+    : (bestScore <= 1 ? 1 : bestScore <= 10 ? 10 : Math.max(100, bestScore));
+  return {
+    mode: 'score',
+    pct: clamp(bestScore / fallbackMax, 0, 1),
+    denominator: fallbackMax,
+  };
+}
