@@ -12,6 +12,7 @@ import {
   localizedFixture,
   releaseReply,
   settle,
+  starfieldFixture,
   text,
   withReceipt,
 } from './harness.mjs';
@@ -162,6 +163,15 @@ test('all localized slot and panel roots subscribe to language changes via usePl
       const slot = f.registrations.get('playground.controller.starters');
       return () => f.render(slot.Component, { sessionId: 's1', input: {} });
     }, '', ''],
+    ['AuthoringSession (playground.authoring.session slot)', (f) => {
+      const slot = f.registrations.get('playground.authoring.session');
+      return () => f.render(slot.Component, { expectedId: 'a1', useSession: (select) => select(null),
+        useConversation: (select) => select(null), useProjection: () => null });
+    }, '正在加载出题对话', 'Loading authoring chat'],
+    ['AuthoringSessionContent (playground.authoring.content slot)', (f) => {
+      const slot = f.registrations.get('playground.authoring.content');
+      return () => f.render(slot.Component, { sessionId: 'a1', expectedId: 'a2' });
+    }, '正在加载出题对话', 'Loading authoring chat'],
     ['TaskStartOverlay (shell.overlay slot)', (f) => {
       const slot = f.registrations.get('playground.task-start');
       const actions = slot.definition.inject();
@@ -244,7 +254,18 @@ test('all localized slot and panel roots subscribe to language changes via usePl
       const authorEl = f.find(f.render(main.Component, props), (n) => n.type?.name === 'AuthoringPanel');
       f.unmount(main.Component);
       return () => f.render(authorEl.type, authorEl.props);
-    }, '新建出题任务', 'New authoring task'],
+    }, '开启出题对话', 'Start authoring chat'],
+    ['AuthoringSwitcher', (f) => {
+      const main = f.registrations.get('main');
+      const tree = f.render(main.Component, { ...main.definition.inject(), controllerSelection: { view: 'author' },
+        useControllerTarget: (select) => select(null), useWorkspaces: (select) => select({ phase: 'ready', items: [] }),
+        useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null });
+      const panel = f.find(tree, (node) => node.type?.name === 'AuthoringPanel');
+      const menu = f.find(f.render(panel.type, panel.props), (node) => node.type?.name === 'AuthoringSwitcher');
+      f.unmount(main.Component);
+      f.unmount(panel.type);
+      return () => f.render(menu.type, menu.props);
+    }, '出题对话', 'Authoring chats'],
     ['TaskDetailDrawer', (f) => {
       const lib = f.registrations.get('playground.library');
       const session = {
@@ -472,6 +493,47 @@ test('CatalogPanel and ChallengeDetailDrawer render cleanly in English with zero
   }
 });
 
+test('Starfield search suggestions, detail views and rail sorting render in English with zero CJK leaks', async (t) => {
+  const f = await starfieldFixture(t, {
+    browser: englishBrowser(),
+    attempts: [
+      { id: 1, challengeId: 'lit', challengeTitle: 'Spectra', challengeTitleZh: '光谱', score: 0, createdAt: '2026-12-25T00:00:00Z', scoringState: { scoreIsFinal: true } },
+      { id: 2, challengeId: 'local', challengeTitle: 'Forecast', challengeTitleZh: '预测', createdAt: '2026-12-24T00:00:00Z' },
+      { id: 3, challengeId: 'recent-3', challengeTitle: 'Optics', challengeTitleZh: '光学', score: 80, createdAt: '2026-12-23T00:00:00Z', scoringState: { scoreIsFinal: true } },
+      { id: 4, challengeId: 'recent-4', challengeTitle: 'Catalysis', challengeTitleZh: '催化', score: 75, createdAt: '2026-12-22T00:00:00Z', scoringState: { scoreIsFinal: true } },
+      { id: 5, challengeId: 'recent-5', challengeTitle: 'Polymer', challengeTitleZh: '高分子', score: 70, createdAt: '2026-12-21T00:00:00Z', scoringState: { scoreIsFinal: true } },
+      { id: 6, challengeId: 'gap-1', challengeTitle: 'Lattice', challengeTitleZh: '晶格', score: 25, createdAt: '2026-12-10T00:00:00Z', scoringState: { scoreIsFinal: true } },
+    ],
+    periods: [{ slug: '2026-12', labelZh: '2026-12期', challengeIds: ['lit', 'local', 'recent-3', 'recent-4', 'recent-5', 'gap-1', 'new'] }],
+    catalog: [{ id: 'new', title: 'Structure', titleZh: '结构' }],
+    sota: { lit: 90, 'gap-1': 85 },
+  });
+  let tree = f.renderStarfield();
+  f.find(tree, (n) => n.props?.role === 'combobox').props.onFocus();
+  tree = f.renderStarfield();
+  const quickCopy = assertNoUnintendedCjk(tree, { label: 'Starfield quick suggestions' });
+  for (const label of ['Quick suggestions', 'Recently attempted', 'Farthest from top', '-60', '1 subs']) {
+    assert.ok(quickCopy.includes(label), label);
+  }
+  const search = (value) => {
+    f.find(tree, (n) => n.props?.role === 'combobox').props.onChange({ target: { value } });
+    tree = f.renderStarfield();
+    return assertNoUnintendedCjk(tree, { label: 'Starfield search' });
+  };
+  const labels = search('玻尔');
+  for (const label of ['Find a challenge', 'Clear search', 'Matching challenges', 'Spectra', '0 / 90', 'Structure', 'Unlit',
+    'Sort challenges', 'Recent', 'Score: high to low', 'Score: low to high', 'Farthest from top', 'Most submissions']) {
+    assert.ok(labels.includes(label), label);
+  }
+  assert.match(search('no match'), /No matching challenges/);
+  for (const [query, heading] of [['光谱', 'Challenge details'], ['结构', 'Unlit challenge']]) {
+    search(query);
+    f.find(tree, (n) => n.props?.role === 'option').props.onClick();
+    tree = f.renderStarfield();
+    assert.ok(assertNoUnintendedCjk(tree, { label: heading }).includes(heading));
+  }
+});
+
 test('SettingsPage renders cleanly in English with only intentional language-picker autonym', async (t) => {
   const f = await clientFixture(t, {
     connection: {
@@ -513,6 +575,29 @@ test('SettingsPage renders cleanly in English with only intentional language-pic
   }
 });
 
+test('Authoring shared StarterDock and StarterPreview have English labels, editable prompts and feedback without CJK leaks', async (t) => {
+  const f = await clientFixture(t, {}, englishBrowser());
+  const content = f.registrations.get('playground.authoring.content');
+  const dock = f.registrations.get('playground.controller.starters').Component;
+  const preview = f.registrations.get('playground.controller.starter-preview').Component;
+  const prompts = [];
+  const scopeEl = f.render(content.Component, {
+    sessionId: 'author', expectedId: 'author', startersEnabled: true,
+    renderFactorySlot: () => null,
+    initializeDraft(_id, prompt) { prompts.push(prompt); return 'blocked'; },
+  });
+  const provider = () => f.render(scopeEl.type, scopeEl.props);
+  const renderDock = () => f.renderScoped(provider(), dock, { sessionId: 'author', input: {} });
+  const renderPreview = () => f.renderScoped(provider(), preview, { sessionId: 'author' });
+  const buttons = findAll(renderDock(), (node) => node.type === 'button' && node.props.className === 'pg-starter-button');
+  assert.deepEqual(buttons.map(text), ['Author from a paper', 'Turn code or experiment into a task', 'Design a new task from an idea']);
+  buttons[0].props.onPointerEnter({ pointerType: 'mouse' });
+  assertNoUnintendedCjk(renderPreview(), { label: 'Authoring StarterPreview' });
+  for (const button of buttons) button.props.onClick();
+  assert.deepEqual(prompts, buttons.map((button) => button.props['aria-description']));
+  assert.match(assertNoUnintendedCjk(renderDock(), { label: 'Authoring StarterDock' }), /composer is temporarily unavailable/);
+});
+
 test('AuthoringPanel renders cleanly in English with zero unintended CJK leaks', async (t) => {
   const facts = {
     status: 'ready',
@@ -527,7 +612,132 @@ test('AuthoringPanel renders cleanly in English with zero unintended CJK leaks',
   };
   const f = await clientFixture(t, {
     uiWorkspace: { pickDirectory: async () => '/workspace/task' },
-    connection: { rpc: { call: async () => ({ ok: true, value: facts }) } },
+    sessions: { retain: (sessionId) => ({ sessionId, ready: Promise.resolve(), release() {} }) },
+    connection: { rpc: { call: async (_path, _method, { args: { input } }) => ({ ok: true,
+      value: input.action === 'start' ? { status: 'started', sessionId: 'author' }
+        : input.action === 'fixPreflight' ? { status: 'unavailable', error: 'chat_mismatch' } : facts }) } },
+  }, englishBrowser('en'));
+
+  const main = f.registrations.get('main');
+  const injected = main.definition.inject();
+  injected.authoringMemory.workspaceId = 'work';
+  const props = {
+    ...injected,
+    controllerSelection: { view: 'author', workspaceId: 'work' },
+    useControllerTarget: (select) => select(null),
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'work', title: 'Workspace' }] }),
+    SessionProvider: 'session-provider',
+    renderSlot: (name, data) => ({ type: 'slot', props: { name, data } }),
+  };
+  const top = () => f.render(main.Component, props);
+  const view = () => f.find(top(), (n) => n.type?.name === 'AuthoringPanel');
+  const render = () => f.render(view().type, view().props);
+
+  const empty = assertNoUnintendedCjk(render(), { label: 'AuthoringPanel empty' });
+  assert.match(empty, /Authoring Studio/);
+  assert.match(empty, /Start authoring chat/);
+  assert.match(empty, /Inspect an existing Harbor directory/);
+  await buttonLabeled(f, render(), '✦ Start authoring chat').props.onClick();
+  const loading = assertNoUnintendedCjk(render(), { label: 'Authoring chat loading' });
+  assert.match(loading, /Loading authoring chat/);
+  const embedded = f.find(render(), (node) => node.props?.name === 'playground.authoring.session');
+  assert.equal(embedded.props.data.expectedId, 'author');
+  const session = f.registrations.get('playground.authoring.session');
+  const invalid = f.render(session.Component, { ...embedded.props.data, sessionId: 'author',
+    useSession: (select) => select({ openState: 'open' }), useConversation: (select) => select({}), useProjection: () => null });
+  assert.match(assertNoUnintendedCjk(invalid, { label: 'Authoring chat unavailable' }), /Could not open/);
+  const switcher = () => f.expand(render(), ['AuthoringSwitcher']);
+  f.find(switcher(), (node) => node.props?.['aria-haspopup'] === 'menu').props.onClick();
+  const menu = assertNoUnintendedCjk(switcher(), { label: 'Authoring chat switcher' });
+  assert.match(menu, /New authoring chat/);
+  assert.match(menu, /Workspace authoring chats/);
+  assert.match(menu, /Draft/);
+  await buttonLabeled(f, render(), 'Choose task directory').props.onClick();
+  await buttonLabeled(f, render(), 'Run preflight').props.onClick();
+
+  const panelTree = expandComponents(f, render());
+  const copy = assertNoUnintendedCjk(panelTree, { label: 'AuthoringPanel' });
+  for (const phrase of [
+    'Authoring Studio',
+    'Local preflight and package previews do not write to the platform.',
+    'Task inspector', 'Ask AI to fix findings',
+    'Pick & preflight', 'Review & fix', 'Package & upload',
+    'Metadata', 'File preflight', 'Package preview', 'Warning',
+    'Snapshot source', 'Agent-visible', 'Hidden grading', 'Package again', 'Fixture task',
+  ]) {
+    assert.ok(copy.includes(phrase), `missing AuthoringPanel phrase: ${phrase}`);
+  }
+  await buttonLabeled(f, panelTree, 'Ask AI to fix findings').props.onClick();
+  assert.match(assertNoUnintendedCjk(render(), { label: 'AuthoringPanel error' }), /No fix request was sent/);
+  f.unmount(view().type);
+});
+
+test('Authoring UploadPanel confirmation, retry notice, receipt, and errors render cleanly in English with zero CJK leaks', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const sha256 = 'b'.repeat(64);
+  const facts = {
+    status: 'ready',
+    uploadAvailable: true,
+    source: '/workspace/task',
+    snapshotAt: '2026-11-29T01:00:00Z',
+    preflight: { summary: { errors: 0, warnings: 1 }, metadata: { title: 'Fixture task', profile: 'standard' }, findings: [] },
+    archive: { sizeBytes: 1024, sha256, counts: { agent: 1, runtime: 1, hidden: 1, unknown: 0 } },
+  };
+  const packageFields = {
+    accountName: 'Fixture author', site: 'https://site.invalid/api', endpoint: 'https://worker.invalid/api/task-packages',
+    visibility: 'private', sha256, sizeBytes: 1024, idempotencyKey: 'task-package:en-fixture-key',
+    maxSends: 3, timeout: 20 * 60 * 1000,
+  };
+  let confirmed = false;
+  let checked = false;
+  const f = await clientFixture(t, {
+    uiWorkspace: { pickDirectory: async () => '/workspace/task' },
+    connection: {
+      rpc: {
+        call: async (_route, _action, { args: { input } }) => {
+          if (input.action === 'prepare') return { ok: true, value: facts };
+          if (input.action === 'uploadStatus') {
+            return {
+              ok: true,
+              value: {
+                operations: [{
+                  ...packageFields, id: 'op-1', attempt: 1, status: 'unknown',
+                  startedAt: '2026-11-29T01:00:00Z', packageRetained: true,
+                }],
+              },
+            };
+          }
+          if (input.action === 'confirm') {
+            confirmed = true;
+            return { ok: true, value: {
+              ...packageFields, id: 'op-1', attempt: 2, status: 'received',
+              startedAt: '2026-11-29T01:01:00Z', receipt: { challengeId: '42' },
+            } };
+          }
+          if (input.action === 'refreshDetails') {
+            if (checked) return { ok: true, value: { status: 'unavailable' } };
+            checked = true;
+            return { ok: true, value: {
+              status: 'readable', challengeId: '42', reviewStatus: 'pending', visibility: 'private',
+              challengeUrl: 'https://site.invalid/challenge/42',
+            } };
+          }
+          if (input.action === 'plan') {
+            if (confirmed) return { ok: true, value: { status: 'unavailable', error: 'upload_plan_failed' } };
+            return {
+              ok: true,
+              value: {
+                status: 'confirm_upload', confirmationId: 'c-1', canUpload: true,
+                ...packageFields,
+                retryOf: { attempt: 1, status: 'unknown' },
+              },
+            };
+          }
+          return { ok: true, value: { status: 'cancelled' } };
+        },
+      },
+    },
   }, englishBrowser('en'));
 
   const main = f.registrations.get('main');
@@ -542,22 +752,40 @@ test('AuthoringPanel renders cleanly in English with zero unintended CJK leaks',
     renderSlot: () => null,
   };
   const top = () => f.render(main.Component, props);
+  const auth = f.find(top(), (n) => n.type?.name === 'AuthStatusPanel' && n.props.onStatusChange);
+  auth.props.onStatusChange('authenticated', { id: 17, name: 'Fixture author' }, 'https://site.invalid/api');
+
   const view = () => f.find(top(), (n) => n.type?.name === 'AuthoringPanel');
   const render = () => f.render(view().type, view().props);
-
-  buttonLabeled(f, render(), 'New authoring task').props.onClick();
   await buttonLabeled(f, render(), 'Choose task directory').props.onClick();
   await buttonLabeled(f, render(), 'Run preflight').props.onClick();
 
-  const panelTree = expandComponents(f, render());
-  const copy = assertNoUnintendedCjk(panelTree, { label: 'AuthoringPanel' });
+  const uploadEl = f.find(render(), (n) => n.type?.name === 'UploadPanel');
+  t.after(() => f.unmount(uploadEl.type));
+  await f.mount(uploadEl);
+  await buttonLabeled(f, f.render(uploadEl.type, uploadEl.props), 'Review upload').props.onClick();
+  const uploadTree = expandComponents(f, f.render(uploadEl.type, uploadEl.props));
+  const copy = assertNoUnintendedCjk(uploadTree, { label: 'Authoring UploadPanel' });
   for (const phrase of [
-    'Local preflight and package previews do not write to the platform.',
-    'Metadata', 'File preflight', 'Package preview', 'Warning',
-    'Snapshot source', 'Agent-visible', 'Hidden grading', 'Package again', 'Fixture task',
+    'Upload to Playground', 'Confirm upload', 'Idempotency key',
+    'This retry reuses the recorded idempotency key so Playground deduplicates safely.',
+    'Upload history', 'Upload result unconfirmed', 'Retry with same key',
   ]) {
-    assert.ok(copy.includes(phrase), `missing AuthoringPanel phrase: ${phrase}`);
+    assert.ok(copy.includes(phrase), `missing UploadPanel phrase: ${phrase}`);
   }
+  const panel = () => f.render(uploadEl.type, uploadEl.props);
+  await buttonLabeled(f, panel(), 'Confirm upload').props.onClick();
+  const received = f.find(panel(), (n) => n.type?.name === 'Receipt' && n.props.operation.status === 'received');
+  const receipt = () => f.render(received.type, received.props);
+  await buttonLabeled(f, receipt(), 'Check challenge details').props.onClick();
+  const details = assertNoUnintendedCjk(receipt(), { label: 'Received upload' });
+  for (const phrase of ['Challenge ID', 'Review status', 'Pending', 'Platform visibility', 'Private']) {
+    assert.ok(details.includes(phrase), phrase);
+  }
+  await buttonLabeled(f, receipt(), 'Check challenge details').props.onClick();
+  assert.match(assertNoUnintendedCjk(receipt(), { label: 'Unavailable details' }), /could not be verified/);
+  await buttonLabeled(f, panel(), 'Review upload').props.onClick();
+  assert.match(assertNoUnintendedCjk(panel(), { label: 'Plan failure' }), /Could not prepare confirmation/);
 });
 
 test('TaskDetailDrawer renders cleanly in English with zero unintended CJK leaks', async (t) => {

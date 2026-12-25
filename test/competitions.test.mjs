@@ -13,9 +13,8 @@ const PERIOD_2 = ['product-arena-08-3027d350', 'product-arena-01-5a9928c1', 'pro
   'product-arena-10-760d1a0b', 'product-arena-02-7051d92d', 'product-arena-03-429cc14d', 'product-arena-04-4b82ad21',
   'product-arena-05-64faa4a2', 'product-arena-07-865de7e4'];
 
-test('DPA evaluation stays live and Future Industries has a fixed window with no published challenges', () => {
+test('DPA evaluation stays live and Future Industries opens its 9 challenges and 2 groups at start', () => {
   assert.deepEqual(competitionSelection('dpa-eval'), { challengeIds: ['dpa-mtt-s5000-400f6b3d'] });
-  assert.deepEqual(competitionSelection('future-industries'), { challengeIds: [] });
   const dpa = findCompetition('dpa-eval');
   const future = findCompetition('future-industries');
   assert.equal(competitionStatus(dpa, at('2026-12-11T12:00:00Z')), 'live');
@@ -23,6 +22,35 @@ test('DPA evaluation stays live and Future Industries has a fixed window with no
   assert.equal(competitionStatus(future, at('2026-12-21T11:59:59Z')), 'upcoming');
   assert.equal(competitionStatus(future, at('2026-12-21T12:00:00Z')), 'live');
   assert.equal(competitionStatus(future, at('2026-12-28T12:00:01Z')), 'ended');
+  assert.equal(PUBLISHED_SCHEDULE_IDS.includes('future-industries'), true);
+  assert.equal(future.periodPagePath('1'), 'competition/FutureIndustries');
+  assert.deepEqual(competitionSelection('future-industries', undefined, undefined, at('2026-12-21T11:59:59Z')), { challengeIds: [] });
+  assert.deepEqual(competitionSelection('future-industries', '1', undefined, at('2026-12-21T11:59:59Z')), {
+    challengeIds: [],
+    groups: [
+      { key: 'quantum', labelZh: '量子计算', labelEn: 'Quantum computing', challengeIds: [] },
+      { key: 'fusion', labelZh: '核聚变', labelEn: 'Nuclear fusion', challengeIds: [] },
+    ],
+  });
+  const liveIds = [
+    'husihan-hsh-qi-0001-66e37f38',
+    'quantum-neutral-atom-array-joint-control-v4-15b2905b',
+    'science-joint-mismatch-transmon-xpi-0297ffc8',
+    'taskfoundry-noise-adapted-qec-robust-frontier-5bae1803',
+    'reduce-t-count-while-preserving-the-exact-phase-fu-8598d4b7',
+    'challenge-041a4b21',
+    'challenge-40bba745',
+    'challenge-fe4f2e99',
+    'challenge-e695018b',
+  ];
+  assert.deepEqual(competitionSelection('future-industries', undefined, undefined, at('2026-12-21T12:00:00Z')), { challengeIds: liveIds });
+  assert.deepEqual(competitionSelection('future-industries', '1', undefined, at('2026-12-21T12:00:00Z')), {
+    challengeIds: liveIds,
+    groups: [
+      { key: 'quantum', labelZh: '量子计算', labelEn: 'Quantum computing', challengeIds: liveIds.slice(0, 6) },
+      { key: 'fusion', labelZh: '核聚变', labelEn: 'Nuclear fusion', challengeIds: liveIds.slice(6) },
+    ],
+  });
 });
 
 test('the built-in table is well formed', () => {
@@ -50,6 +78,12 @@ test('the built-in table is well formed', () => {
       if (period.startAt !== undefined) assert.ok(Number.isFinite(at(period.startAt)));
       if (period.endAt !== undefined) assert.ok(Number.isFinite(at(period.endAt)) && at(period.startAt) < at(period.endAt));
       assert.ok(Object.isFrozen(period) && Object.isFrozen(period.challengeIds));
+      if (period.groups) {
+        assert.ok(Object.isFrozen(period.groups));
+        for (const group of period.groups) {
+          assert.ok(Object.isFrozen(group) && Object.isFrozen(group.challengeIds));
+        }
+      }
     }
     if (item.periods) assert.equal(new Set(item.periods.map((period) => period.slug)).size, item.periods.length);
     const start = item.startAt === undefined ? undefined : at(item.startAt);
@@ -366,4 +400,64 @@ test('competitionList gives the product contest its periods with status, time an
   // Other entries and API seasons have no periods, even when the API sends a field of that name.
   const items = competitionList({ seasons: [{ slug: 's9', status: 'active', periods: [{ slug: 'x' }] }], now: at('2026-11-05T00:00:00Z') });
   assert.ok(items.filter((item) => !PUBLISHED_SCHEDULE_IDS.includes(item.id)).every((item) => !('periods' in item) && !('defaultPeriod' in item)));
+});
+
+test('competitionList auto-discovers unknown overview contests, deduplicates built-ins and seasons, and sorts by status and startAt', () => {
+  const now = at('2026-12-20T12:00:00+08:00');
+  const seasons = [
+    { slug: 's5', name: 'Spring Cup', nameZh: '春季赛', status: 'active', startAt: '2026-12-15T00:00:00Z', endAt: '2027-01-15T00:00:00Z' },
+    { slug: 'hosted-special', name: 'Hosted Special', nameZh: '托管专项赛', status: 'upcoming', startAt: '2026-12-25T00:00:00Z' },
+  ];
+  const overview = [
+    // Duplicates built-ins by id, exact path, /overview suffix normalization, and case-insensitive path.
+    { id: 'bohr-product', pagePath: 'competition/bohr-v2', titleZh: '重复周赛', title: 'Dup Bohr' },
+    { id: 'dpa-card-alias', pagePath: 'competition/dpa-eval', titleZh: 'DPA 别名', title: 'DPA Alias' },
+    { id: 'future-alias', pagePath: 'competition/futureindustries/overview', titleZh: '未来产业别名', title: 'Future Alias' },
+    // Duplicates API seasons by slug, competition/<slug>, and competition/<slug>/overview.
+    { id: 's5', pagePath: 'questions/s5-custom', titleZh: '春季赛卡片', title: 'S5 Card' },
+    { id: 'hosted-card', pagePath: 'competition/hosted-special/overview', titleZh: '托管专项赛卡片', title: 'Hosted Card' },
+    // Invalid / unsafe entries are ignored.
+    { id: 'BAD_ID', pagePath: 'competition/bad-id', titleZh: '非法ID', title: 'Bad ID' },
+    { id: 'unsafe-path', pagePath: 'https://evil.example/competition/x', titleZh: '外链', title: 'Foreign' },
+    // Unknown valid overview contests across live, upcoming (dated + undated), ended, plus a duplicate of the first.
+    { id: 'quantum-live', pagePath: 'competition/quantum-live/overview', titleZh: '量子前沿赛', title: 'Quantum Frontier',
+      summaryZh: '探索量子算法前沿', summary: 'Explore frontier quantum algorithms',
+      startAt: '2026-12-18T20:00:00+08:00', endAt: '2027-01-10T20:00:00+08:00' },
+    { id: 'quantum-live-dup', pagePath: 'competition/quantum-live', titleZh: '重复量子赛', title: 'Dup Quantum' },
+    { id: 'bio-upcoming', pagePath: 'questions/bio-upcoming', titleZh: '生物合成挑战赛', title: 'Biosynthesis Challenge',
+      summaryZh: '即将开启', startAt: '2026-12-26T20:00:00+08:00', endAt: '2027-01-05T20:00:00+08:00' },
+    { id: 'tba-contest', pagePath: 'competition/tba-contest', titleZh: '待定专项赛', title: 'TBA Special' },
+    { id: 'old-special', pagePath: 'competition/old-special', titleZh: '往期专项赛', title: 'Past Special',
+      startAt: '2026-11-01T20:00:00+08:00', endAt: '2026-11-10T20:00:00+08:00' },
+  ];
+  const items = competitionList({ seasons, now, publishedSchedules: { overview } });
+  const discovered = items.filter((item) => item.kind === 'overview');
+  assert.deepEqual(discovered.map(({ id, status }) => `${status}:${id}`), [
+    'live:overview:quantum-live',
+    'upcoming:overview:bio-upcoming',
+    'upcoming:overview:tba-contest',
+    'ended:overview:old-special',
+  ]);
+  assert.deepEqual(discovered[0], {
+    id: 'overview:quantum-live',
+    kind: 'overview',
+    overviewOnly: true,
+    nameZh: '量子前沿赛',
+    name: 'Quantum Frontier',
+    summaryZh: '探索量子算法前沿',
+    summary: 'Explore frontier quantum algorithms',
+    status: 'live',
+    startAt: '2026-12-18T20:00:00+08:00',
+    endAt: '2027-01-10T20:00:00+08:00',
+    dateText: '2026.12.18 — 2027.01.10',
+    timeText: '2026.12.18 20:00 — 2027.01.10 20:00',
+    pagePath: 'competition/quantum-live/overview',
+  });
+  assert.equal(discovered[2].dateText, '日期待定');
+  // Live overview contest sorts ahead of older live contests by startAt.
+  const liveIds = items.filter((item) => item.status === 'live').map((item) => item.id);
+  assert.equal(liveIds[0], 'overview:quantum-live');
+  // Undated upcoming overview contest sorts after dated upcoming entries.
+  const upcomingIds = items.filter((item) => item.status === 'upcoming').map((item) => item.id);
+  assert.equal(upcomingIds.indexOf('overview:bio-upcoming') < upcomingIds.indexOf('overview:tba-contest'), true);
 });

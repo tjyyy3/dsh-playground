@@ -8,6 +8,7 @@ import { BookmarkButton } from '../shared/bookmarks.js';
 import { openWebButton, statusTone } from '../shared/display.js';
 import { challengeDetailCss } from './styles.js';
 import { challengeLifecycleNotice } from './lifecycle.js';
+import { revisitFromProgress } from './progress.js';
 import { publicDiscussUrl } from '../../../lib/links.js';
 import { detectStatementLimit } from '../../../lib/submission/policy.js';
 
@@ -38,20 +39,22 @@ function DispatchChallengeButton({ challenge, handoff, beforeDispatch, primary =
   const gated = contentGated || handoff.gatedIds?.has(String(challenge.id)) === true;
   const direct = !gated && allowDirect && handoff.direct ? handoff.direct : null;
   const suffix = directControllerSuffix(direct);
+  const { revisit } = challenge;
   const label = gated
     ? msg('题面需要权限', 'Statement access required')
     : busy && handoff.state.challenge?.id === String(challenge.id)
       ? msg('正在交接…', 'Handing off…')
-      : direct
-        ? msg(`交给 ${direct.workspaceName} 主控${suffix}`, `Hand off to ${direct.workspaceName} controller${suffix}`)
-        : msg('交给主控', 'Hand off to controller');
-  const title = direct
-    ? [
-      msg(`直接交给工作区「${direct.workspaceName}」主控${suffix}`, `Hand off directly to workspace “${direct.workspaceName}” controller${suffix}`),
-      direct.workspacePath,
-      direct.sessionId,
-    ].filter(Boolean).join('\n')
-    : undefined;
+      : revisit ? msg('继续交给主控（预填）', 'Continue in controller (prefill)')
+      : direct ? msg(`交给 ${direct.workspaceName} 主控${suffix}`, `Hand off to ${direct.workspaceName} controller${suffix}`)
+      : msg('交给主控', 'Hand off to controller');
+  const title = [
+    !gated && revisit && msg('仅预填主控输入框，不会自动发送。', 'Prefill the controller composer without sending.'),
+    direct && (revisit
+      ? msg(`工作区「${direct.workspaceName}」主控${suffix}`, `Workspace “${direct.workspaceName}” controller${suffix}`)
+      : msg(`直接交给工作区「${direct.workspaceName}」主控${suffix}`, `Hand off directly to workspace “${direct.workspaceName}” controller${suffix}`)),
+    direct?.workspacePath,
+    direct?.sessionId,
+  ].filter(Boolean).join('\n') || undefined;
   return h('button', {
     type: 'button',
     className: primary ? 'pg-button pg-primary pg-detail-dispatch' : 'pg-button pg-list-action',
@@ -63,7 +66,8 @@ function DispatchChallengeButton({ challenge, handoff, beforeDispatch, primary =
       if (busy || gated || handoff.gatedIds?.has(String(challenge.id))) return;
       event?.currentTarget?.focus();
       beforeDispatch?.();
-      const payload = { id: String(challenge.id), title: msg(challenge.titleZh || challenge.title, challenge.title || challenge.titleZh) || String(challenge.id) };
+      const payload = { id: String(challenge.id), title: msg(challenge.titleZh || challenge.title, challenge.title || challenge.titleZh) || String(challenge.id),
+        ...(revisit && { revisit }) };
       return direct ? handoff.start(payload, { direct: true }) : handoff.start(payload);
     },
   }, primary ? h('span', { className: 'pg-detail-dispatch-label' }, label) : label);
@@ -147,6 +151,7 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
   const pendingJump = React.useRef(initialSection !== 'overview' ? initialSection : null);
   const loadedChallenge = React.useRef(null);
   const [copyStatus, setCopyStatus] = React.useState('');
+  const copyRequest = React.useRef(null);
   const sectionId = React.useId();
   const [status, setStatus] = React.useState(null);
   // Mutable holder (not render state): only the newest read may update the drawer, and none after closing.
@@ -212,6 +217,7 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
   };
   React.useEffect(() => {
     latest.closed = false;
+    loadedChallenge.current = null;
     setDetail(null);
     setMenuOpen(false);
     setActiveSection(initialSection);
@@ -219,7 +225,7 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
     pendingJump.current = initialSection !== 'overview' ? initialSection : null;
     load();
     return () => { latest.closed = true; latest.controller?.abort(); latest.controller = null; };
-  }, [query, challengeId]);
+  }, [query, challengeId, account, baseUrl]);
   React.useEffect(() => {
     if (menuOpen && (!hasMoreMenu || moreTriggerDisabled)) {
       setMenuOpen(false);
@@ -275,6 +281,15 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
   };
   const shown = detail || challenge;
   const title = msg(shown.titleZh || shown.title, shown.title || shown.titleZh) || challengeId;
+  const derivedRevisit = revisitFromProgress(progress);
+  const revisit = challenge.revisit || derivedRevisit ? {
+    ...derivedRevisit,
+    ...challenge.revisit,
+    ...(derivedRevisit?.submissionCount != null ? { submissionCount: Math.max(derivedRevisit.submissionCount, challenge.revisit?.submissionCount ?? 0) } : {}),
+    ...(derivedRevisit?.latestAttemptId != null && !challenge.revisit?.latestAttemptId ? { latestAttemptId: derivedRevisit.latestAttemptId } : {}),
+  } : undefined;
+  const target = { id: challengeId, title, ...(revisit && { revisit }) };
+  const dispatchButton = handoff && h(DispatchChallengeButton, { challenge: target, handoff, contentGated, beforeDispatch: dismiss, primary: true, allowDirect: true });
   const lifecycle = challengeLifecycleNotice(shown, { contestStatus, contestEndAt });
   const statusLabel = lifecycle && !lifecycle.keepOriginalBadge ? lifecycle.pillLabel : (shown.status && (locales[currentLanguage()].states[shown.status] || shown.status));
   const badgeTone = lifecycle && !lifecycle.keepOriginalBadge ? lifecycle.tone : statusTone(shown.status);
@@ -298,13 +313,26 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
     jumpTo(sections[next][0]);
     event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus();
   };
+  (React.useLayoutEffect ?? React.useEffect)(() => {
+    setCopyStatus('');
+    return () => {
+      clearTimeout(copyRequest.current?.timer);
+      copyRequest.current = null;
+    };
+  }, [challengeId]);
   const copyText = async (value, success) => {
+    clearTimeout(copyRequest.current?.timer);
+    const request = {};
+    copyRequest.current = request;
+    let feedback = success;
     try {
       await navigator.clipboard.writeText(value);
-      if (!latest.closed) setCopyStatus(success);
     } catch {
-      if (!latest.closed) setCopyStatus(msg('复制失败，请选中文本后复制。', 'Copy failed. Select the text to copy it.'));
+      feedback = msg('复制失败，请选中文本后复制。', 'Copy failed. Select the text to copy it.');
     }
+    if (latest.closed || copyRequest.current !== request) return;
+    setCopyStatus(feedback);
+    request.timer = setTimeout(() => setCopyStatus(''), 2000);
   };
   const renderStatement = () => {
     if (detail.contentGated) return h('p', { className: 'pg-note' }, msg('题面需要权限，请在网页中查看', 'Access is required. Open the statement on the web.'));
@@ -381,19 +409,19 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
         onReturnToChat ? h('button', { type: 'button', className: 'pg-button',
           onClick: () => { dismiss(); onReturnToChat(); } }, msg('回到主控对话', 'Back to controller chat')) : null,
         hasMoreMenu ? h('div', { className: 'pg-detail-primary-group' },
-          h(DispatchChallengeButton, { challenge: { id: challengeId, title }, handoff, contentGated, beforeDispatch: dismiss, primary: true, allowDirect: true }),
+          dispatchButton,
           (() => {
             const menuEntries = [
               ...(directHandoff ? [{
                 key: 'other-workspace',
-                title: msg('交给其他工作区主控…', 'Hand off to another workspace…'),
-                desc: msg('选择或新增其他工作区的主控', 'Choose or add another workspace controller'),
+                title: revisit ? msg('在其他工作区预填…', 'Prefill in another workspace…') : msg('交给其他工作区主控…', 'Hand off to another workspace…'),
+                desc: revisit ? msg('选择主控并预填，不会自动发送', 'Choose a controller and prefill without sending') : msg('选择或新增其他工作区的主控', 'Choose or add another workspace controller'),
                 disabled: taskStartDisabled || handoffBusy,
                 onSelect: () => {
                   if (taskStartDisabled || handoffBusy) return;
                   setMenuOpen(false);
                   dismiss();
-                  handoff.start({ id: challengeId, title }, { openDialog: true });
+                  handoff.start(target, { openDialog: true });
                 },
               }] : []),
               ...(requestTask ? [{
@@ -501,7 +529,7 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
                     h('span', { className: 'pg-detail-more-item-desc' }, entry.desc)),
                 ])) : null);
           })())
-          : handoff ? h(DispatchChallengeButton, { challenge: { id: challengeId, title }, handoff, contentGated, beforeDispatch: dismiss, primary: true, allowDirect: true })
+          : handoff ? dispatchButton
           : requestTask ? h('button', {
             type: 'button',
             className: 'pg-button pg-primary',

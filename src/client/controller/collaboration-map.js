@@ -90,9 +90,12 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
   };
   const keepSummary = (event) => {
     const node = trigger.current;
-    if (summaryFromFocus.current && node.contains(node.ownerDocument.activeElement)) return true;
+    if (!node) return false;
+    if (summaryFromFocus.current && node.contains?.(node.ownerDocument?.activeElement)) return true;
+    const popupNode = popover.current;
+    if (!popupNode || typeof node.getBoundingClientRect !== 'function' || typeof popupNode.getBoundingClientRect !== 'function') return false;
     const anchor = node.getBoundingClientRect();
-    const popup = popover.current.getBoundingClientRect();
+    const popup = popupNode.getBoundingClientRect();
     // Keep the non-interactive summary readable while crossing the gap to it.
     return event.clientX >= Math.min(anchor.left, popup.left) && event.clientX <= Math.max(anchor.right, popup.right)
       && event.clientY >= Math.min(anchor.top, popup.top) && event.clientY <= Math.max(anchor.bottom, popup.bottom);
@@ -102,11 +105,13 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
     setSummaryOpen(true);
     const popup = popover.current;
     if (!popup?.showPopover) return;
-    const node = event.currentTarget;
-    const orb = node.querySelector('.pg-constellation-orb').getBoundingClientRect();
+    const node = event?.currentTarget ?? trigger.current;
+    const orbEl = node?.querySelector?.('.pg-constellation-orb');
+    const browser = node?.ownerDocument?.defaultView;
+    if (!orbEl || !browser) return;
+    const orb = orbEl.getBoundingClientRect();
     if (!popup.matches(':popover-open')) popup.showPopover();
     const bounds = popup.getBoundingClientRect();
-    const browser = node.ownerDocument.defaultView;
     popup.style.setProperty('--pg-popover-left', `${Math.max(12, Math.min(orb.left + orb.width / 2 - bounds.width / 2, browser.innerWidth - bounds.width - 12))}px`);
     const above = orb.top - bounds.height - 12;
     const rawTop = above >= 12 ? above : orb.bottom + 12;
@@ -120,7 +125,8 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
       if (!active && summaryOpen) setSummaryOpen(false);
       return;
     }
-    const document = trigger.current.ownerDocument;
+    const document = trigger.current?.ownerDocument;
+    if (!document) return;
     const browser = document.defaultView;
     const move = (event) => { if (!keepSummary(event)) hideSummary(); };
     const escape = (event) => {
@@ -131,12 +137,12 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
     document.addEventListener('pointermove', move);
     document.addEventListener('keydown', escape, true);
     document.addEventListener('scroll', hideSummary, true);
-    browser.addEventListener('resize', hideSummary);
+    browser?.addEventListener?.('resize', hideSummary);
     return () => {
       document.removeEventListener('pointermove', move);
       document.removeEventListener('keydown', escape, true);
       document.removeEventListener('scroll', hideSummary, true);
-      browser.removeEventListener('resize', hideSummary);
+      browser?.removeEventListener?.('resize', hideSummary);
       popover.current?.hidePopover?.();
     };
   }, [active, summaryOpen]);
@@ -205,7 +211,7 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
     },
     onBlur: (event) => {
       summaryFromFocus.current = false;
-      if (!event.currentTarget.contains(event.relatedTarget) && !event.currentTarget.matches(':hover')) hideSummary();
+      if (!event.currentTarget?.contains?.(event.relatedTarget) && !event.currentTarget?.matches?.(':hover')) hideSummary();
     },
     onKeyDown: (event) => {
       if (event.key !== 'Escape' || summaryDismissed) return;
@@ -496,9 +502,18 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
   }, [active, layoutKey]);
   const hasWorkers = totalWorkers > 0;
   React.useEffect(() => {
+    const resetDrag = () => {
+      dragMapRef.current.dragging = false;
+      dragMapRef.current.moved = false;
+      dragMapRef.current.suppressClick = false;
+      setDraggingMap(false);
+    };
     const el = canvas.current;
     const win = el?.ownerDocument?.defaultView ?? globalThis.window;
-    if (!active || !hasWorkers || typeof el?.addEventListener !== 'function' || typeof win?.addEventListener !== 'function') return undefined;
+    if (!active || !hasWorkers || typeof el?.addEventListener !== 'function' || typeof win?.addEventListener !== 'function') {
+      resetDrag();
+      return undefined;
+    }
     const onMove = (event) => {
       if (!dragMapRef.current.dragging) return;
       const dx = event.clientX - dragMapRef.current.lx;
@@ -510,8 +525,12 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
       }
       dragMapRef.current.lx = event.clientX;
       dragMapRef.current.ly = event.clientY;
+      const sx = el.scrollLeft || 0;
+      const sy = el.scrollTop || 0;
+      if (sx) el.scrollLeft = 0;
+      if (sy) el.scrollTop = 0;
       setViewport((prev) => {
-        const next = { ...prev, x: prev.x + dx, y: prev.y + dy };
+        const next = { ...prev, x: prev.x - sx + dx, y: prev.y - sy + dy };
         viewportRef.current = next;
         return next;
       });
@@ -533,12 +552,16 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
       const nextZoom = Math.max(0.55, Math.min(1.85, cur.zoom * Math.exp(-event.deltaY * unit * 0.0014)));
       if (nextZoom === cur.zoom) return;
       event.preventDefault();
-      const px = event.clientX - rect.left + el.scrollLeft;
-      const py = event.clientY - rect.top + el.scrollTop;
+      const sx = el.scrollLeft || 0;
+      const sy = el.scrollTop || 0;
+      if (sx) el.scrollLeft = 0;
+      if (sy) el.scrollTop = 0;
+      const px = event.clientX - rect.left;
+      const py = event.clientY - rect.top;
       const ratio = nextZoom / cur.zoom;
       const next = {
-        x: px - (px - cur.x) * ratio,
-        y: py - (py - cur.y) * ratio,
+        x: px - (px - (cur.x - sx)) * ratio,
+        y: py - (py - (cur.y - sy)) * ratio,
         zoom: nextZoom,
       };
       viewportRef.current = next;
@@ -547,12 +570,17 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
     win.addEventListener('pointermove', onMove);
     win.addEventListener('pointerup', onUp);
     win.addEventListener('pointercancel', onUp);
+    win.addEventListener('blur', resetDrag);
+    el.addEventListener('lostpointercapture', onUp);
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => {
       win.removeEventListener('pointermove', onMove);
       win.removeEventListener('pointerup', onUp);
       win.removeEventListener('pointercancel', onUp);
+      win.removeEventListener('blur', resetDrag);
+      el.removeEventListener('lostpointercapture', onUp);
       el.removeEventListener('wheel', onWheel);
+      resetDrag();
     };
   }, [active, hasWorkers]);
   const mapTransformed = viewport.x !== 0 || viewport.y !== 0 || viewport.zoom !== 1;
@@ -626,10 +654,6 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
             || other.challenge.baseUrl !== shownGroup.challenge.baseUrl))
           ? h('small', { title: challengeIdentity(shownGroup.challenge) }, challengeIdentity(shownGroup.challenge)) : null),
       shownGroup && renderChallengeActions ? renderChallengeActions(shownGroup) : null,
-      mapTransformed ? h('button', { type: 'button', className: 'pg-button', 'data-action': 'reset-map-view',
-        onClick: () => { const next = { x: 0, y: 0, zoom: 1 }; viewportRef.current = next; setViewport(next); },
-        title: msg('复位协同图谱缩放与平移', 'Reset collaboration map zoom and pan') },
-        `${Math.round(viewport.zoom * 100)}% · ${msg('复位', 'Reset')}`) : null,
       onRefresh ? h('button', { type: 'button', className: 'pg-button', onClick: onRefresh,
         title: updated && rows ? msg(`状态更新于 ${updated.label}`, `Updated ${updated.label}`) : undefined },
         h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'aria-hidden': true },
@@ -640,42 +664,47 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
       : rows === undefined ? h('p', { className: 'pg-collaboration-status', role: 'status' }, msg('正在读取任务…', 'Loading tasks…'))
       : !rows.length && hiddenAutoRows.length ? h('p', { className: 'pg-collaboration-status', role: 'status' }, msg('已隐藏全部自动识别对话，可在下方恢复。', 'All auto-recognized chats are hidden. Restore them below.'))
       : !rows.length ? h('p', { className: 'pg-collaboration-status', role: 'status' }, msg('暂无任务', 'No tasks yet')) : null,
-    totalWorkers ? h('div', { ref: canvas, className: 'pg-collaboration-canvas', 'data-dragging': draggingMap ? 'true' : undefined, tabIndex: 0, role: 'region', 'aria-label': msg('协同任务拓扑', 'Collaboration task topology'),
-      onPointerDown: (event) => {
-        if (event.button && event.button !== 0) return;
-        if (event.target?.closest?.('button, a, input, select, summary, details')) return;
-        dragMapRef.current = { dragging: true, moved: false, suppressClick: false, lx: event.clientX, ly: event.clientY };
-      },
-      onClick: (event) => {
-        if (dragMapRef.current.suppressClick) {
-          dragMapRef.current.suppressClick = false;
-          return;
-        }
-        if (!selectedId || typeof onClearSelection !== 'function') return;
-        if (event.target?.closest?.('button, a, input, select, summary, details')) return;
-        onClearSelection();
-      } },
-      h('div', { className: 'pg-collaboration-graph', ref: graph,
-        style: mapTransformed ? { transform: `translate(${viewport.x.toFixed(1)}px, ${viewport.y.toFixed(1)}px) scale(${viewport.zoom.toFixed(3)})`, transformOrigin: '0 0' } : undefined },
-        links,
-        h('div', { ref: hub, className: 'pg-collaboration-hub', 'data-running': runningCount > 0 },
-          h('span', { className: 'pg-constellation-orb pg-constellation-core', 'aria-hidden': true }, 'HUB'),
-          h('strong', null, msg('工作区主控', 'Workspace controller')),
-          h('small', null, runningCount ? msg(`${runningCount} 并发执行中`, `${runningCount} active`)
-            : msg(`${totalWorkers} 个执行单元`, `${totalWorkers} worker${totalWorkers === 1 ? '' : 's'}`))),
-        h('div', { className: 'pg-constellation-branches' },
-          ...visibleGroups.map((group) => h(ChallengeGroup, { key: group.key, group, visible: group.visible, active, cardProps,
-            nodes, anchors: anchors.current, focused: group.key === effectiveFocusKey,
-            bestScore: typeof challengeBestScore === 'function' ? challengeBestScore(group) : undefined,
-            ghosting: runningGroups.length > 0 && entries.some(groupHistorical), onFocus: focusChallenge })),
-          linking.length ? h('section', { className: 'pg-collaboration-extras pg-collaboration-linking', 'data-linking': true },
-            h('h3', null,
-              h('span', { className: 'pg-constellation-branch-dot', 'data-tone': 'running', 'aria-hidden': true }),
-              msg('正在关联赛题…', 'Linking challenge…')),
-            h('div', { className: 'pg-collaboration-list' }, linking.map((row, index) => h(WorkerCard, { ...cardProps, key: row.childId, row, nodeCode: `W${index + 1}` })))) : null,
-          effectiveFilter === 'all' && unlinked.length ? h('section', { className: 'pg-collaboration-extras' },
-            h('h3', null, msg('未关联赛题', 'Unlinked tasks')),
-            h('div', { className: 'pg-collaboration-list' }, unlinked.map((row, index) => h(WorkerCard, { ...cardProps, key: row.childId, row, nodeCode: `W${linking.length + index + 1}` })))) : null))) : null,
+    totalWorkers ? h('div', { className: 'pg-collaboration-stage' },
+      h('div', { ref: canvas, className: 'pg-collaboration-canvas', 'data-dragging': draggingMap ? 'true' : undefined, 'data-transformed': mapTransformed ? 'true' : undefined, tabIndex: 0, role: 'region', 'aria-label': msg('协同任务拓扑', 'Collaboration task topology'),
+        onPointerDown: (event) => {
+          if (event.button && event.button !== 0) return;
+          if (event.target?.closest?.('button, a, input, select, summary, details')) return;
+          dragMapRef.current = { dragging: true, moved: false, suppressClick: false, lx: event.clientX, ly: event.clientY };
+        },
+        onClick: (event) => {
+          if (dragMapRef.current.suppressClick) {
+            dragMapRef.current.suppressClick = false;
+            return;
+          }
+          if (!selectedId || typeof onClearSelection !== 'function') return;
+          if (event.target?.closest?.('button, a, input, select, summary, details')) return;
+          onClearSelection();
+        } },
+        h('div', { className: 'pg-collaboration-graph', ref: graph,
+          style: mapTransformed ? { transform: `translate(${viewport.x.toFixed(1)}px, ${viewport.y.toFixed(1)}px) scale(${viewport.zoom.toFixed(3)})`, transformOrigin: '0 0' } : undefined },
+          links,
+          h('div', { ref: hub, className: 'pg-collaboration-hub', 'data-running': runningCount > 0 },
+            h('span', { className: 'pg-constellation-orb pg-constellation-core', 'aria-hidden': true }, 'HUB'),
+            h('strong', null, msg('工作区主控', 'Workspace controller')),
+            h('small', null, runningCount ? msg(`${runningCount} 并发执行中`, `${runningCount} active`)
+              : msg(`${totalWorkers} 个执行单元`, `${totalWorkers} worker${totalWorkers === 1 ? '' : 's'}`))),
+          h('div', { className: 'pg-constellation-branches' },
+            ...visibleGroups.map((group) => h(ChallengeGroup, { key: group.key, group, visible: group.visible, active, cardProps,
+              nodes, anchors: anchors.current, focused: group.key === effectiveFocusKey,
+              bestScore: typeof challengeBestScore === 'function' ? challengeBestScore(group) : undefined,
+              ghosting: runningGroups.length > 0 && entries.some(groupHistorical), onFocus: focusChallenge })),
+            linking.length ? h('section', { className: 'pg-collaboration-extras pg-collaboration-linking', 'data-linking': true },
+              h('h3', null,
+                h('span', { className: 'pg-constellation-branch-dot', 'data-tone': 'running', 'aria-hidden': true }),
+                msg('正在关联赛题…', 'Linking challenge…')),
+              h('div', { className: 'pg-collaboration-list' }, linking.map((row, index) => h(WorkerCard, { ...cardProps, key: row.childId, row, nodeCode: `W${index + 1}` })))) : null,
+            effectiveFilter === 'all' && unlinked.length ? h('section', { className: 'pg-collaboration-extras' },
+              h('h3', null, msg('未关联赛题', 'Unlinked tasks')),
+              h('div', { className: 'pg-collaboration-list' }, unlinked.map((row, index) => h(WorkerCard, { ...cardProps, key: row.childId, row, nodeCode: `W${linking.length + index + 1}` })))) : null))),
+      mapTransformed ? h('button', { type: 'button', className: 'pg-collaboration-zoom-reset', 'data-action': 'reset-map-view',
+        onClick: () => { const next = { x: 0, y: 0, zoom: 1 }; viewportRef.current = next; setViewport(next); },
+        title: msg('复位协同图谱缩放与平移', 'Reset collaboration map zoom and pan') },
+        `${Math.round(viewport.zoom * 100)}% · ${msg('复位', 'Reset')}`) : null) : null,
     effectiveFilter === 'all' && olderGroups.length ? h('div', { className: 'pg-collaboration-older' },
       h('button', { type: 'button', className: 'pg-collaboration-older-toggle', 'aria-expanded': showOlder,
         onClick: () => setShowOlder((previous) => !previous) },

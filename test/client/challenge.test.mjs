@@ -1305,3 +1305,141 @@ test('[B30] all right-side drawer backdrops start below DSH titlebar clearance w
     assert.doesNotMatch(src, forbiddenInnerPadding, `${rel} omits redundant inner drawer top clearance padding`);
   }
 });
+
+test('[A6] ChallengeDetailDrawer reloads details when account or baseUrl changes while open', async (t) => {
+  focusDom(t);
+  let reads = 0;
+  let account = 'acc-1';
+  let baseUrl = 'https://alpha.example';
+  const f = await clientFixture(t, {
+    connection: {
+      rpc: {
+        call: async (_route, _method, { args: { input } }) => (input.action === 'challenge'
+          ? { ok: true, value: challengeDetail({ id: input.challengeId, title: `Title ${account} ${baseUrl}` }) }
+          : { ok: true, value: { webBase: baseUrl, competitions: { items: [] }, challenges: { items: [challengeCard] } } }),
+      },
+    },
+  });
+  const catalog = f.workbench('s1', true, { start: () => {} }).catalog;
+  await f.mount(catalog);
+  f.find(f.render(catalog.type, catalog.props), buttonLabelled('查看详情')).props.onClick();
+  const drawerEl = f.find(f.render(catalog.type, catalog.props), (node) => node.type?.name === 'ChallengeDetailDrawer');
+  const Drawer = drawerEl.type;
+  const query = async (input) => {
+    reads += 1;
+    return challengeDetail({ id: input.challengeId, titleZh: `Title ${account} ${baseUrl}`, title: `Title ${account} ${baseUrl}` });
+  };
+  const mounted = renderWithEffects(f, { type: Drawer, props: { challenge: { id: 'ch-reload', title: 'Initial' }, query, account, baseUrl, close: () => {} } },
+    (node) => f.render(node.type, { ...node.props, account, baseUrl }));
+
+  mounted.update();
+  await settle();
+  assert.equal(reads, 1);
+
+  account = 'acc-2';
+  mounted.update();
+  await settle();
+  assert.equal(reads, 2, 'account switch reloads challenge detail');
+
+  baseUrl = 'https://beta.example';
+  const tree = mounted.update();
+  await settle();
+  assert.equal(reads, 3, 'baseUrl switch reloads challenge detail');
+  assert.match(text(mounted.update() ?? tree), /Title acc-2 https:\/\/beta\.example/);
+  mounted.unmount();
+});
+
+const mockClipboard = (t) => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { clipboard: { writeText: async () => {} } },
+    configurable: true,
+    writable: true,
+  });
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis, 'navigator', descriptor);
+    else delete globalThis.navigator;
+  });
+};
+
+test('the challenge drawer auto-resets copy feedback after a short delay', async (t) => {
+  mockClipboard(t);
+  const h = await challengeDrawerHarness(t);
+  h.open();
+  await h.respond(0, challengeDetail());
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.after(() => t.mock.timers.reset());
+
+  const copyButton = () => h.f.find(h.view(), (n) => n.type === 'button' && n.props?.['aria-label'] === '复制题目编号');
+  const copyStatus = () => text(h.f.find(h.view(), (n) => n.props?.className === 'pg-detail-copy-status'));
+
+  assert.equal(copyStatus(), '');
+  await copyButton().props.onClick();
+  assert.equal(copyStatus(), '已复制题目编号');
+  t.mock.timers.tick(2000);
+  assert.equal(copyStatus(), '');
+});
+
+test('rapid repeated copy clicks keep the latest feedback until its own timer expires', async (t) => {
+  mockClipboard(t);
+  const h = await challengeDrawerHarness(t);
+  h.open();
+  await h.respond(0, challengeDetail());
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.after(() => t.mock.timers.reset());
+
+  const copyButton = () => h.f.find(h.view(), (n) => n.type === 'button' && n.props?.['aria-label'] === '复制题目编号');
+  const copyStatus = () => text(h.f.find(h.view(), (n) => n.props?.className === 'pg-detail-copy-status'));
+
+  await copyButton().props.onClick();
+  t.mock.timers.tick(1000);
+  await copyButton().props.onClick();
+  t.mock.timers.tick(1000);
+  assert.equal(copyStatus(), '已复制题目编号');
+  t.mock.timers.tick(1000);
+  assert.equal(copyStatus(), '');
+});
+
+test('switching the displayed challenge clears stale copy feedback', async (t) => {
+  mockClipboard(t);
+  const h = await challengeDrawerHarness(t);
+  const opened = h.open();
+  await h.respond(0, challengeDetail());
+
+
+  const copyButton = () => h.f.find(h.view(), (n) => n.type === 'button' && n.props?.['aria-label'] === '复制题目编号');
+  await copyButton().props.onClick();
+  assert.equal(text(h.f.find(h.view(), (n) => n.props?.className === 'pg-detail-copy-status')), '已复制题目编号');
+
+  const pending = Promise.withResolvers();
+  navigator.clipboard.writeText = () => pending.promise;
+  const copy = copyButton().props.onClick();
+  const props = opened.element.props;
+  opened.element = { ...opened.element, props: { ...props, challenge: { ...props.challenge, id: 'other' } } };
+  h.view();
+  const timer = t.mock.method(globalThis, 'setTimeout');
+  t.after(() => timer.mock.restore());
+  pending.reject(new Error('denied'));
+  await copy;
+  assert.equal(timer.mock.callCount(), 0);
+  assert.equal(text(h.f.find(h.view(), (n) => n.props?.className === 'pg-detail-copy-status')), '');
+  h.unmountDrawer();
+  h.f.unmount(opened.element.type);
+});
+
+test('a clipboard write completing after unmount schedules no feedback', async (t) => {
+  mockClipboard(t);
+  const h = await challengeDrawerHarness(t);
+  const opened = h.open();
+  await h.respond(0, challengeDetail());
+  const pending = Promise.withResolvers();
+  navigator.clipboard.writeText = () => pending.promise;
+  const copy = h.f.find(h.view(), (n) => n.props?.['aria-label'] === '复制题目编号').props.onClick();
+  h.f.unmount(opened.element.type);
+  h.unmountDrawer();
+  const timer = t.mock.method(globalThis, 'setTimeout');
+  t.after(() => timer.mock.restore());
+  pending.resolve();
+  await copy;
+  assert.equal(timer.mock.callCount(), 0);
+});

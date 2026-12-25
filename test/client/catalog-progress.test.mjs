@@ -253,3 +253,86 @@ test('catalog progress rejects unverified history returned during an account cha
     assert.equal(progress.score, undefined);
   }
 });
+
+test('[t9-revisit] catalog cards and detail drawer detect cross-workspace submissions and dispatch in prefill mode', async (t) => {
+  const f = await clientFixture(t);
+  globalThis.document = { addEventListener() {}, removeEventListener() {} };
+  t.after(() => { delete globalThis.document; });
+  const account = 'account-a';
+  const webBase = 'https://play.bohrium.com';
+  const attempted = { ...challengeCard, id: 'dpa-mtt-s5000-400f6b3d', title: 'DPA S5000', titleZh: 'DPA 加速赛' };
+  const fresh = { ...challengeCard, id: 'fresh-challenge', title: 'Fresh', titleZh: '全新赛题' };
+  const dispatches = [];
+  const handoff = { state: {}, start: (payload, context, options) => dispatches.push({ payload, context, options }) };
+  const query = async (input) => {
+    if (input.action === 'catalog') return { ok: true, webBase, challenges: { items: [attempted, fresh] } };
+    if (input.action === 'challenge') return challengeDetail({ id: input.challengeId, title: attempted.title, titleZh: attempted.titleZh });
+    if (input.action === 'my_attempts_summary') {
+      return {
+        ok: true,
+        byId: {
+          [attempted.id]: {
+            items: [{ id: 180012, authorId: account, challengeId: attempted.id, scoringState: { scoreIsFinal: true, displayScore: 81.5 } }],
+            submissionCounts: { lifetime: 3 },
+          },
+        },
+      };
+    }
+    if (input.action === 'my_attempts') {
+      return {
+        ok: true,
+        items: [{ id: 180012, authorId: account, challengeId: input.challengeId, scoringState: { scoreIsFinal: true, displayScore: 81.5 } }],
+        submissionCounts: { lifetime: 3 },
+      };
+    }
+    assert.fail(`unexpected action: ${input.action}`);
+  };
+  const workbench = f.registrations.get('playground.library');
+  const tree = f.render(workbench.Component, {
+    ...workbench.definition.inject(),
+    libraryOnly: true,
+    section: 'catalog',
+    query,
+    handoff,
+    account,
+    webBase,
+    useSessions: (select) => select({ ids: [], byId: {} }),
+  });
+  const panel = f.find(tree, (node) => node.type?.name === 'CatalogPanel');
+  const renderCatalog = () => {
+    f.effects.length = 0;
+    return f.render(panel.type, { ...panel.props, query, account, webBase, taskSessions: [], controllerRows: [] });
+  };
+  let effects = [];
+  const update = async () => {
+    const out = renderCatalog();
+    effects = f.effects.splice(0).map((effect, index) => {
+      const old = effects[index];
+      if (old?.deps && effect.deps?.length === old.deps.length && effect.deps.every((v, i) => Object.is(v, old.deps[i]))) return old;
+      old?.cleanup?.();
+      return { deps: effect.deps, cleanup: effect() };
+    });
+    await settle();
+    return out;
+  };
+  t.after(() => effects.forEach(({ cleanup }) => cleanup?.()));
+  await update();
+  await update();
+  const catalogTree = renderCatalog();
+  const cards = findAll(catalogTree, (node) => node.type === 'article');
+  const attemptedBtn = f.find(cards[0], (node) => node.type?.name === 'DispatchChallengeButton');
+  const freshBtn = f.find(cards[1], (node) => node.type?.name === 'DispatchChallengeButton');
+  assert.match(text(f.render(attemptedBtn.type, attemptedBtn.props)), /继续交给主控（预填）/);
+  assert.match(text(f.render(freshBtn.type, freshBtn.props)), /交给主控/);
+  f.render(attemptedBtn.type, attemptedBtn.props).props.onClick();
+  assert.equal(dispatches.length, 1);
+  assert.deepEqual(dispatches[0].payload.revisit, { bestScore: 81.5, submissionCount: 3, latestAttemptId: 180012 });
+
+  // Opening detail drawer also preserves revisit prefill mode.
+  f.find(cards[0], buttonLabelled('查看详情')).props.onClick();
+  await update();
+  const detailNode = f.find(renderCatalog(), (node) => node.type?.name === 'ChallengeDetailDrawer');
+  const drawerTree = await f.mount(detailNode);
+  const drawerDispatch = f.find(drawerTree, (node) => node.type?.name === 'DispatchChallengeButton');
+  assert.match(text(f.render(drawerDispatch.type, drawerDispatch.props)), /继续交给主控（预填）/);
+});

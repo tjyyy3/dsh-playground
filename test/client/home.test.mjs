@@ -12,6 +12,7 @@ import {
   homeFixture,
   homeReply,
   homeSectionReply,
+  renderWithEffects,
   settle,
   text,
 } from './harness.mjs';
@@ -685,4 +686,195 @@ test('signed-out Home and its challenge details use only public reads without op
   assert.equal(page.f.find(detail, (node) => node.type === 'form'), undefined);
   assert.ok(reads.includes('challenge'));
   assert.equal(page.props.controllerSelection.view, undefined);
+});
+
+test('[A3][A6] Home pauses polling when hidden or workbench inactive, resumes on visibility restore, and passes account/baseUrl to ChallengeDetailDrawer', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.UTC(2026, 11, 21, 10, 0, 0) });
+  const visibilityListeners = new Set();
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    visibilityState: 'visible',
+    addEventListener: (type, fn) => { if (type === 'visibilitychange') visibilityListeners.add(fn); },
+    removeEventListener: (type, fn) => { if (type === 'visibilitychange') visibilityListeners.delete(fn); },
+  };
+  t.after(() => {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+  });
+
+  let panelId = 'playground';
+  let sectionReads = 0;
+  const webBase = 'https://home-audit.example.test';
+  const page = await homeFixture(t, undefined, {
+    controllerSelection: { view: 'home' },
+    usePanelInfo: (select) => select({ activePanelId: panelId }),
+    query: async (input) => {
+      if (input.action === 'home_section') sectionReads += 1;
+      if (input.action === 'challenge') return challengeDetail({ id: 'fixture-maps' });
+      return homeSectionReply(homeReply, input);
+    },
+  });
+  page.f.find(page.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'acc-home' }, webBase);
+  await page.mount();
+  assert.equal(sectionReads, 6, 'initial mount fetches 6 home sections');
+
+  // A6: opening ChallengeDetailDrawer from Home passes account and baseUrl (enabling SotaSummary).
+  buttonLabeled(page.f, page.renderHome(), '比较虚构地图').props.onClick();
+  const drawer = page.f.find(page.renderHome(), (n) => n.type?.name === 'ChallengeDetailDrawer');
+  assert.equal(drawer.props.account, 'acc-home');
+  assert.equal(drawer.props.baseUrl, webBase);
+
+  // A3: when tab is hidden, 5-minute interval ticks do NOT fire home_section RPCs; restoring visibility refreshes once.
+  globalThis.document.visibilityState = 'hidden';
+  t.mock.timers.tick(5 * 60 * 1000);
+  await settle();
+  assert.equal(sectionReads, 6, 'no home_section RPCs while document is hidden');
+
+  globalThis.document.visibilityState = 'visible';
+  for (const fn of [...visibilityListeners]) fn();
+  await settle();
+  assert.equal(sectionReads, 12, 'restoring visibility resumes deferred home refresh');
+
+  // A3: when workbench panel is inactive, ReleaseIndicator, SettingsPage, and playground.library receive active: false.
+  panelId = 'chat';
+  const inactiveTree = page.render();
+  assert.equal(page.f.find(inactiveTree, (n) => n.type?.name === 'ReleaseIndicator').props.active, false);
+  assert.equal(page.f.find(inactiveTree, (n) => n.type?.name === 'SettingsPage').props.active, false);
+  assert.equal(page.f.find(inactiveTree, (n) => n.type?.name === 'HomePanel').props.active, false);
+  // Interval stops while workbench is inactive.
+  page.commit();
+  t.mock.timers.tick(5 * 60 * 1000);
+  await settle();
+  assert.equal(sectionReads, 12, 'no home_section RPCs while workbench is inactive');
+});
+
+test('[A6] Home latest-attempt resets and reloads when webBase switches with the same account ID', async (t) => {
+  let currentBase = 'https://alpha.example.test';
+  let summaryCalls = 0;
+  const pendingBeta = deferred();
+  const page = await homeFixture(t, undefined, {
+    controllerSelection: { view: 'home', workspaceId: 'ws' },
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'WS' }] }),
+    inspectController: async () => ({ kind: 'existing', sessionId: 'ctrl-1', archived: false }),
+    openControllerChat: async () => {},
+    query: async (input) => {
+      if (input.action === 'my_attempts_summary') {
+        summaryCalls += 1;
+        if (currentBase === 'https://alpha.example.test') {
+          return { ok: true, byId: { c1: { items: [{ id: 101, authorId: 'same-acc', score: 88, scoringState: { scoreIsFinal: true }, createdAt: '2026-12-20T00:00:00Z' }] } } };
+        }
+        return pendingBeta.promise;
+      }
+      return homeSectionReply(homeReply, input);
+    },
+  });
+  const setAuth = (base) => {
+    currentBase = base;
+    page.f.find(page.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'same-acc' }, base);
+  };
+  setAuth('https://alpha.example.test');
+  await page.mount();
+  await settle();
+  const mountedHome = renderWithEffects(
+    page.f,
+    page.home(),
+    () => {
+      const current = page.home();
+      return page.f.render(current.type, current.props);
+    },
+  );
+  t.after(() => mountedHome.unmount());
+
+  mountedHome.update();
+  await settle();
+  assert.match(text(mountedHome.update()), /#101/);
+  assert.equal(summaryCalls, 1);
+
+  // Switch platform to beta with the SAME account ID: #101 must disappear immediately and trigger a fresh fetch!
+  setAuth('https://beta.example.test');
+  const betaTree = mountedHome.update();
+  assert.doesNotMatch(text(betaTree), /#101/, 'previous platform attempt must not remain visible after webBase switch');
+  await settle();
+  assert.equal(summaryCalls, 2, 'switching webBase refetches my_attempts_summary');
+
+  pendingBeta.resolve({ ok: true, byId: { c2: { items: [{ id: 202, authorId: 'same-acc', score: 91, scoringState: { scoreIsFinal: true }, createdAt: '2026-12-21T00:00:00Z' }] } } });
+  await settle();
+  assert.match(text(mountedHome.update()), /#202/);
+});
+
+test('[home-heatmap] adaptiveHeatmapLevel scales levels cleanly for empty, sparse, and skewed counts', async () => {
+  const { adaptiveHeatmapLevel, buildContributionCalendar } = await import('../../src/client/home/heatmap-model.js');
+  assert.equal(adaptiveHeatmapLevel(0, 10), 0);
+  assert.equal(adaptiveHeatmapLevel(1, 1), 4);
+  assert.equal(adaptiveHeatmapLevel(1, 2), 2);
+  assert.equal(adaptiveHeatmapLevel(2, 2), 4);
+  assert.equal(adaptiveHeatmapLevel(1, 3), 1);
+  assert.equal(adaptiveHeatmapLevel(2, 3), 3);
+  assert.equal(adaptiveHeatmapLevel(3, 3), 4);
+  assert.equal(adaptiveHeatmapLevel(2, 8), 1);
+  assert.equal(adaptiveHeatmapLevel(4, 8), 2);
+  assert.equal(adaptiveHeatmapLevel(6, 8), 3);
+  assert.equal(adaptiveHeatmapLevel(8, 8), 4);
+
+  // 20 weeks ending on Friday 2026-12-25 (Beijing) -> 19 * 7 + 6 = 139 cells, outlier clamped by p95.
+  const now = Date.parse('2026-12-25T04:00:00Z'); // 2026-12-25 12:00 Beijing (Friday, dow=5)
+  const days = new Map([
+    ['2026-12-10', 1], ['2026-12-11', 2], ['2026-12-12', 2], ['2026-12-13', 3], ['2026-12-14', 4],
+    ['2026-12-15', 4], ['2026-12-16', 5], ['2026-12-17', 6], ['2026-12-18', 7], ['2026-12-19', 8],
+    ['2026-12-20', 8], ['2026-12-21', 8], ['2026-12-22', 8], ['2026-12-23', 8], ['2026-12-24', 8],
+    ['2026-12-25', 80],
+  ]);
+  const cal = buildContributionCalendar(days, now, 20);
+  assert.equal(cal.weeks, 20);
+  assert.equal(cal.cells.length, 19 * 7 + 6);
+  assert.equal(cal.total, 162);
+  assert.equal(cal.peak, 8, 'p95 caps a single outlier day so normal active days remain distinguishable');
+  assert.equal(cal.cells.find((c) => c.date === '2026-12-24').level, 4);
+  assert.equal(cal.cells.find((c) => c.date === '2026-12-14').level, 2);
+  assert.equal(cal.cells.find((c) => c.date === '2026-12-10').level, 1);
+  assert.ok(cal.months.length >= 4);
+});
+
+test('[home-heatmap] HomePanel preserves original layout and renders GitHub heatmap in My Work when signed in', async (t) => {
+  const page = await homeFixture(t, undefined, {
+    controllerSelection: { view: 'home', workspaceId: 'ws' },
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Lab' }] }),
+    inspectController: async () => ({ kind: 'existing', sessionId: 'ctrl-1', archived: false }),
+    openControllerChat: async () => {},
+    query: async (input) => {
+      if (input.action === 'my_attempts_summary') {
+        return {
+          ok: true,
+          byId: {
+            c1: {
+              items: [
+                { id: 301, authorId: 'acc-hm', score: 92, scoringState: { scoreIsFinal: true }, createdAt: '2026-12-24T05:00:00Z' },
+                { id: 302, authorId: 'acc-hm', score: 95, scoringState: { scoreIsFinal: true }, createdAt: '2026-12-24T09:00:00Z' },
+              ],
+            },
+          },
+        };
+      }
+      return homeSectionReply(homeReply, input);
+    },
+  });
+  page.f.find(page.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'acc-hm' }, 'https://play.example.test');
+  await page.mount();
+  await settle();
+  const mountedHome = renderWithEffects(page.f, page.home(), () => {
+    const current = page.home();
+    return page.f.render(current.type, current.props);
+  });
+  t.after(() => mountedHome.unmount());
+  mountedHome.update();
+  await settle();
+  const tree = mountedHome.update();
+  const heatmapEl = page.f.find(tree, (n) => n.type?.name === 'ContributionHeatmap');
+  assert.ok(heatmapEl, 'mounts ContributionHeatmap inside My Work');
+  const heatmapTree = page.f.render(heatmapEl.type, heatmapEl.props);
+  assert.equal(heatmapTree.props['data-heatmap'], 'github');
+  assert.ok(page.f.find(heatmapTree, (n) => n.type === 'svg' && n.props.className === 'pg-home-heatmap-svg'));
+  assert.match(text(tree), /已点亮赛题 1.*累计提交 2/);
+  assert.match(text(heatmapTree), /少.*多/);
+  assert.match(text(tree), /出题工坊/);
 });

@@ -1415,3 +1415,95 @@ test('concise submit bubble sanitizes hostile title/account strings and preserve
   assert.equal(f2.calls[0].content[0].text.split('\n').length, 2);
   assert.match(f2.calls[0].content[0].text, /id="5\\"\\\\fake line"/);
 });
+
+test('[B2] late dispatch acknowledgement never regresses an uploaded receipt in task-bound or challenge-sliced state', async (t) => {
+  // 1. Direct projection replay test for both task-bound and byChallenge sliced state.
+  const baseSubmission = {
+    requestId: 'req-late-1',
+    challengeId: 'challenge-a',
+    baseUrl: 'https://example.test/api',
+    status: 'dispatching',
+  };
+  const receipt = {
+    ok: true,
+    attemptId: 123,
+    challengeId: 'challenge-a',
+    baseUrl: 'https://example.test/api',
+    submissionState: 'uploaded',
+  };
+  const apply = (state, playgroundWorkflow) => workflowProjection.apply(state, {
+    type: 'tool/result',
+    data: { meta: { playgroundWorkflow } },
+  });
+
+  const inheritedRecovery = { requestId: 'prev-cancelled-req', status: 'dispatched' };
+  for (const submission of [baseSubmission, { ...baseSubmission, requestId: 'req-with-recovery', recovery: inheritedRecovery }]) {
+    for (const sliced of [false, true]) {
+      let state = workflowProjection.init();
+      if (!sliced) state = apply(state, { kind: 'task', task: { challengeId: 'challenge-a', baseUrl: 'https://example.test/api' } });
+      const change = sliced
+        ? { kind: 'submission', challengeId: 'challenge-a', submission: { ...submission, controllerDelegated: true } }
+        : { kind: 'submission', submission };
+      state = apply(state, change);
+      state = apply(state, { kind: 'receipt', receipt });
+      const assertReceipt = () => {
+        const current = (sliced ? state.byChallenge['challenge-a'] : state).submission;
+        assert.equal(current.status, 'uploaded');
+        assert.equal(current.attemptId, 123);
+        assert.equal(current.requestId, submission.requestId);
+      };
+      assertReceipt();
+      for (const status of ['dispatched', 'unknown', 'not_created', 'dispatching']) {
+        state = apply(state, { ...change, submission: { ...change.submission, status, dispatchedAt: '2026-12-21T01:00:00Z' } });
+        assertReceipt();
+      }
+    }
+  }
+
+  // 2. End-to-end handoff race: receipt arrives during prompt(), then prompt() resolves accepted: true.
+  // Resulting submission remains 'uploaded' (attemptId 123) and does NOT block a subsequent submission.
+  const f = await fixture(t);
+  let promptCalls = 0;
+  f.ctx.sessionController.prompt = async (request) => {
+    promptCalls += 1;
+    f.calls.push(request);
+    if (promptCalls === 1) {
+      f.record({
+        workflow: {
+          kind: 'receipt',
+          receipt: { ok: true, attemptId: 123, challengeId: 'challenge-a', baseUrl: f.client.baseUrl, submissionState: 'uploaded' },
+        },
+      });
+    }
+    return { accepted: true };
+  };
+  const first = await f.submit();
+  assert.equal(first.ok, true);
+  assert.equal(first.status, 'uploaded');
+  assert.equal(first.submission.attemptId, 123);
+  assert.equal(f.state().submission.status, 'uploaded');
+  assert.equal(f.state().submission.attemptId, 123);
+
+  // Subsequent submission is NOT blocked with alreadyDispatched.
+  const second = await f.submit();
+  assert.equal(second.alreadyDispatched, undefined);
+
+  // Genuine user cancellation of a created submission still transitions to not_created and preserves recovery.attemptId.
+  let cancellable = workflowProjection.init();
+  cancellable = apply(cancellable, { kind: 'task', task: { challengeId: 'challenge-a', baseUrl: 'https://example.test/api' } });
+  cancellable = apply(cancellable, { kind: 'submission', submission: { ...baseSubmission, requestId: 'req-cancel-created' } });
+  cancellable = apply(cancellable, { kind: 'receipt', receipt: { ...receipt, submissionState: 'created', attemptId: 456 } });
+  assert.equal(cancellable.submission.status, 'created');
+  cancellable = apply(cancellable, {
+    kind: 'submission',
+    submission: {
+      ...baseSubmission,
+      requestId: 'req-cancel-created',
+      status: 'not_created',
+      reportedBy: 'workbench',
+      recovery: { requestId: 'req-cancel-created', status: 'created' },
+    },
+  });
+  assert.equal(cancellable.submission.status, 'not_created');
+  assert.equal(cancellable.submission.recovery.attemptId, 456);
+});

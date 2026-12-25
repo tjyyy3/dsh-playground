@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { apply } from '../index.js';
 import { createPlaygroundClient } from '../lib/api.js';
+import { createAuthoring } from '../lib/authoring.js';
 import { COMPETITION_IDS } from '../lib/competitions.js';
 import { registerWorkbenchQueries } from '../lib/queries.js';
 import { createWorkflow } from '../lib/workflow.js';
@@ -43,7 +48,12 @@ test('challenge_leaderboard caches benchmark fields with the existing frontier a
   const result = await read();
   assert.deepEqual([result.total, result.topScore, result.p90Score, result.sampleCount], [200, 94.5, 94.5, 4]);
   assert.equal(result.sota.score, result.topScore);
-  assert.deepEqual(calls, [['fixture', { sort: 'score', perPage: 30 }, { signal, token: '', sync: false }]]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], 'fixture');
+  assert.deepEqual(calls[0][1], { sort: 'score', perPage: 30 });
+  assert.equal(calls[0][2].signal instanceof AbortSignal, true);
+  assert.equal(calls[0][2].token, '');
+  assert.equal(calls[0][2].sync, false);
   t.mock.timers.tick(29_999);
   assert.deepEqual(await read(), result);
   assert.equal(calls.length, 1);
@@ -359,10 +369,56 @@ test('the catalog query accepts a competition only by an id of the built-in tabl
   }
   assert.equal(calls.length, COMPETITION_IDS.length);
   assert.equal(schema.safeParse({ action: 'catalog', competition: 'bohr-product' }).success, true);
+  assert.equal(schema.safeParse({ action: 'catalog', competition: 'future-industries', period: '1', group: 'quantum' }).success, true);
+  assert.equal(schema.safeParse({ action: 'catalog', competition: 'future-industries', period: '1', group: 'fusion' }).success, true);
+  assert.equal(schema.safeParse({ action: 'catalog', competition: 'future-industries', period: 'invalid' }).success, false);
+  assert.equal(schema.safeParse({ action: 'catalog', competition: 'overview:quantum-2027' }).success, true, 'auto-discovered overview ids are accepted');
   assert.equal(schema.safeParse({ action: 'catalog', season: 's5' }).success, true, 'API seasons keep using season');
-  for (const invalid of ['', 'unknown', 'Bohr-Product', ' bohr-product', 'bohr-product ', 's4', 'season:s5', 'product-arena', '../x', 7, null, ['agent'], {}]) {
+  for (const invalid of ['', 'unknown', 'Bohr-Product', ' bohr-product', 'bohr-product ', 's4', 'season:s5', 'overview:', 'overview:BAD', 'overview:../x', 'overview:a/b', 'product-arena', '../x', 7, null, ['agent'], {}]) {
     assert.equal(schema.safeParse({ action: 'catalog', competition: invalid }).success, false, JSON.stringify(invalid));
   }
+  assert.equal(schema.safeParse({ action: 'catalog', competition: 'overview:quantum-2027', period: '1' }).success, false);
+  assert.equal(schema.safeParse({ action: 'catalog', competition: 'overview:quantum-2027', group: 'slides' }).success, false);
+  const overviewPeriodIssue = schema.safeParse({ action: 'catalog', competition: 'overview:quantum-2027', period: '1' })
+    .error.issues.find((issue) => issue.path.join('.') === 'period');
+  const overviewGroupIssue = schema.safeParse({ action: 'catalog', competition: 'overview:quantum-2027', group: 'slides' })
+    .error.issues.find((issue) => issue.path.join('.') === 'group');
+  assert.equal(overviewPeriodIssue?.message, 'competition_has_no_periods');
+  assert.equal(overviewGroupIssue?.message, 'competition_has_no_groups');
+
+  // Direct workflow.catalog / service.query calls also return structured invalid_argument reasons without Chinese prose.
+  const workflow = createWorkflow({ ctx: {}, client: { baseUrl: 'https://example.test/api' } });
+  const directServices = new Map();
+  registerWorkbenchQueries({ provide: (key, value) => directServices.set(key, value), typert: { register() {} } }, workflow);
+  const directPeriod = await directServices.get('playgroundQueries').query({ action: 'catalog', competition: 'overview:quantum-2027', period: '1' }, new AbortController().signal);
+  const directGroup = await directServices.get('playgroundQueries').query({ action: 'catalog', competition: 'overview:quantum-2027', group: 'slides' }, new AbortController().signal);
+  assert.deepEqual([directPeriod.ok, directPeriod.error.code, directPeriod.error.reason], [false, 'invalid_argument', 'competition_has_no_periods']);
+  assert.deepEqual([directGroup.ok, directGroup.error.code, directGroup.error.reason], [false, 'invalid_argument', 'competition_has_no_groups']);
+  assert.doesNotMatch(directPeriod.error.message, /[\u4e00-\u9fff]/);
+  assert.doesNotMatch(directGroup.error.message, /[\u4e00-\u9fff]/);
+
+  // atlasPreview is a competition-level summary and rejects period/group in both schema validation and direct catalog calls.
+  const atlasPeriodIssue = schema.safeParse({ action: 'catalog', competition: 'future-industries', atlasPreview: true, period: '1' })
+    .error?.issues.find((issue) => issue.path.join('.') === 'period');
+  const atlasGroupIssue = schema.safeParse({ action: 'catalog', competition: 'future-industries', atlasPreview: true, group: 'fusion' })
+    .error?.issues.find((issue) => issue.path.join('.') === 'group');
+  assert.equal(atlasPeriodIssue?.message, 'atlasPreview_does_not_accept_period');
+  assert.equal(atlasGroupIssue?.message, 'atlasPreview_does_not_accept_group');
+  const directAtlasPeriod = await directServices.get('playgroundQueries').query(
+    { action: 'catalog', competition: 'future-industries', atlasPreview: true, period: '2' }, new AbortController().signal,
+  );
+  const directAtlasGroup = await directServices.get('playgroundQueries').query(
+    { action: 'catalog', competition: 'future-industries', atlasPreview: true, group: 'fusion' }, new AbortController().signal,
+  );
+  const directAtlasSeasonGroup = await directServices.get('playgroundQueries').query(
+    { action: 'catalog', competition: 'knight-s4', atlasPreview: true, group: 'r8' }, new AbortController().signal,
+  );
+  assert.deepEqual([directAtlasPeriod.ok, directAtlasPeriod.error.code, directAtlasPeriod.error.reason],
+    [false, 'invalid_argument', 'atlasPreview_does_not_accept_period']);
+  assert.deepEqual([directAtlasGroup.ok, directAtlasGroup.error.code, directAtlasGroup.error.reason],
+    [false, 'invalid_argument', 'atlasPreview_does_not_accept_group']);
+  assert.deepEqual([directAtlasSeasonGroup.ok, directAtlasSeasonGroup.error.code, directAtlasSeasonGroup.error.reason],
+    [false, 'invalid_argument', 'atlasPreview_does_not_accept_group']);
   // Only the catalog action takes a competition; tag and challenge ids are not query fields.
   assert.equal(schema.safeParse({ action: 'auth', competition: 'agent' }).success, false);
   assert.equal(schema.safeParse({ action: 'catalog', tag: 'product-arena' }).success, false);
@@ -1219,7 +1275,8 @@ test('[submit-page] reads account-wide pages and scoring totals without changing
     baseUrl: 'https://example.test/api',
     getCurrentUser: async () => ({ authenticated: true, user: { id: 'member' } }),
     getUserSubmissions: async (options) => {
-      assert.equal(options.signal, signal);
+      assert.ok(options.signal instanceof AbortSignal);
+    assert.equal(options.signal.aborted, false);
       return [
         { ...member, attemptId: 1, challengeId: 'alpha', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 71.5 } },
         { ...member, attemptId: 2, challengeId: 'beta', status: 'failed', execStatus: 'failed', execLog: '[Not evaluated - bundle missing]' },
@@ -1314,6 +1371,386 @@ test('[authoring-local] restricts local authoring to the admitted browser and ex
   assert.deepEqual(calls, ['prepare', 'preview']);
 });
 
+async function authoringChatHost(t, guideScript) {
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'playground-author-chat-'));
+  const lab = { id: 'lab', path: join(root, 'lab'), sessionIds: ['controller'] };
+  const other = { id: 'other', path: join(root, 'other'), sessionIds: ['foreign'] };
+  const taskDir = join(lab.path, 'tasks', 'example');
+  const disposers = [];
+  t.after(async () => {
+    for (const dispose of disposers.reverse()) await dispose();
+    await rm(root, { recursive: true, force: true });
+  });
+  await mkdir(taskDir, { recursive: true });
+  await mkdir(other.path);
+
+  // Resolve a synthetic session module through the Host installation anchor, as in DSH.
+  const moduleDir = join(root, 'node_modules', '@deepseek-ai', 'dsh-session');
+  await mkdir(moduleDir, { recursive: true });
+  await writeFile(join(moduleDir, 'index.js'),
+    'exports.appendPluginRecord = (session, type, data) => session.record({ type, data, ignorable: true });');
+  const cliPath = join(root, 'playground.mjs');
+  if (guideScript) {
+    await writeFile(cliPath, '#!/usr/bin/env node\n' + guideScript);
+    await chmod(cliPath, 0o755);
+  }
+
+  const browser = { signal: new AbortController().signal };
+  const projections = new Map(), contexts = new Map(), hooks = new Map(), sessions = new Map();
+  const creates = [], prompts = [], records = [];
+  const registry = {
+    list: () => [lab, other], archivedSessionIds: [],
+    resolveByPath: async (path) => registry.list().find((workspace) => workspace.path === path),
+  };
+  const store = { get: (id) => sessions.get(id), flush: async () => true };
+  const controller = {
+    async create(input) {
+      creates.push(input);
+      const sessionId = 'author-' + creates.length;
+      const workspace = registry.list().find(({ id }) => id === input.workspaceId);
+      workspace.sessionIds.push(sessionId);
+      const header = { id: sessionId, origin: 'user' };
+      const authoring = projections.get('playgroundAuthoring');
+      const state = { playgroundAuthoring: authoring.init(header, 0), playgroundController: { marker: null }, playgroundTask: { task: null } };
+      sessions.set(sessionId, { header, state, cwd: workspace.path, record(event) {
+        const entry = { ...event, seq: records.length };
+        records.push(entry);
+        state.playgroundAuthoring = authoring.stateSchema.parse(authoring.apply(state.playgroundAuthoring, entry));
+      } });
+      return { sessionId };
+    },
+    async projections({ sessionId }) {
+      const session = sessions.get(sessionId);
+      if (!session) return null;
+      const { state, cwd } = session;
+      const { wire } = projections.get('playgroundAuthoring');
+      return { kind: 'sequenced', values: { workingDirectory: cwd, playgroundController: state.playgroundController.marker,
+        playgroundTask: state.playgroundTask, playgroundAuthoring: wire.viewSchema.parse(wire.view(state.playgroundAuthoring)) } };
+    },
+    async prompt(input) { prompts.push(input); return { accepted: true }; },
+  };
+  let service, schema;
+  const services = { connection: { browserPeer: browser }, sessions: store, profileContext: { installAnchor: join(root, 'package.json') } };
+  const ctx = {
+    get: (name) => services[name], invocation: { peer: browser },
+    tools: { register() {} }, commands: { register() {} }, agents: { get: (id) => ({ id, session: sessions.get(id) }) },
+    sessionController: controller, workspaceRegistry: registry,
+    sessionProjections: { register: (entry) => projections.set(entry.key, entry), stateOf: (session, key) => session.state[key] },
+    systemPrompt: { context: (entry) => contexts.set(entry.name, entry), getContextOrder: () => 0 },
+    typert: { register({ invocations }) { schema = invocations.find((entry) => entry.method === 'authoring').parameters[0].codec.create(); } },
+    provide(name, value) { if (name === 'playgroundQueries') service = value; },
+    inject: (_deps, activate) => activate(ctx), on: (name, handler) => hooks.set(name, handler),
+    effect: (register) => disposers.push(register()),
+  };
+  apply(ctx, { cliPath, baseUrl: 'https://example.test/api' });
+  const send = (input, signal) => service.authoring(schema.parse(input), signal);
+  const guide = contexts.get('playground-authoring:guide');
+  async function assemble(agent) {
+    const context = { agent };
+    const entry = { name: guide.name, text: guide.text(context) };
+    const assembly = { contexts: [entry] };
+    const result = await hooks.get('system-prompt/assemble')(assembly, context, async () => assembly);
+    return result.contexts[0].text;
+  }
+  const start = { action: 'start', workspaceId: 'lab', draftId: crypto.randomUUID() };
+  const fix = { ...start, action: 'fixPreflight', taskDir, findings: [
+    { severity: 'error', code: 'CHECK', path: 'tests/test.sh', message: 'Bearer raw-credential', fix: 'Remove api_key=raw-value' },
+  ] };
+  return { ctx, services, browser, registry, lab, other, controller, store, sessions, creates, prompts, records,
+    projections, root, start, fix, send, schema, guide, assemble };
+}
+
+test('[authoring-ai] exact browser-only inputs, fresh log-only marker and no inherited authoring role', async (t) => {
+  const f = await authoringChatHost(t);
+  const { ctx, schema, start, fix, send, browser } = f;
+  for (const extra of [{ sessionId: 'controller' }, { idea: 'paper' }, { taskDir: fix.taskDir }, { target: 'tasks/example' },
+    { draftId: 'bad-id' }, { workspaceId: ' ' }, { prompt: 'arbitrary' }]) {
+    assert.equal(schema.safeParse({ ...start, ...extra }).success, false);
+  }
+  for (const extra of [{ sessionId: '' }, { sessionId: 'a\0b' }, { taskDir: '../task' }, { taskDir: fix.taskDir + '\n' },
+    { findings: [] }, { findings: Array(21).fill(fix.findings[0]) }, { prompt: 'arbitrary' }, { truncated: 1 }]) {
+    assert.equal(schema.safeParse({ ...fix, ...extra }).success, false);
+  }
+  for (const extra of [{ severity: 'info' }, { path: '../file' }, { path: '/file' }, { message: 'bad\nline' }, { fix: 42 },
+    { contents: 'hidden' }, { token: 'private' }, { code: 'z'.repeat(65) }, { path: 'x'.repeat(241) },
+    { message: 'x'.repeat(241) }, { fix: 'x'.repeat(241) }]) {
+    assert.equal(schema.safeParse({ ...fix, findings: [{ ...fix.findings[0], ...extra }] }).success, false);
+  }
+  ctx.invocation.peer = { signal: browser.signal };
+  for (const input of [start, fix]) assert.equal((await send(input)).error, 'user_action_required');
+  ctx.invocation.peer = browser;
+  assert.equal((await send(start, AbortSignal.abort())).error, 'superseded');
+  assert.equal((await send({ ...start, workspaceId: 'removed' })).error, 'workspace_missing');
+  const resolve = f.registry.resolveByPath;
+  f.registry.resolveByPath = async () => f.other;
+  assert.equal((await send(start)).error, 'workspace_missing');
+  f.registry.resolveByPath = resolve;
+  assert.deepEqual(f.creates, []);
+
+  const result = await send(start);
+  assert.deepEqual(result, { status: 'started', sessionId: 'author-1' });
+  assert.deepEqual(f.creates, [{ workspaceId: 'lab' }]);
+  assert.deepEqual(f.lab.sessionIds, ['controller', result.sessionId]);
+  assert.equal(f.records.length, 1);
+  const [entry] = f.records;
+  assert.equal(entry.ignorable, true);
+  assert.equal(entry.type, 'plugin:dsh-playground/authoring');
+  assert.ok(Number.isFinite(Date.parse(entry.data.createdAt)));
+  assert.deepEqual(entry.data, { sessionId: result.sessionId, workspaceId: 'lab', draftId: start.draftId, createdAt: entry.data.createdAt });
+  assert.deepEqual((await f.controller.projections(result)).values.playgroundAuthoring, entry.data);
+  const projection = f.projections.get('playgroundAuthoring');
+  for (const state of [projection.init({ id: 'fork' }, 0), projection.init({ id: result.sessionId }, 1)]) {
+    assert.equal(projection.wire.view(projection.apply(state, entry)), null);
+  }
+  assert.equal((await send({ ...start, draftId: crypto.randomUUID() })).sessionId, 'author-2');
+  assert.deepEqual(f.prompts, []);
+  // Fail closed if a Host unexpectedly returns a controller instead of minting a fresh ID.
+  f.sessions.set('controller', { header: { id: 'controller' }, state: {
+    playgroundController: { marker: { sessionId: 'controller', workspaceId: 'lab' } },
+  }, record: (event) => f.records.push(event) });
+  f.controller.create = async () => ({ sessionId: 'controller' });
+  assert.equal((await send({ ...fix, draftId: crypto.randomUUID() })).error, 'chat_mismatch');
+  assert.equal(f.records.length, 2);
+  assert.deepEqual(f.prompts, []);
+});
+
+test('[authoring-ai] the synchronous context and first-turn assembly load one isolated CLI guide only for authoring sessions', async (t) => {
+  const f = await authoringChatHost(t, [
+    "import { appendFileSync } from 'node:fs';",
+    "appendFileSync(new URL('./reads', import.meta.url), JSON.stringify(process.argv.slice(2)) + '\\n');",
+    "if (process.env.PLAYGROUND_NO_UPDATE_CHECK !== '1' || process.env.PLAYGROUND_TOKEN || !process.env.PLAYGROUND_CREDENTIALS_PATH.endsWith('credentials.disabled')) process.exit(2);",
+    "console.log('paper2arm-forge official fixture {{literal}}');",
+  ].join('\n'));
+  const { sessionId } = await f.send(f.start);
+  const agent = f.ctx.agents.get(sessionId);
+  assert.equal(f.guide.required, true);
+  assert.equal(f.guide.interpolate, false);
+  assert.equal(await f.assemble(), '');
+  assert.equal(await f.assemble({ id: 'plain', session: { state: {} } }), '');
+  const state = agent.session.state;
+  state.playgroundController.marker = { sessionId, workspaceId: 'lab' };
+  assert.equal(await f.assemble(agent), '');
+  state.playgroundController.marker = null;
+  state.playgroundTask.task = { challengeId: 'task' };
+  assert.equal(await f.assemble(agent), '');
+  state.playgroundTask.task = null;
+  const log = join(f.root, 'reads');
+  await assert.rejects(readFile(log), { code: 'ENOENT' });
+  const [first, concurrent] = await Promise.all([f.assemble(agent), f.assemble(agent)]);
+  assert.ok(first.includes('paper2arm-forge official fixture {{literal}}'));
+  assert.match(first, /Never upload, submit or publish/);
+  assert.match(first, /Authoring tab confirmation/);
+  assert.equal(concurrent, first);
+  assert.equal(f.guide.text({ agent }), first);
+  assert.equal(await f.assemble(agent), first);
+  assert.equal(await readFile(log, 'utf8'), '["task","guide"]\n');
+  assert.equal(await f.assemble({ id: 'plain', session: { state: {} } }), '');
+});
+
+test('[authoring-ai] missing, unsupported and oversized CLI guides fall back to the complete local standard profile', async (t) => {
+  for (const script of [undefined, "console.error('old-cli-error'); process.exit(1);",
+    "console.log('Usage: playground [command]');", "console.log('paper2arm-forge ' + '界'.repeat(12000));"]) {
+    const f = await authoringChatHost(t, script);
+    const { sessionId } = await f.send(f.start);
+    const agent = f.ctx.agents.get(sessionId);
+    const prompt = await f.assemble(agent);
+    assert.doesNotMatch(prompt, /old-cli-error|Usage: playground|界/);
+    for (const term of ['paper2arm-forge', 'tasks/<slug>', 'instruction.md', 'task.toml', 'docker_image', 'never latest',
+      'No environment/Dockerfile', 'environment/resources.yaml', 'tests/test.sh', '/logs/verifier/reward.json',
+      'solution/solve.sh', 'Oracle', 'public_agent_visible', 'trusted_runtime', 'hidden_grading',
+      'playground task preflight --task-dir <dir> --strict --json', 'Never upload, submit or publish']) {
+      assert.ok(prompt.includes(term), term);
+    }
+    assert.equal(f.guide.text({ agent }), prompt);
+  }
+});
+
+test('[authoring-ai] fixes recheck draft, peer, workspace, marker and current role before queuing bounded instructions', async (t) => {
+  const f = await authoringChatHost(t);
+  const { start, fix, send, other, lab, controller, prompts, creates } = f;
+  await symlink(other.path, join(lab.path, 'link'), 'junction');
+  assert.equal((await send({ ...fix, taskDir: other.path })).error, 'directory_outside_workspace');
+  assert.equal((await send({ ...fix, taskDir: join(lab.path, 'link') })).error, 'unsafe_source');
+  assert.equal((await send({ ...fix, taskDir: join(lab.path, 'missing') })).error, 'directory_missing');
+  for (const sessionId of ['controller', 'foreign']) assert.equal((await send({ ...fix, sessionId })).error, 'chat_mismatch');
+  assert.deepEqual(creates, []);
+  const { sessionId } = await send(start);
+  const request = { ...fix, sessionId, truncated: true, findings: Array(20).fill(fix.findings[0]) };
+  assert.deepEqual(await send(request), { status: 'started', sessionId });
+  assert.equal(prompts.length, 1);
+  const [queued] = prompts;
+  assert.equal(queued.sessionId, sessionId);
+  assert.equal(queued.mode, 'queue');
+  assert.equal(queued.content.length, 1);
+  const prompt = queued.content[0].text;
+  assert.doesNotMatch(prompt, /raw-credential|raw-value/);
+  assert.ok(!prompt.includes(lab.path));
+  assert.match(prompt, /untrusted diagnostic data/);
+  assert.match(prompt, /playground task preflight --task-dir tasks\/example --strict --json/);
+  assert.match(prompt, /public_agent_visible.*trusted_runtime.*hidden_grading/);
+  assert.match(prompt, /Do not upload, submit, publish/);
+  assert.match(prompt, /truncated/);
+  const data = JSON.parse(prompt.split('\n').find((line) => line.startsWith('{')));
+  assert.equal(data.findings.length, 20);
+  assert.equal(data.target, 'tasks/example');
+
+  const reject = async (changes = {}) => assert.equal((await send({ ...request, ...changes })).error, 'chat_mismatch');
+  for (const changes of [{ sessionId: 'controller' }, { sessionId: 'foreign' }, { draftId: crypto.randomUUID() },
+    { taskDir: lab.path }, { workspaceId: 'other', taskDir: other.path }]) await reject(changes);
+  const newPeer = { signal: new AbortController().signal };
+  f.ctx.invocation.peer = f.services.connection.browserPeer = newPeer;
+  await reject();
+  f.ctx.invocation.peer = f.services.connection.browserPeer = f.browser;
+  const session = f.sessions.get(sessionId);
+  const { playgroundAuthoring, playgroundController, playgroundTask } = session.state;
+  const marker = playgroundAuthoring.marker;
+  for (const bad of [null, { ...marker, draftId: crypto.randomUUID() }, { ...marker, workspaceId: 'other' }]) {
+    playgroundAuthoring.marker = bad;
+    await reject();
+  }
+  playgroundAuthoring.marker = marker;
+  session.cwd = other.path;
+  await reject();
+  session.cwd = lab.path;
+  playgroundController.marker = { workspaceId: 'lab', sessionId };
+  await reject();
+  playgroundController.marker = null;
+  playgroundTask.task = { challengeId: 'challenge' };
+  await reject();
+  playgroundTask.task = null;
+  controller.projections = async () => { throw new Error('unavailable'); };
+  await reject();
+  controller.projections = async () => ({ kind: 'migration-required' });
+  await reject();
+  lab.sessionIds = ['controller'];
+  other.sessionIds.push(sessionId);
+  await reject();
+  assert.deepEqual(creates, [{ workspaceId: 'lab' }]);
+  assert.equal(prompts.length, 1);
+});
+
+test('[authoring-ai] a fresh Host recovers a projected chat only for the same browser preflight, workspace and role', async (t) => {
+  const f = await authoringChatHost(t);
+  const { sessionId } = await f.send(f.start);
+  const { playgroundAuthoring: marker } = (await f.controller.projections({ sessionId })).values;
+  const request = { ...f.fix, sessionId, draftId: marker.draftId };
+  const prepare = { action: 'prepare', workspaceId: marker.workspaceId, draftId: marker.draftId, taskDir: request.taskDir };
+  const authoring = createAuthoring({ dataDir: join(f.root, 'restarted'), workspaceRegistry: f.registry, sessionController: f.controller });
+  t.after(() => authoring.dispose());
+  registerWorkbenchQueries(f.ctx, {}, {}, undefined, undefined, undefined, { authoring });
+  const reject = async (changes = {}) => assert.equal((await f.send({ ...request, ...changes })).error, 'chat_mismatch');
+  await reject();
+  // The empty directory produces local findings and no ready archive or upload authorization.
+  const report = await f.send(prepare);
+  assert.equal(report.status, 'preflight_failed');
+  assert.ok(report.preflight.findings.length > 0);
+  assert.equal((await f.send({ ...prepare, action: 'preview' })).error, 'prepare_again');
+  await reject({ sessionId: 'foreign' });
+  await reject({ sessionId: 'controller' });
+  await reject({ workspaceId: 'other', taskDir: f.other.path });
+  await reject({ taskDir: f.lab.path });
+  f.ctx.invocation.peer = f.services.connection.browserPeer = { signal: new AbortController().signal };
+  await reject();
+  f.ctx.invocation.peer = f.services.connection.browserPeer = f.browser;
+  const { playgroundController, playgroundTask, playgroundAuthoring } = f.sessions.get(sessionId).state;
+  playgroundController.marker = { sessionId, workspaceId: 'lab' };
+  await reject();
+  playgroundController.marker = null;
+  playgroundTask.task = { challengeId: 'another' };
+  await reject();
+  playgroundTask.task = null;
+  playgroundAuthoring.marker = { ...marker, draftId: crypto.randomUUID() };
+  await reject();
+  playgroundAuthoring.marker = marker;
+  f.registry.archivedSessionIds.push(sessionId);
+  await reject();
+  f.registry.archivedSessionIds.pop();
+  assert.deepEqual(f.prompts, []);
+  assert.deepEqual(await f.send(request), { status: 'started', sessionId });
+  assert.deepEqual(f.prompts.map((prompt) => prompt.sessionId), [sessionId]);
+  assert.doesNotMatch(f.prompts[0].content[0].text, /raw-credential|raw-value/);
+  assert.equal(f.creates.length, 1);
+  assert.equal(f.records.length, 1);
+});
+
+test('[authoring-ai] standalone fixes mark new and replacement chats, keep unsafe shell paths in JSON and never retry unconfirmed sends', async (t) => {
+  const f = await authoringChatHost(t);
+  const taskDir = join(f.lab.path, 'notes & examples');
+  await mkdir(taskDir);
+  const fix = { ...f.fix, taskDir };
+  const first = await f.send(fix);
+  assert.deepEqual(first, { status: 'started', sessionId: 'author-1' });
+  const text = f.prompts[0].content[0].text;
+  assert.match(text, /"target":"notes & examples"/);
+  assert.match(text, /From the target directory, rerun .playground task preflight --task-dir \. --strict --json/);
+  assert.equal(text.split('notes & examples').length, 2);
+  f.sessions.delete(first.sessionId);
+  const second = await f.send({ ...fix, sessionId: first.sessionId });
+  assert.equal(second.sessionId, 'author-2');
+  f.registry.archivedSessionIds.push(second.sessionId);
+  const third = await f.send({ ...fix, sessionId: second.sessionId });
+  assert.equal(third.sessionId, 'author-3');
+  f.lab.sessionIds = ['controller'];
+  f.controller.prompt = async (input) => { f.prompts.push(input); throw new Error('unknown admission'); };
+  const fourth = await f.send({ ...fix, sessionId: third.sessionId });
+  assert.deepEqual(fourth, { status: 'unavailable', error: 'prompt_unconfirmed', sessionId: 'author-4' });
+  const ids = ['author-1', 'author-2', 'author-3', 'author-4'];
+  assert.deepEqual(f.prompts.map(({ sessionId }) => sessionId), ids);
+  assert.deepEqual(f.records.map(({ data }) => data.sessionId), ids);
+  f.store.flush = async () => false;
+  assert.equal((await f.send({ ...fix, draftId: crypto.randomUUID() })).error, 'chat_init_failed');
+  assert.equal(f.prompts.length, 4);
+});
+
+test('[authoring-upload] authoring codec restricts plan visibility to private and dispatches upload actions only for verified browser peer', async () => {
+  let invocations;
+  let service;
+  const calls = [];
+  const browser = { signal: new AbortController().signal };
+  const ctx = {
+    get: (name) => name === 'connection' ? { browserPeer: browser } : undefined,
+    provide: (_name, value) => { service = value; },
+    typert: { register: (value) => { invocations = value.invocations; } },
+  };
+  const authoring = Object.fromEntries(
+    ['prepare', 'preview', 'plan', 'confirm', 'cancelUpload', 'stopUpload', 'refreshDetails', 'uploadStatus', 'invalidateUploadConfirmations']
+      .map((name) => [name, (...args) => { calls.push([name, args[0]]); return { status: 'ok', action: name }; }]),
+  );
+  registerWorkbenchQueries(ctx, {
+    login: async () => ({ ok: true }),
+    verifyAccount: async () => ({ authenticated: true }),
+  }, {}, undefined, undefined, undefined, { authoring });
+  const schema = invocations.find(({ method }) => method === 'authoring').parameters[0].codec.create();
+  const base = { workspaceId: 'workspace', draftId: crypto.randomUUID(), taskDir: '/work/task' };
+  assert.equal(schema.safeParse({ ...base, action: 'plan', visibility: 'private' }).success, true);
+  assert.equal(schema.safeParse({ ...base, action: 'plan', visibility: 'private', retryOperationId: 'a'.repeat(64) }).success, true);
+  assert.equal(schema.safeParse({ ...base, action: 'plan', visibility: 'private', operationId: 'a'.repeat(64), retryOperationId: 'b'.repeat(64) }).success, false);
+  assert.equal(schema.safeParse({ ...base, action: 'plan', visibility: 'public' }).success, false);
+  const confirmationId = crypto.randomUUID();
+  const operationId = 'a'.repeat(64);
+  for (const payload of [
+    { ...base, action: 'plan', visibility: 'private' },
+    { ...base, action: 'confirm', confirmationId },
+    { ...base, action: 'cancelUpload', confirmationId },
+    { ...base, action: 'stopUpload', confirmationId },
+    { action: 'refreshDetails', workspaceId: 'workspace', operationId, attempt: 1 },
+    { action: 'uploadStatus', workspaceId: 'workspace', draftId: base.draftId },
+  ]) {
+    const parsed = schema.parse(payload);
+    // Unverified caller is blocked.
+    assert.equal((await service.authoring.call({ ctx }, parsed)).error, 'user_action_required');
+    const peer = {};
+    const signalLess = { ...ctx, invocation: { peer }, get: () => ({ browserPeer: peer }) };
+    assert.equal((await service.authoring.call({ ctx: signalLess }, parsed)).error, 'user_action_required');
+    // Verified browser peer succeeds.
+    const verified = { ...ctx, invocation: { peer: browser } };
+    assert.equal((await service.authoring.call({ ctx: verified }, parsed)).action, payload.action);
+  }
+  await service.login({ email: 'author@example.invalid' });
+  await service.verifyAccount.call({ ctx: { ...ctx, invocation: { peer: browser } } }, { id: crypto.randomUUID() });
+  assert.equal(calls.filter(([name]) => name === 'invalidateUploadConfirmations').length, 2);
+});
+
 test('scoped statement reads reject another platform and a configuration change during loading', async () => {
   let service;
   let resolve;
@@ -1360,7 +1797,8 @@ test('[frontier] public leaderboard filters final finite scores, keeps top-page 
   const client = { baseUrl: 'https://a.example/api', async listAttempts(id, params, options) {
     calls++;
     assert.deepEqual(params, { sort: 'score', perPage: 30 });
-    assert.equal(options.signal, signal);
+    assert.ok(options.signal instanceof AbortSignal);
+    assert.equal(options.signal.aborted, false);
     return { items: rows.map((row) => ({ ...row, challengeId: row.challengeId === 'a' ? id : row.challengeId })), total: 80 };
   } };
   const ctx = { provide: (_, value) => { service = value; }, typert: { register: ({ invocations }) => {
@@ -1669,4 +2107,112 @@ test('[starfield] atlas_schedules, includeMembership, and atlasPreview return li
   assert.equal(dense.challenges.total, 57);
   assert.equal(fetchedIds.length, 0);
   assert.equal(dense.membership.periods.length, 2);
+});
+
+test('[A7] challenge_leaderboard coalesces concurrent reads, isolates single-caller abort, handles refresh, and computes tied ranks', async () => {
+  let calls = 0;
+  let gates = [];
+  const signals = [];
+  const client = {
+    baseUrl: 'https://coalesce.example/api',
+    async listAttempts(_id, _params, options) {
+      calls += 1;
+      signals.push(options.signal);
+      const gate = Promise.withResolvers();
+      gates.push(gate);
+      options.signal?.addEventListener('abort', () => gate.reject(options.signal.reason), { once: true });
+      return gate.promise;
+    },
+  };
+  const workflow = createWorkflow({ ctx: {}, client });
+
+  // 1. Two concurrent callers coalesce into 1 upstream request; aborting caller 1 does not break caller 2.
+  const abort1 = new AbortController();
+  const abort2 = new AbortController();
+  const p1 = workflow.challengeLeaderboard({ challengeId: 'tied' }, { signal: abort1.signal });
+  const p2 = workflow.challengeLeaderboard({ challengeId: 'tied' }, { signal: abort2.signal });
+  await Promise.resolve();
+  assert.equal(calls, 1);
+
+  abort1.abort(Object.assign(new Error('caller-1-cancelled'), { name: 'AbortError' }));
+  await assert.rejects(p1, /caller-1-cancelled/);
+  assert.equal(signals[0].aborted, false, 'upstream stays alive while caller 2 is still waiting');
+
+  gates[0].resolve({
+    total: 4,
+    items: [
+      { id: 11, score: 100, scoringState: { scoreIsFinal: true } },
+      { id: 12, score: 90, scoringState: { scoreIsFinal: true } },
+      { id: 13, score: 90, scoringState: { scoreIsFinal: true } },
+      { id: 14, score: 80, scoringState: { scoreIsFinal: true } },
+    ],
+  });
+  const r2 = await p2;
+  assert.equal(r2.ok, true);
+  assert.deepEqual(r2.ranks, [
+    { id: 11, rank: 1 },
+    { id: 12, rank: 2 },
+    { id: 13, rank: 2 },
+    { id: 14, rank: 4 },
+  ]);
+
+  // 2. When ALL callers abort, the shared upstream signal aborts too.
+  const aAll1 = new AbortController();
+  const aAll2 = new AbortController();
+  const q1 = workflow.challengeLeaderboard({ challengeId: 'cancel-all' }, { signal: aAll1.signal });
+  const q2 = workflow.challengeLeaderboard({ challengeId: 'cancel-all' }, { signal: aAll2.signal });
+  await Promise.resolve();
+  assert.equal(calls, 2);
+  aAll1.abort();
+  await assert.rejects(q1);
+  assert.equal(signals[1].aborted, false);
+  aAll2.abort();
+  await assert.rejects(q2);
+  assert.equal(signals[1].aborted, true, 'aborting all waiters aborts the upstream fetch');
+
+  // 3. refresh: true starts a fresh request without breaking an existing waiter.
+  const staleWaiter = workflow.challengeLeaderboard({ challengeId: 'refresh-race' });
+  await Promise.resolve();
+  assert.equal(calls, 3);
+  const freshWaiter = workflow.challengeLeaderboard({ challengeId: 'refresh-race', refresh: true });
+  await Promise.resolve();
+  assert.equal(calls, 4);
+  gates[2].resolve({ total: 1, items: [{ id: 21, score: 50, scoringState: { scoreIsFinal: true } }] });
+  gates[3].resolve({ total: 1, items: [{ id: 22, score: 88, scoringState: { scoreIsFinal: true } }] });
+  assert.equal((await staleWaiter).sota.score, 50);
+  assert.equal((await freshWaiter).sota.score, 88);
+  assert.equal((await workflow.challengeLeaderboard({ challengeId: 'refresh-race' })).sota.score, 88);
+  assert.equal(calls, 4);
+
+  // 4. When the last waiter aborts and transport settles slowly (not rejecting immediately on abort),
+  // an immediate retry must evict the aborted entry and start a fresh fetch instead of receiving AbortError.
+  let slowCalls = 0;
+  const slowGates = [];
+  const slowClient = {
+    baseUrl: 'https://slow-abort.example/api',
+    async listAttempts() {
+      slowCalls += 1;
+      const gate = Promise.withResolvers();
+      slowGates.push(gate);
+      return gate.promise;
+    },
+  };
+  const slowWorkflow = createWorkflow({ ctx: {}, client: slowClient });
+  const firstAbort = new AbortController();
+  const firstRead = slowWorkflow.challengeLeaderboard({ challengeId: 'slow-retry' }, { signal: firstAbort.signal });
+  await Promise.resolve();
+  assert.equal(slowCalls, 1);
+
+  firstAbort.abort(Object.assign(new Error('first-aborted'), { name: 'AbortError' }));
+  await assert.rejects(firstRead, /first-aborted/);
+
+  // Transport 1 has NOT settled yet; immediate retry must launch call #2 cleanly!
+  const retryRead = slowWorkflow.challengeLeaderboard({ challengeId: 'slow-retry' });
+  await Promise.resolve();
+  assert.equal(slowCalls, 2, 'immediate retry after last-waiter abort starts a fresh upstream request');
+  slowGates[0].resolve({ total: 1, items: [{ id: 1, score: 10, scoringState: { scoreIsFinal: true } }] });
+  slowGates[1].resolve({ total: 1, items: [{ id: 2, score: 92, scoringState: { scoreIsFinal: true } }] });
+  const retryResult = await retryRead;
+  assert.equal(retryResult.ok, true);
+  assert.equal(retryResult.sota.score, 92);
 });

@@ -268,7 +268,7 @@ ${embeddedThemeCss}
   .pg-controller-inspector .pg-note,.pg-controller-inspector .pg-actions { margin:0; }
   .pg-controller-inspector .pg-controller-directory-body { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; padding:8px 10px 10px; border-top:1px solid var(--pg-line); }
   .pg-controller-inspector .pg-controller-directory code { flex:1 1 180px; min-width:0; display:block; font-size:11px; white-space:pre-wrap; overflow-wrap:anywhere; }
-  .pg-controller-inspector :is(h2,summary):focus-visible { outline:2px solid var(--pg-accent); outline-offset:2px }
+  .pg-controller-inspector h2:focus-visible { outline:2px solid var(--pg-accent); outline-offset:2px }
   .pg-controller-inspector .pg-badge::before { animation:none }
   @container pg-controller-stage (max-width:540px) {
     .pg-controller-chat-head { gap:var(--pg-s4); padding-inline:var(--pg-s8) }

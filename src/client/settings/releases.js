@@ -29,9 +29,17 @@ function ReleaseIndicator({ checks, active, open }) {
   const { version } = React.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   React.useEffect(() => {
     if (!active) return;
-    void checks.check();
-    window.addEventListener?.('focus', checks.check);
-    return () => window.removeEventListener?.('focus', checks.check);
+    const checkIfVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void checks.check();
+    };
+    checkIfVisible();
+    globalThis.window?.addEventListener?.('focus', checkIfVisible);
+    if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', checkIfVisible);
+    return () => {
+      globalThis.window?.removeEventListener?.('focus', checkIfVisible);
+      if (typeof document !== 'undefined') document.removeEventListener?.('visibilitychange', checkIfVisible);
+    };
   }, [checks, active]);
   return version ? h('button', { type: 'button', className: 'pg-release-indicator', onClick: open,
     title: msg(`查看版本 ${version}`, `View version ${version}`) }, icon('M12 20V4m0 0-6 6m6-6 6 6', 14), msg('有新版本', 'Update available')) : null;
@@ -52,6 +60,12 @@ function ReleaseUpgradeNotice({ checks }) {
 
 const channelNames = { stable: ['正式版', 'Stable'], beta: ['测试版(Beta)', 'Beta'] };
 
+function resetReleaseChannel(current, channel) {
+  if (!channel) return current;
+  return { ...current, channel, target: undefined, comparison: undefined, warnings: undefined,
+    registry: undefined, error: undefined, resetAt: undefined };
+}
+
 function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, visit, onAvailable, diagnostics, onDiagnosticRelease }) {
   const { enabled } = React.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   const heading = React.useRef(null);
@@ -62,14 +76,17 @@ function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, 
   const [release, setRelease] = React.useState({ status: 'loading' });
   const [copyStatus, setCopyStatus] = React.useState('');
   const [channelState, setChannelState] = React.useState({ status: 'idle', channel: null });
-  const load = async (check) => {
+  const load = async (check, { channel: targetChannel } = {}) => {
     const request = scope.begin('release');
     if (!request) return;
     scope.abort('copy');
     setCopyStatus('');
     const timeout = new AbortController();
     const signal = AbortSignal.any([request.signal, timeout.signal]);
-    setRelease({ ...release, status: check ? 'checking' : 'loading' });
+    setRelease((current) => ({
+      ...resetReleaseChannel(current, targetChannel),
+      status: check ? 'checking' : 'loading',
+    }));
     const timer = setTimeout(() => timeout.abort(new Error('release_rpc_timeout')), check ? 150000 : 10000);
     try {
       const next = await Promise.race([
@@ -77,20 +94,41 @@ function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, 
         new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })),
       ]);
       if (!request.isCurrent()) return;
-      if (!['ready', 'unchecked', 'unavailable'].includes(next?.status)) {
-        setRelease({ ...release, status: 'unavailable', error: 'failed' });
+      if ((targetChannel && next?.channel && next.channel !== targetChannel)
+        || !['ready', 'unchecked', 'unavailable'].includes(next?.status)) {
+        setRelease((current) => ({
+          ...current,
+          ...(targetChannel ? { channel: targetChannel } : {}),
+          status: 'unavailable',
+          error: 'failed',
+        }));
         return null;
       }
       if (next.channel) setInfo(next);
       checks.observed(next);
       if (check) checks.checked(next);
-      setRelease(next.status === 'ready' || !release.target ? next : { ...release, ...next,
-        target: next.target ?? release.target, comparison: next.comparison ?? release.comparison,
-        warnings: next.warnings ?? release.warnings, registry: next.registry });
+      setRelease((current) => {
+        const resolved = targetChannel && !next.channel ? { ...next, channel: targetChannel } : next;
+        const keepTarget = resolved.status !== 'ready' && current.target
+          && (!targetChannel || current.channel === targetChannel)
+          && (!resolved.channel || !current.channel || current.channel === resolved.channel);
+        return keepTarget
+          ? { ...current, ...resolved,
+            target: resolved.target ?? current.target, comparison: resolved.comparison ?? current.comparison,
+            warnings: resolved.warnings ?? current.warnings, registry: resolved.registry }
+          : resolved;
+      });
       return next;
     } catch (error) {
-      if (request.isCurrent()) setRelease({ ...release, registry: undefined, status: 'unavailable',
-        error: error?.message === 'release_rpc_timeout' ? check ? 'timeout' : 'info_timeout' : 'failed' });
+      if (request.isCurrent()) {
+        setRelease((current) => ({
+          ...current,
+          ...(targetChannel ? { channel: targetChannel } : {}),
+          registry: undefined,
+          status: 'unavailable',
+          error: error?.message === 'release_rpc_timeout' ? check ? 'timeout' : 'info_timeout' : 'failed',
+        }));
+      }
       return null;
     } finally {
       clearTimeout(timer);
@@ -105,8 +143,10 @@ function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, 
   React.useEffect(() => {
     if (release.error !== 'rate_limited' || !release.resetAt) return;
     const timer = setTimeout(() => {
-      if (scope.isCurrent()) setRelease({ ...release, status: release.target ? 'ready' : 'unchecked',
-        error: undefined, resetAt: undefined });
+      if (scope.isCurrent()) {
+        setRelease((current) => ({ ...current, status: current.target ? 'ready' : 'unchecked',
+          error: undefined, resetAt: undefined }));
+      }
     }, Math.max(0, Date.parse(release.resetAt) - Date.now()));
     return () => clearTimeout(timer);
   }, [release.error, release.resetAt, scope]);
@@ -204,9 +244,9 @@ function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, 
         return;
       }
       setInfo((current) => ({ ...current, channel }));
-      setRelease((current) => ({ ...current, channel }));
+      setRelease((current) => resetReleaseChannel(current, channel));
       setChannelState({ status: 'saved', channel });
-      const refreshed = await load(true);
+      const refreshed = await load(true, { channel });
       if (request.isCurrent() && refreshed?.status === 'ready' && refreshed.channel === channel) {
         setChannelState({ status: 'applied', channel });
       }

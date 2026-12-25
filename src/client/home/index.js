@@ -9,6 +9,8 @@ import { competitionName, competitionStatusText, competitionValue, periodName, s
 import { useChallengeDetailProgress } from '../catalog/detail-progress.js';
 import { attemptScore, formatAttemptScore } from '../../../lib/task/evidence.js';
 import { noticeScheduleDate } from '../controller/competition-notice-state.js';
+import { personalActivity } from './activity.js';
+import { ContributionHeatmap } from './heatmap.js';
 import { homeCss } from './styles.js';
 
 const HOME_REFRESH_MS = 5 * 60 * 1000;
@@ -99,6 +101,7 @@ export function useHomeSections(query) {
   const scope = useRequestScope([query]);
   const [home, setHome] = React.useState(null);
   const [manualScope, setManualScope] = React.useState(null);
+  const [revision, setRevision] = React.useState(0);
   const update = (change) => setHome((current) => ({
     scope, sections: change(current?.scope === scope ? current.sections : {}),
   }));
@@ -135,6 +138,7 @@ export function useHomeSections(query) {
     const request = scope.begin('manual-refresh');
     if (!request) return;
     setManualScope(scope);
+    setRevision((value) => value + 1);
     try {
       await refreshAll();
     } finally {
@@ -147,6 +151,7 @@ export function useHomeSections(query) {
 
   React.useEffect(() => {
     if (!query) return;
+    const pageVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
     const request = scope.begin('cache');
     if (!request) return;
     const showCached = async () => {
@@ -166,17 +171,28 @@ export function useHomeSections(query) {
       }
     };
     void showCached();
-    void refreshAll();
+    let needsRefresh = !pageVisible();
+    if (!needsRefresh) void refreshAll();
     const timer = setInterval(() => {
-      if (!scope.pending('manual-refresh')) void refreshAll();
+      if (!pageVisible()) { needsRefresh = true; return; }
+      if (!scope.pending('manual-refresh')) { needsRefresh = false; void refreshAll(); }
     }, HOME_REFRESH_MS);
-    return () => clearInterval(timer);
+    const onVisibility = () => {
+      if (!pageVisible() || !needsRefresh || scope.pending('manual-refresh')) return;
+      needsRefresh = false;
+      void refreshAll();
+    };
+    if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(timer);
+      if (typeof document !== 'undefined') document.removeEventListener?.('visibilitychange', onVisibility);
+    };
   }, [scope, query]);
 
   const sections = home?.scope === scope ? home.sections : {};
   const retryable = HOME_SECTIONS.some((name) => ['failed', 'partial'].includes(sections[name]?.status));
   const refreshing = manualScope === scope;
-  return [sections, refreshHome, refreshing, refreshing && !retryable];
+  return [sections, refreshHome, refreshing, refreshing && !retryable, revision];
 }
 
 function readiness({ workspace, inspection, authStatus, actions }) {
@@ -207,23 +223,43 @@ function readiness({ workspace, inspection, authStatus, actions }) {
         homeAction(label, run)))));
 }
 
-function myWork({ workspace, inspection, controllerId, taskRows, authStatus, latest, actions, savedList }) {
-  const running = taskRows?.filter((row) => row.state === 'running').length;
+function myWork({ workspace, inspection, controllerId, taskRows, authStatus, latest, activity, now, actions, savedList }) {
+  const running = taskRows?.filter((row) => row.state === 'running').length ?? 0;
   const { finalScore, referenceScore, scoring } = attemptScore(latest);
   const score = formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax);
-  const fact = (label, value) => h('div', null, h('dt', null, label), h('dd', null, value));
-  return h('section', { className: 'pg-home-work' }, h('h2', null, msg('我的工作', 'My work')),
+  const signedIn = authStatus === 'authenticated';
+  const latestText = latest
+    ? '#' + latest.id + (Number.isFinite(finalScore) ? ' · ' + score
+      : referenceScore !== undefined ? msg(' · 参考分 ', ' · Reference score ') + score : '')
+    : null;
+  const litValue = activity && !activity.failed ? formatHomeNumber(activity.challenges.length) : '—';
+  const subValue = activity && !activity.failed ? formatHomeNumber(activity.total) : '—';
+  const taskValue = taskRows ? formatHomeNumber(taskRows.length) : '—';
+  return h('section', { className: 'pg-home-work' },
+    h('div', { className: 'pg-home-work-head' },
+      h('h2', null, msg('我的工作', 'My work')),
+      controllerId
+        ? h('span', { className: 'pg-home-ready', 'data-running': running > 0 ? 'true' : undefined },
+          running > 0 ? msg(`已初始化 · ${running} 运行中`, `Initialized · ${running} running`) : msg('已初始化', 'Initialized'))
+        : null),
     controllerId
-      ? h(React.Fragment, null, h('dl', { className: 'pg-home-work-facts' },
-        fact(msg('工作区', 'Workspace'), workspace.title || workspace.workspaceId),
-        fact(msg('主控', 'Controller'), h('span', { className: 'pg-home-ready' }, msg('已初始化', 'Initialized'))),
-        taskRows && fact(msg('派出的任务', 'Dispatched tasks'),
-          msg(taskRows.length + ' 个 · ' + running + ' 运行中', taskRows.length + ' tasks · ' + running + ' running')),
-        latest && fact(msg('最近提交', 'Latest submission'),
-          '#' + latest.id + (Number.isFinite(finalScore) ? ' · ' + score
-            : referenceScore !== undefined ? msg(' · 参考分 ', ' · Reference score ') + score : ''))),
-      h('div', { className: 'pg-home-actions' }, homeAction(msg('打开主控', 'Open controller'), actions.controller),
-        homeAction(msg('看提交', 'View submissions'), actions.submissions)))
+      ? h(React.Fragment, null,
+        h('dl', { className: 'pg-home-work-kpis' },
+          h('div', null, h('dt', null, msg('已点亮赛题', 'Lit challenges')), h('dd', null, litValue)),
+          h('div', null, h('dt', null, msg('累计提交', 'Submissions')), h('dd', null, subValue)),
+          h('div', null, h('dt', null, msg('派出的任务', 'Dispatched tasks')),
+            h('dd', { title: workspace?.title || workspace?.workspaceId }, taskValue))),
+        latestText ? h('p', { className: 'pg-home-work-latest' },
+          h('span', null, msg('最近提交', 'Latest submission')),
+          h('strong', null, latestText)) : null,
+        signedIn
+          ? h(ContributionHeatmap, { days: activity && !activity.failed ? activity.days : null, now, onOpenStarfield: actions.submissions })
+          : h('p', { className: 'pg-note pg-home-heatmap-signed-out' },
+            msg('登录 Playground 后展示近 26 周解题热力图。', 'Sign in to Playground to see your 26-week activity heatmap.')),
+        h('div', { className: 'pg-home-actions' },
+          homeAction(msg('打开主控', 'Open controller'), actions.controller, true),
+          homeAction(msg('看提交', 'View submissions'), actions.submissions),
+          actions.authoring ? homeAction(msg('出题工坊', 'Authoring Studio'), actions.authoring) : null))
       : readiness({ workspace, inspection, authStatus, actions }), savedList);
 }
 
@@ -278,7 +314,7 @@ function latestAttempt(result, account) {
       ? item : latest, undefined);
 }
 
-export function HomePanel({ sections, query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask, renderFactorySlot }) {
+export function HomePanel({ active = true, sections, revision = 0, query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask, renderFactorySlot }) {
   usePluginLanguage();
   const bookmarks = useBookmarks();
   const [attempt, setAttempt] = React.useState(null);
@@ -288,16 +324,19 @@ export function HomePanel({ sections, query, account, authStatus, workspace, ins
 
   React.useEffect(() => {
     setAttempt(null);
-    if (!controllerId || authStatus !== 'authenticated' || account == null) return;
+    if (!active || !controllerId || authStatus !== 'authenticated' || account == null) return;
     const abort = new AbortController();
     void Promise.resolve().then(() => query({ action: 'my_attempts_summary' }, abort.signal)).then((result) => {
-      if (!abort.signal.aborted) setAttempt({ account, value: latestAttempt(result, account) });
+      if (!abort.signal.aborted) {
+        setAttempt({ account, webBase, value: latestAttempt(result, account), activity: personalActivity(result, account, webBase) });
+      }
     }).catch(() => {});
     return () => abort.abort();
-  }, [query, controllerId, authStatus, account]);
+  }, [active, query, controllerId, authStatus, account, webBase, revision]);
 
-  const detailProgress = useChallengeDetailProgress({ detail, query, webBase, controllerRows, taskSessions,
-    account: authStatus === 'authenticated' ? account : undefined });
+  const signedInAccount = authStatus === 'authenticated' ? account : undefined;
+  const detailProgress = useChallengeDetailProgress({ detail, active, query, webBase, controllerRows, taskSessions,
+    account: signedInAccount });
   const now = Date.now();
   const feed = sections.feed?.entry?.value?.slice(0, 8).map((item) => ({ ...item, text: feedText(item.text) })).filter((item) => item.text);
   const challenges = sections.challenges?.entry?.value?.slice(0, 6);
@@ -338,14 +377,17 @@ export function HomePanel({ sections, query, account, authStatus, workspace, ins
         h('h1', { tabIndex: -1, ref: heading }, msg('从一道题直击科研现场', 'Start with a real research challenge')),
         h('p', { className: 'pg-home-tagline' }, msg('碳基硅基各显本领。', 'A place for people and agents to do science.')),
         h('div', { className: 'pg-home-actions' }, homeAction(msg('浏览赛题', 'Browse challenges'), () => actions.browse(), true),
-          homeAction(controllerId ? msg('继续主控对话', 'Continue controller chat') : msg('创建主控', 'Set up a controller'), actions.controller)),
+          homeAction(controllerId ? msg('继续主控对话', 'Continue controller chat') : msg('创建主控', 'Set up a controller'), actions.controller),
+          actions.authoring ? homeAction(msg('出题工坊', 'Authoring Studio'), actions.authoring) : null),
         h('p', { className: 'pg-note pg-home-browse-hint' }, msg('浏览公开赛题无需登录。', 'Browse public challenges without signing in.')),
         statsRow(sections)),
-      myWork({ workspace, inspection, controllerId, taskRows, authStatus,
-        latest: authStatus === 'authenticated' && attempt?.account === account ? attempt?.value : undefined, actions, savedList })),
+      myWork({ workspace, inspection, controllerId, taskRows, authStatus, now,
+        latest: authStatus === 'authenticated' && attempt?.account === account && attempt?.webBase === webBase ? attempt?.value : undefined,
+        activity: authStatus === 'authenticated' && attempt?.account === account && attempt?.webBase === webBase ? attempt?.activity : undefined,
+        actions, savedList })),
     competitionsSection(sections.competitions, now, actions),
     latestSection || feedSection ? h('div', { className: 'pg-home-lists' }, latestSection, feedSection) : null,
     detail ? h(ChallengeDetailDrawer, { key: detail.id, challenge: detail, query, handoff, requestTask, renderFactorySlot,
-      progress: detailProgress,
+      progress: detailProgress, account: signedInAccount, baseUrl: webBase,
       close: () => setDetail(null), focusFallback: () => [entries.current.get(detail.focusKey ?? detail.id), heading.current] }) : null);
 }

@@ -7,7 +7,7 @@ function attemptNumericScore(item) {
   return Number.isFinite(parsed.finalScore) ? parsed.finalScore : null;
 }
 
-function attemptTimestampMs(item) {
+export function attemptTimestampMs(item) {
   const candidates = [item?.createdAt, item?.submittedAt, item?.updatedAt];
   for (const value of candidates) {
     if (typeof value === 'number' && Number.isFinite(value)) return value;
@@ -37,8 +37,23 @@ function formatShortDate(item) {
   return `${mm}/${dd}`;
 }
 
-export function computeProgressFrontier(attempts, { sota, width = 296, height = 122 } = {}) {
-  const padL = 28;
+// Build decimal ceilings directly to avoid rounding tiny scales down to zero.
+function niceCeiling(value) {
+  const exponent = value.toExponential().split('e')[1];
+  for (const step of [1, 2, 5, 10]) {
+    const ceiling = Number(`${step}e${exponent}`);
+    if (ceiling >= value) return Math.min(ceiling, Number.MAX_VALUE);
+  }
+  return value;
+}
+
+function resolveYMax(maxObserved, scoreMax) {
+  if (Number.isFinite(scoreMax) && scoreMax > 0) return niceCeiling(Math.max(scoreMax, maxObserved));
+  if (maxObserved > 100) return Math.min(Math.ceil(maxObserved / 20) * 20, Number.MAX_VALUE);
+  return maxObserved > 0 && maxObserved <= 10 ? niceCeiling(maxObserved) : 100;
+}
+
+export function computeProgressFrontier(attempts, { sota, scoreMax, width = 296, height = 122 } = {}) {
   const padR = 12;
   const padT = 16;
   const padB = 22;
@@ -77,8 +92,10 @@ export function computeProgressFrontier(attempts, { sota, width = 296, height = 
     ...raw.map((entry) => entry.score),
     Number.isFinite(sota) ? sota : 0,
   );
-  const yMax = maxObserved > 100 ? Math.ceil(maxObserved / 20) * 20 : 100;
-  const ticks = [0, yMax / 2, yMax];
+  const yMax = resolveYMax(maxObserved, scoreMax);
+  const ticks = yMax / 2 > 0 ? [0, yMax / 2, yMax] : [0, yMax];
+  // Reserve six units per 9px monospace character plus the label gap and inset.
+  const padL = Math.max(28, ...ticks.map((tick) => 8 + String(tick).length * 6));
 
   const toX = (index) => (raw.length <= 1
     ? (padL + width - padR) / 2
@@ -123,5 +140,31 @@ export function computeProgressFrontier(attempts, { sota, width = 296, height = 
     sota: Number.isFinite(sota) ? sota : null,
     sotaY,
     toY,
+  };
+}
+
+export function scoreProgressOf({ bestScore, sota, scoreMax } = {}) {
+  if (!Number.isFinite(bestScore) || bestScore < 0) return null;
+  if (Number.isFinite(sota) && sota > 0) {
+    return {
+      mode: 'sota',
+      pct: clamp(bestScore / sota, 0, 1),
+      denominator: sota,
+    };
+  }
+  if (bestScore === 0) {
+    return {
+      mode: 'score',
+      pct: 0,
+      denominator: Number.isFinite(scoreMax) && scoreMax > 0 ? scoreMax : 100,
+    };
+  }
+  const fallbackMax = Number.isFinite(scoreMax) && scoreMax > 0
+    ? Math.max(scoreMax, bestScore)
+    : (bestScore <= 1 ? 1 : bestScore <= 10 ? 10 : Math.max(100, bestScore));
+  return {
+    mode: 'score',
+    pct: clamp(bestScore / fallbackMax, 0, 1),
+    denominator: fallbackMax,
   };
 }

@@ -28,8 +28,9 @@ adds Playground challenge discovery, task sessions, Agent submission requests, a
 
 - `index.js`, `lib/`: Host tools, API, CLI integration, and workflow projection.
 - `src/client/`: Client source. `dsh.js` owns DSH actions, credentials, slots,
-  and the per-apply stores. `catalog/`, `tasks/`, `controller/`, `settings/`,
-  and `cards/` own their existing flows. `workbench.js` owns task result refresh.
+  draft initializers, and the per-apply stores. `home/`, `catalog/`, `tasks/`,
+  `controller/`, `starfield/`, `authoring/`, `settings/`, `cards/`, and `shared/`
+  own their flows. `workbench.js` owns top-level workbench coordination and task result refresh.
 - `client.js`: gitignored generated single Client entry built from `src/client/`;
   shipped in npm tarballs and built release commits on the `dist` branch.
 - `scripts/build-client.mjs`: deterministic Client bundle. The three loader
@@ -127,7 +128,7 @@ title or description uses another language.
 
 ## Current state
 
-Version `0.6.0` was the first stable release, `0.8.0` is the latest stable release on npm under the `latest` dist-tag, and `0.9.0-beta.2` is the latest beta release on `beta`. Version `0.6.0-beta.1` was the first version published to npm as `dsh-playground`.
+Version `0.6.0` was the first stable release, `0.8.0` is the latest stable release on npm under the `latest` dist-tag, and `0.9.0-beta.3` is the latest beta release on `beta`. Version `0.6.0-beta.1` was the first version published to npm as `dsh-playground`.
 
 The workbench dispatches submission requests to each task's existing Agent,
 passes known material references, and tracks verified attempt IDs and results.

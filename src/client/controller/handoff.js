@@ -7,6 +7,25 @@ import { taskModalCss } from '../shared/styles.js';
 import { controllerDialogCss, handoffCss } from './dialog-styles.js';
 import { workspaceControllerStatus } from './handoff-status.js';
 
+function revisitPrompt({ id, title }, { bestScore, sota, submissionCount, latestAttemptId, localTaskCount }) {
+  const name = title?.replace(/\s+/g, ' ').trim();
+  const challenge = name && name !== id ? msg(`「${name}」（${id}）`, `"${name}" (${id})`) : id;
+  const progress = [
+    Number.isFinite(bestScore) && msg(`最佳得分 ${bestScore}`, `Best score ${bestScore}`),
+    Number.isFinite(sota) && `SOTA ${sota}`,
+    Number.isInteger(submissionCount) && submissionCount >= 0 && msg(`已知提交 ${submissionCount} 次`, `Known submissions ${submissionCount}`),
+    latestAttemptId && msg(`最近提交 #${latestAttemptId}`, `Latest attempt #${latestAttemptId}`),
+    localTaskCount > 0 && msg(`原工作区任务 ${localTaskCount} 个`, `${localTaskCount} local ${localTaskCount === 1 ? 'task' : 'tasks'} in the original workspace`),
+  ].filter(Boolean).join(' · ');
+  return [
+    msg(`继续处理 Playground 赛题${challenge}。`, `Revisit Playground challenge ${challenge}.`),
+    progress,
+    msg('先查找并复用当前工作区已有的代码和结果，查看最近一次提交及其评分反馈（如有）。本次不授权提交评测或写入平台。',
+      'Find and reuse existing code and results in this workspace. Review the latest attempt and scoring feedback if available. No submissions or platform writes are authorized.'),
+    msg('本轮目标：', 'My goal for this round: '),
+  ].filter(Boolean).join('\n');
+}
+
 function noticeHandoffCopy(inspection, workspace, notice) {
   const name = workspace.title || workspace.workspaceId;
   if (inspection.kind === 'absent') return { label: msg('创建主控并交接', 'Create controller and hand off'),
@@ -28,7 +47,8 @@ function ControllerHandoffDialog({ state, workspaces, workspace, inspection, ins
   const [picker] = React.useState(() => ({ pending: false }));
   const [adding, setAdding] = React.useState(false);
   const [addError, setAddError] = React.useState('');
-  const title = msg('交给工作区主控', 'Hand off to workspace controller');
+  const revisit = state.context?.revisit;
+  const title = revisit ? msg('预填主控输入框', 'Prefill controller composer') : msg('交给工作区主控', 'Hand off to workspace controller');
   const groupName = React.useId();
   const [others, setOthers] = React.useState(null);
   const [platformCheck, setPlatformCheck] = React.useState(null);
@@ -123,8 +143,11 @@ function ControllerHandoffDialog({ state, workspaces, workspace, inspection, ins
             h('p', null, [challengeId, state.context?.competition, state.context?.period].filter(Boolean).join(' · '))))),
       h('fieldset', { className: 'pg-handoff-section', 'aria-describedby': message ? groupName + '-status' : undefined },
         h('legend', { className: 'pg-dialog-label' }, msg('目标工作区', 'Target workspace')),
-        h('p', { className: 'pg-note' }, msg('交接时会请助手在所选工作区的赛题专用子目录中工作。首次参赛可先添加一个专用工作区。',
-          'Handoff asks the assistant to work in a challenge-specific subdirectory of the selected workspace. If this is your first challenge, you can add a dedicated workspace here.')),
+        h('p', { className: 'pg-note' }, revisit
+          ? msg('选择之前解题的工作区。提示词仅预填到主控输入框，不会自动发送。',
+            'Choose the workspace with your previous work. The prompt will be prefilled without sending.')
+          : msg('交接时会请助手在所选工作区的赛题专用子目录中工作。首次参赛可先添加一个专用工作区。',
+            'Handoff asks the assistant to work in a challenge-specific subdirectory of the selected workspace. If this is your first challenge, you can add a dedicated workspace here.')),
         workspaces.items.map((item) => {
           const checked = item.workspaceId === activeId;
           const status = controllerStatus(item);
@@ -155,4 +178,4 @@ function ControllerHandoffDialog({ state, workspaces, workspace, inspection, ins
         busy ? state.phase === 'opening' ? msg('正在打开…', 'Opening…') : state.phase === 'initializing' ? msg('正在初始化…', 'Setting up…') : msg('正在交接…', 'Handing off…') : action.label) : null));
 }
 
-export { ControllerHandoffDialog, noticeHandoffCopy };
+export { ControllerHandoffDialog, noticeHandoffCopy, revisitPrompt };
