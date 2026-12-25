@@ -1057,7 +1057,6 @@ test('Home and Catalog restore Escape focus after reading the formatted XRD stat
       }), (node) => node.type?.name === 'CatalogPanel') : undefined;
       const owner = entry === 'home' ? () => page.renderHome() : () => f.render(panel.type, panel.props);
       const initial = entry === 'home' ? await page.mount() : await f.mount(panel);
-      if (entry === 'home') buttonLabeled(f, initial, '展开平台广场').props.onClick();
       const heading = dom.node('heading');
       const headingRef = f.find(initial, (n) => n.type === (entry === 'home' ? 'h1' : 'h2')).props.ref;
       if (typeof headingRef === 'function') headingRef(heading);

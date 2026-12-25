@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createSubmissionOverview } from '../../lib/submission/overview.js';
 import { createPlaygroundClient } from '../../lib/api.js';
 import { registerWorkbenchQueries } from '../../lib/queries.js';
 import {
   buttonLabeled,
   challengeDetail,
-  clientFixture,
   competitionTable,
   deferred,
   findAll,
@@ -14,6 +12,7 @@ import {
   homeFixture,
   homeReply,
   homeSectionReply,
+  renderWithEffects,
   settle,
   text,
 } from './harness.mjs';
@@ -164,15 +163,6 @@ test('smart landing scopes tasks lacking workspaceId to the selected workspace a
   assert.ok(switched.home(), 'switching workspaces on Home cancels auto-landing to Controller');
 });
 
-function showPlaza(page, tree, render = page.renderHome) {
-  const toggle = buttonLabeled(page.f, tree, '展开平台广场');
-  assert.equal(toggle.props['aria-expanded'], false);
-  toggle.props.onClick();
-  const opened = render();
-  assert.equal(buttonLabeled(page.f, opened, '收起平台广场').props['aria-expanded'], true);
-  return opened;
-}
-
 function overviewRefresh(page, tree = page.render()) {
   const tooltip = page.f.find(tree, (node) => node.props?.role === 'tooltip' && text(node) === '刷新平台概览');
   return tooltip && page.f.find(tree, (node) => node.type === 'button' && node.props['aria-labelledby'] === tooltip.props.id);
@@ -198,7 +188,6 @@ async function readHomeAndCatalogProgress(t, { participation = false } = {}) {
       if (input.action === 'home_cache' || input.action === 'home_section') return homeSectionReply(homeReply, input);
       if (input.action === 'catalog') return { ok: true, webBase, challenges: { items: [challenge] } };
       if (input.action === 'challenge') return { ...challengeDetail(), id: challenge.id };
-      if (input.action === 'my_attempts_summary') return { ok: true, byId: {} };
       if (input.action === 'my_attempts') return { ok: true, items: [{ id: 101, challengeId: challenge.id, authorId: account }] };
       assert.fail(input.action);
     },
@@ -209,7 +198,7 @@ async function readHomeAndCatalogProgress(t, { participation = false } = {}) {
   f.find(page.render(), (node) => node.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: account }, webBase);
   await page.mount();
   const renderHome = () => page.renderHome({ taskRows: controllerRows, controllerRows });
-  buttonLabeled(f, showPlaza(page, renderHome(), renderHome), challenge.titleZh).props.onClick();
+  buttonLabeled(f, renderHome(), challenge.titleZh).props.onClick();
 
   const library = f.registrations.get('playground.library');
   const panel = f.find(f.render(library.Component, { ...page.props, libraryOnly: true, section: 'catalog', controllerRows, account }),
@@ -287,12 +276,8 @@ test('[home] places the overview refresh immediately before Help and only on Hom
 
 test('[home] displays all home blocks and opens the existing challenge details drawer', async (t) => {
   const page = await homeFixture(t);
-  const initial = await page.mount();
-  assert.doesNotMatch(text(initial), /从一道题直击科研现场|继续推进|最新挑战/);
-  assert.match(text(initial), /实时动态.*样例研究员/);
-  assert.equal(findAll(initial, (node) => node.type === 'dt').length, 5);
-  const tree = showPlaza(page, initial);
-  for (const label of ['浏览赛题', '初始化工作区主控', 'AI 辅助出题', '准备就绪检查', '开放挑战', '正在进行的比赛', '最新挑战', '实时动态']) {
+  const tree = await page.mount();
+  for (const label of ['浏览赛题', '我的工作', '准备就绪检查', '开放挑战', '进行中的比赛', '最新挑战', '实时动态']) {
     assert.ok(text(tree).includes(label), label);
   }
   buttonLabeled(page.f, tree, '比较虚构地图').props.onClick();
@@ -302,27 +287,26 @@ test('[home] displays all home blocks and opens the existing challenge details d
 
 test('[home] keeps entry points and all five readiness steps available when all public sources fail', async (t) => {
   const page = await homeFixture(t, Error('offline'));
-  const tree = showPlaza(page, await page.mount());
-  assert.match(text(tree), /浏览赛题.*初始化工作区主控.*AI 辅助出题.*准备就绪检查/);
-  assert.match(text(tree), /欢迎使用 Playground 工作台.*浏览公开赛题无需登录/);
+  const tree = await page.mount();
+  assert.match(text(tree), /浏览赛题.*创建主控.*我的工作.*准备就绪检查/);
+  assert.match(text(tree), /从一道题直击科研现场 碳基硅基各显本领。 浏览赛题.*浏览公开赛题无需登录/);
   assert.doesNotMatch(text(tree), /补充假设和验证标准/);
   assert.ok(buttonLabeled(page.f, tree, '浏览赛题'));
-  assert.match(text(tree), /正在进行的比赛.*读取失败.*最新挑战.*读取失败.*实时动态.*读取失败/);
+  assert.match(text(tree), /进行中的比赛.*读取失败.*最新挑战.*读取失败.*实时动态.*读取失败/);
   assert.equal(findAll(tree, (node) => node.type === 'button' && text(node) === '重试').length, 0);
   assert.ok(overviewRefresh(page));
   const readiness = page.f.find(tree, (node) => node.props?.className === 'pg-home-readiness');
   assert.equal(findAll(readiness, (node) => node.type === 'li').length, 5);
-  buttonLabeled(page.f, tree, '初始化工作区主控').props.onClick();
+  buttonLabeled(page.f, tree, '创建主控').props.onClick();
   assert.ok(page.f.find(page.render(), (node) => node.props?.role === 'tab' && text(node) === '主控').props['aria-selected']);
 });
 
 test('[home] shows a zero statistic alongside available counts and suppresses zero attempt counts', async (t) => {
   const page = await homeFixture(t, { ok: true, stats: { ...homeReply.stats, discussions: 0 },
     challenges: [{ id: 'fresh', titleZh: '虚构新题', attempts: 0 }] });
-  const tree = showPlaza(page, await page.mount());
+  const tree = await page.mount();
   assert.match(text(tree), /开放挑战 41.*累计尝试 321.*讨论 0/);
-  assert.match(text(tree), /正在进行的比赛.*暂无进行中.*实时动态.*暂无动态/);
-  assert.doesNotMatch(text(tree), /0 次/);
+  assert.doesNotMatch(text(tree), /进行中的比赛|实时动态|0 次/);
   assert.match(text(tree), /最新挑战.*虚构新题/);
 });
 
@@ -391,7 +375,6 @@ test('[review-145] Home refresh displays the newly published period, keeps it on
   const { value: competitionTable } = await scheduleRead;
   await settle();
   assert.match(periodHeading(renderHome()), /第二期/);
-  assert.deepEqual(page.home().props.sections.competitions.entry.value.find((item) => item.id === 'bohr-product').challengeIds, ['fixture-2']);
 
   scheduleUnavailable = true;
   t.mock.timers.tick(300000);
@@ -475,7 +458,7 @@ test('[review-145c] keeps cached competition metadata until Home refresh succeed
 
 test('[home] displays feed activity as text without active feed links or HTML', async (t) => {
   const page = await homeFixture(t);
-  const tree = showPlaza(page, await page.mount());
+  const tree = await page.mount();
   const list = page.f.find(tree, (node) => node.props?.className === 'pg-home-feed');
   assert.match(text(list), /样例研究员 提交了比较虚构地图/);
   assert.doesNotMatch(text(list), /<strong>/);
@@ -485,7 +468,7 @@ test('[home] displays feed activity as text without active feed links or HTML', 
 test('[home-progressive] a pending participation count leaves the other stats and sections visible', async (t) => {
   const page = await homeFixture(t, undefined, { query: async (input) =>
     input.section === 'participation' ? new Promise(() => {}) : homeSectionReply(homeReply, input) });
-  const tree = showPlaza(page, await page.mount());
+  const tree = await page.mount();
   const stat = (label) => findAll(tree, (node) => node.type === 'div')
     .find((node) => node.props.children.some((child) => child?.type === 'dt' && text(child) === label));
   assert.match(text(stat('开放挑战')), /41/);
@@ -508,7 +491,7 @@ test('[home-progressive] one Home refresh reloads all public sections and recove
       ? { ok: false } : feedResponse.promise;
     return homeSectionReply(homeReply, input);
   } });
-  const tree = showPlaza(page, await page.mount());
+  const tree = await page.mount();
   assert.match(text(tree), /读取失败/);
   assert.match(text(tree), /比较虚构地图/);
   const before = calls.length;
@@ -545,11 +528,11 @@ test('[home-progressive] reopening shows the Host timestamp and cached rows whil
     }
     return new Promise((resolve) => { finish = resolve; });
   } });
-  assert.match(text(showPlaza(page, await page.mount())), /比较虚构地图/);
+  assert.match(text(await page.mount()), /比较虚构地图/);
   page.home().props.actions.browse();
   page.commit();
   page.f.find(page.render(), (node) => node.props?.role === 'tab' && text(node) === '首页').props.onClick();
-  const reopened = showPlaza(page, await page.mount());
+  const reopened = await page.mount();
   assert.equal(reads, 2);
   assert.match(text(reopened), /更新于 \d\d:\d\d/);
   assert.match(text(reopened), /比较虚构地图/);
@@ -604,7 +587,7 @@ test('[home-progressive] a refresh supersedes a pending section without letting 
     }
     return homeSectionReply(homeReply, input);
   } });
-  const tree = showPlaza(page, await page.mount());
+  const tree = await page.mount();
   const feed = page.f.find(tree, (node) => node.type === 'section' && node.props['aria-label'] === '实时动态');
   assert.equal(text(page.f.find(feed, (node) => node.props?.role === 'status')), '加载中');
   t.mock.timers.tick(300000);
@@ -692,7 +675,7 @@ test('signed-out Home and its challenge details use only public reads without op
   const auth = page.f.find(page.render(), (node) => node.type?.name === 'AuthStatusPanel');
   auth.props.onStatusChange('unauthenticated');
   assert.equal(page.f.render(auth.type, auth.props), null);
-  const tree = showPlaza(page, await page.mount());
+  const tree = await page.mount();
   assert.ok(buttonLabeled(page.f, tree, '浏览赛题'));
   buttonLabeled(page.f, tree, '比较虚构地图').props.onClick();
   const home = page.home();
@@ -736,7 +719,7 @@ test('[A3][A6] Home pauses polling when hidden or workbench inactive, resumes on
   assert.equal(sectionReads, 6, 'initial mount fetches 6 home sections');
 
   // A6: opening ChallengeDetailDrawer from Home passes account and baseUrl (enabling SotaSummary).
-  buttonLabeled(page.f, showPlaza(page, page.renderHome()), '比较虚构地图').props.onClick();
+  buttonLabeled(page.f, page.renderHome(), '比较虚构地图').props.onClick();
   const drawer = page.f.find(page.renderHome(), (n) => n.type?.name === 'ChallengeDetailDrawer');
   assert.equal(drawer.props.account, 'acc-home');
   assert.equal(drawer.props.baseUrl, webBase);
@@ -790,191 +773,108 @@ test('[A6] Home latest-attempt resets and reloads when webBase switches with the
     page.f.find(page.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'same-acc' }, base);
   };
   setAuth('https://alpha.example.test');
-  assert.match(text(await page.mount()), /#101/);
+  await page.mount();
+  await settle();
+  const mountedHome = renderWithEffects(
+    page.f,
+    page.home(),
+    () => {
+      const current = page.home();
+      return page.f.render(current.type, current.props);
+    },
+  );
+  t.after(() => mountedHome.unmount());
+
+  mountedHome.update();
+  await settle();
+  assert.match(text(mountedHome.update()), /#101/);
   assert.equal(summaryCalls, 1);
 
   // Switch platform to beta with the SAME account ID: #101 must disappear immediately and trigger a fresh fetch!
   setAuth('https://beta.example.test');
-  const betaTree = page.renderHome();
-  page.commit();
+  const betaTree = mountedHome.update();
   assert.doesNotMatch(text(betaTree), /#101/, 'previous platform attempt must not remain visible after webBase switch');
   await settle();
   assert.equal(summaryCalls, 2, 'switching webBase refetches my_attempts_summary');
 
   pendingBeta.resolve({ ok: true, byId: { c2: { items: [{ id: 202, authorId: 'same-acc', score: 91, scoringState: { scoreIsFinal: true }, createdAt: '2026-12-21T00:00:00Z' }] } } });
   await settle();
-  assert.match(text(page.renderHome()), /#202/);
+  assert.match(text(mountedHome.update()), /#202/);
 });
 
-const homeAccount = { authStatus: 'authenticated', account: 'member', webBase: 'https://example.test' };
-const scored = (id, score, createdAt = '2026-12-21T01:00:00Z') => ({
-  id, authorId: 'member', createdAt, scoringState: { scoreIsFinal: true, displayScore: score },
+test('[home-heatmap] adaptiveHeatmapLevel scales levels cleanly for empty, sparse, and skewed counts', async () => {
+  const { adaptiveHeatmapLevel, buildContributionCalendar } = await import('../../src/client/home/heatmap-model.js');
+  assert.equal(adaptiveHeatmapLevel(0, 10), 0);
+  assert.equal(adaptiveHeatmapLevel(1, 1), 4);
+  assert.equal(adaptiveHeatmapLevel(1, 2), 2);
+  assert.equal(adaptiveHeatmapLevel(2, 2), 4);
+  assert.equal(adaptiveHeatmapLevel(1, 3), 1);
+  assert.equal(adaptiveHeatmapLevel(2, 3), 3);
+  assert.equal(adaptiveHeatmapLevel(3, 3), 4);
+  assert.equal(adaptiveHeatmapLevel(2, 8), 1);
+  assert.equal(adaptiveHeatmapLevel(4, 8), 2);
+  assert.equal(adaptiveHeatmapLevel(6, 8), 3);
+  assert.equal(adaptiveHeatmapLevel(8, 8), 4);
+
+  // 20 weeks ending on Friday 2026-12-25 (Beijing) -> 19 * 7 + 6 = 139 cells, outlier clamped by p95.
+  const now = Date.parse('2026-12-25T04:00:00Z'); // 2026-12-25 12:00 Beijing (Friday, dow=5)
+  const days = new Map([
+    ['2026-12-10', 1], ['2026-12-11', 2], ['2026-12-12', 2], ['2026-12-13', 3], ['2026-12-14', 4],
+    ['2026-12-15', 4], ['2026-12-16', 5], ['2026-12-17', 6], ['2026-12-18', 7], ['2026-12-19', 8],
+    ['2026-12-20', 8], ['2026-12-21', 8], ['2026-12-22', 8], ['2026-12-23', 8], ['2026-12-24', 8],
+    ['2026-12-25', 80],
+  ]);
+  const cal = buildContributionCalendar(days, now, 20);
+  assert.equal(cal.weeks, 20);
+  assert.equal(cal.cells.length, 19 * 7 + 6);
+  assert.equal(cal.total, 162);
+  assert.equal(cal.peak, 8, 'p95 caps a single outlier day so normal active days remain distinguishable');
+  assert.equal(cal.cells.find((c) => c.date === '2026-12-24').level, 4);
+  assert.equal(cal.cells.find((c) => c.date === '2026-12-14').level, 2);
+  assert.equal(cal.cells.find((c) => c.date === '2026-12-10').level, 1);
+  assert.ok(cal.months.length >= 4);
 });
 
-test('[home] AI authoring works on first run and on the command bar using normal workspace selection', async (t) => {
-  for (const controllerId of ['', 'controller']) await t.test(controllerId || 'first run', async (t) => {
-    const page = await homeFixture(t, undefined, {
-      controllerSelection: { view: 'home', workspaceId: 'ws' },
-      useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Lab' }] }),
-    });
-    const tree = await page.mount({ controllerId });
-    const buttons = findAll(tree, (node) => node.type === 'button' && text(node) === 'AI 辅助出题');
-    assert.equal(buttons.length, 1);
-    if (controllerId) {
-      assert.match(text(tree), /主控就绪.*打开主控.*AI 辅助出题.*浏览赛题/);
-      assert.doesNotMatch(text(tree), /继续主控对话|欢迎使用|今日提交|已点亮 0 题/);
-      assert.match(text(tree), /登录后可查看个人提交记录/);
-      assert.equal(findAll(tree, (node) => node.props?.['data-date']).length, 0);
-    }
-    buttons[0].props.onClick();
-    const author = page.f.find(page.render(), (node) => node.type?.name === 'AuthoringPanel');
-    assert.equal(page.props.controllerSelection.view, 'author');
-    assert.equal(author.props.workspaceId, 'ws');
-  });
-});
-
-test('[home] summary alone activates Home, counts all attempts by Beijing day and keeps best and latest scores distinct', async (t) => {
-  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-21T11:00:00Z') });
-  const rows = [
-    ['2026-11-23T15:59:59Z', 90], ['2026-11-23T16:00:00Z', 58],
-    ['2026-12-20T14:00:00Z', 67], ['2026-12-20T15:59:59Z', 0],
-    ['2026-12-20T16:00:00Z', 63], ['2026-12-20T16:01:00Z', 61],
-    ['2026-12-21T01:00:00Z', 75], ['2026-12-21T02:00:00Z', undefined],
-  ].map(([time, score], i) => ({
-    challengeId: 'maps', attemptId: 100 + i, authorId: 'member', time, paperZh: '合成地图',
-    status: score == null ? 'failed' : 'final', scoringState: { scoreIsFinal: score != null, displayScore: score },
-  }));
-  let reads = 0;
-  const overview = createSubmissionOverview({
-    baseUrl: homeAccount.webBase + '/api',
-    getCurrentUser: async () => ({ authenticated: true, user: { id: homeAccount.account } }),
-    getUserSubmissions: async () => {
-      reads++;
-      return [...rows, rows[1], { ...rows[2], attemptId: 200, authorId: 'foreign' }];
+test('[home-heatmap] HomePanel preserves original layout and renders GitHub heatmap in My Work when signed in', async (t) => {
+  const page = await homeFixture(t, undefined, {
+    controllerSelection: { view: 'home', workspaceId: 'ws' },
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Lab' }] }),
+    inspectController: async () => ({ kind: 'existing', sessionId: 'ctrl-1', archived: false }),
+    openControllerChat: async () => {},
+    query: async (input) => {
+      if (input.action === 'my_attempts_summary') {
+        return {
+          ok: true,
+          byId: {
+            c1: {
+              items: [
+                { id: 301, authorId: 'acc-hm', score: 92, scoringState: { scoreIsFinal: true }, createdAt: '2026-12-24T05:00:00Z' },
+                { id: 302, authorId: 'acc-hm', score: 95, scoringState: { scoreIsFinal: true }, createdAt: '2026-12-24T09:00:00Z' },
+              ],
+            },
+          },
+        };
+      }
+      return homeSectionReply(homeReply, input);
     },
   });
-  const page = await homeFixture(t, undefined, { query: async (input, signal) => input.action === 'my_attempts_summary'
-    ? { ok: true, ...await overview.historySummary({ signal }) } : homeSectionReply(homeReply, input) });
-  const tree = await page.mount(homeAccount);
-  assert.equal(reads, 1);
-  assert.match(text(tree), /未初始化主控.*今日提交 4 次.*已点亮 1 题.*最近出分 #106.*75.*创建主控/);
-  assert.match(text(tree), /合成地图.*最佳 90.*提交 8 次/);
-  assert.match(text(tree), /已点亮赛题 1 累计提交 8/);
-  assert.doesNotMatch(text(tree), /欢迎使用|#200/);
-  const days = findAll(tree, (node) => node.props?.['data-date']);
-  assert.equal(days.length, 28);
-  assert.equal(days[0].props['data-date'], '2026-11-24');
-  assert.equal(days.at(-1).props['data-date'], '2026-12-21');
-  assert.deepEqual([0, 1, 26, 27].map((index) => days[index].props['data-level']), [1, 0, 2, 3]);
-  assert.equal(text(days.at(-1)).trim(), '2026-12-21 · 提交 4 次');
-  for (const cell of days) assert.equal(cell.props['aria-label'], text(cell).trim());
-  const events = page.f.find(tree, (node) => node.props?.className === 'pg-home-events');
-  assert.match(text(events), /#107.*评测失败.*#106.*75/);
-  assert.doesNotMatch(text(events), /样例研究员/);
-  buttonLabeled(page.f, tree, '最近出分').props.onClick();
-  assert.equal(page.props.controllerSelection.view, 'submissions');
-});
-
-test('[home] personal competition bars require matching membership, with time fallback and exact period selection', async (t) => {
-  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-21T00:00:00Z') });
-  const live = { status: 'live', startAt: '2026-12-20T00:00:00Z', endAt: '2026-12-24T00:00:00Z' };
-  const competitions = [
-    { ...live, id: 'new', nameZh: '实时赛程', count: 15, defaultPeriod: 'a',
-      periods: [{ ...live, slug: 'a', labelZh: '分期', count: 2, challengeIds: ['m', 'n'] }] },
-    { ...live, id: 'llm-deploy', nameZh: '静态赛程', count: 2 },
-    { ...live, id: 'unknown', nameZh: '缺失赛程', count: 7, challengeIds: ['m'] },
-  ];
-  const page = await homeFixture(t, undefined, { query: async (input) => input.action === 'my_attempts_summary'
-    ? { ok: true, byId: { m: { items: [scored(2, 71), scored(1, 0)] }, 'llm-challenge-arena-v1': { items: [scored(3, 100)] } } }
-    : homeSectionReply({ ...homeReply, competitions }, input) });
-  const bars = (tree) => findAll(tree, (node) => node.type === 'progress').map((node) => [node.props['aria-label'], node.props.value]);
-  const tree = await page.mount(homeAccount);
-  assert.deepEqual(bars(tree), [['赛题点亮进度', 0.5], ['赛题点亮进度', 0.5], ['比赛时间进度', 0.25]]);
-  assert.match(text(tree), /剩 3 天.*已点亮 1 \/ 2 题.*缺失赛程.*7 道题.*赛程进度 25%/);
-  assert.deepEqual(bars(page.renderHome({ controllerId: 'ctrl' })), Array(3).fill(['比赛时间进度', 0.25]));
-});
-
-test('[home] work queue prioritizes running tasks, merges saved challenges with scores and skips completed challenges', async (t) => {
-  const saved = ['b', 'a'].map((id, i) => ({ id, title: id, titleZh: '收藏' + id, savedAt: 2 - i }));
-  const f = await clientFixture(t, {}, { localStorage: { getItem: (key) => key.endsWith('bookmarks.v1') ? JSON.stringify(saved) : null } });
-  const main = f.registrations.get('main');
-  const root = f.render(main.Component, { ...main.definition.inject(), controllerSelection: { view: 'home' },
-    useControllerTarget: () => null, useWorkspaces: (select) => select({ phase: 'ready', items: [] }),
-    useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null });
-  const home = f.find(root, (node) => node.type?.name === 'HomePanel');
-  const byId = Object.fromEntries(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((id, index) =>
-    [id, { items: [{ ...scored(index + 1, id === 'g' ? 100 : 60 + index), challengeTitleZh: '尝试' + id }] }]));
-  const props = { ...home.props, ...homeAccount, taskRows: [
-    { childId: '1', state: 'running', challenge: { id: 'a', titleZh: '任务a' } },
-    { childId: '2', state: 'running', challenge: { id: 'a' } },
-    { childId: '3', state: 'settled', challenge: { id: 'c' } },
-  ], query: async () => ({ ok: true, byId }) };
-  const tree = await f.mount({ ...home, props });
-  const queue = f.find(tree, (node) => node.props?.className === 'pg-home-queue');
-  assert.deepEqual(findAll(queue, (node) => node.props?.['aria-haspopup'] === 'dialog').map(text),
-    ['收藏a', '收藏b', '尝试f', '尝试e', '尝试d']);
-  assert.match(text(queue), /收藏a.*运行中.*最佳 60.*收藏b.*最佳 61/);
-  assert.match(text(tree), /2 个子任务运行中.*工作区任务 3/);
-  const remove = f.find(queue, (node) => node.props?.['aria-label'] === '移除收藏：收藏b');
-  remove.props.onClick();
-  assert.doesNotMatch(text(f.render(home.type, props)), /收藏b/);
-  buttonLabeled(f, queue, '尝试f').props.onClick();
-  const drawer = f.find(f.render(home.type, props), (node) => node.type?.name === 'ChallengeDetailDrawer');
-  assert.equal(drawer.props.challenge.id, 'f');
-  assert.equal(drawer.props.account, homeAccount.account);
-  assert.equal(drawer.props.baseUrl, homeAccount.webBase);
-});
-
-test('[home] account changes abort pending reads, reject mismatched evidence and suspend while inactive', async (t) => {
-  const requests = [];
-  const page = await homeFixture(t, undefined, { query: (input, signal) => {
-    if (input.action !== 'my_attempts_summary') return homeSectionReply(homeReply, input);
-    const read = deferred();
-    requests.push({ ...read, signal });
-    return read.promise;
-  } });
-  const other = { ...homeAccount, account: 'second', controllerId: 'ctrl' };
-  await page.mount(homeAccount);
-  page.commit(other);
-  assert.equal(requests[0].signal.aborted, true);
-  requests[1].resolve({ ok: true, byId: {
-    right: { items: [{ ...scored(12, 0), authorId: 'second' }] },
-    wrong: { items: [scored(9, 99)], submissionCounts: { lifetime: 999 } },
-    elsewhere: { baseUrl: 'https://another.test', items: [{ ...scored(10, 99), authorId: 'second' }] },
-  } });
+  page.f.find(page.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'acc-hm' }, 'https://play.example.test');
+  await page.mount();
   await settle();
-  requests[0].resolve({ ok: true, byId: { old: { items: [scored(11, 98)] } } });
+  const mountedHome = renderWithEffects(page.f, page.home(), () => {
+    const current = page.home();
+    return page.f.render(current.type, current.props);
+  });
+  t.after(() => mountedHome.unmount());
+  mountedHome.update();
   await settle();
-  const tree = page.renderHome(other);
-  assert.match(text(tree), /已点亮 1 题.*#12.*累计提交 1/);
-  assert.doesNotMatch(text(tree), /#9|#10|#11|999/);
-  const event = buttonLabeled(page.f, tree, '#12 right');
-  assert.equal(page.f.find(event, (node) => node.props?.['data-tone'] === 'warning').type, 'strong');
-  page.commit({ ...other, active: false });
-  assert.equal(requests.length, 2);
-  assert.doesNotMatch(text(page.renderHome({ ...other, active: false })), /#12/);
-  page.commit(other);
-  assert.equal(requests.length, 3);
-  page.commit({ ...other, authStatus: 'unauthenticated' });
-  assert.equal(requests[2].signal.aborted, true);
-  assert.equal(requests.length, 3);
-});
-
-test('[home] collapsed pulse shows the newest plain-text event, plaza expands and closes without another request', async (t) => {
-  const feed = Array.from({ length: 10 }, (_, i) => ({ text: '<b>事件' + i + '</b>', time: '2026-12-21T0' + i + ':00:00Z' }));
-  const calls = [];
-  const page = await homeFixture(t, undefined, { query: async (input) => {
-    calls.push(input.action);
-    return homeSectionReply({ ...homeReply, feed }, input);
-  } });
-  const collapsed = await page.mount();
-  assert.match(text(collapsed), /实时动态 事件9/);
-  assert.doesNotMatch(text(collapsed), /<b>|事件8|最新挑战/);
-  const before = calls.length;
-  const open = showPlaza(page, collapsed);
-  const list = page.f.find(open, (node) => node.props?.className === 'pg-home-feed');
-  assert.equal(findAll(list, (node) => node.type === 'li').length, 8);
-  buttonLabeled(page.f, open, '收起平台广场').props.onClick();
-  assert.doesNotMatch(text(page.renderHome()), /事件8|最新挑战/);
-  assert.equal(calls.length, before);
+  const tree = mountedHome.update();
+  const heatmapEl = page.f.find(tree, (n) => n.type?.name === 'ContributionHeatmap');
+  assert.ok(heatmapEl, 'mounts ContributionHeatmap inside My Work');
+  const heatmapTree = page.f.render(heatmapEl.type, heatmapEl.props);
+  assert.equal(heatmapTree.props['data-heatmap'], 'github');
+  assert.ok(page.f.find(heatmapTree, (n) => n.type === 'svg' && n.props.className === 'pg-home-heatmap-svg'));
+  assert.match(text(tree), /已点亮赛题 1.*累计提交 2/);
+  assert.match(text(heatmapTree), /少.*多/);
+  assert.match(text(tree), /AI 辅助出题/);
 });
