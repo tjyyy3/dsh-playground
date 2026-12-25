@@ -447,8 +447,8 @@ export function planNebulaLayout(nebulae, baseW = WORLD_W, baseH = WORLD_H, { al
   const maxX = Math.max(...clusters.map((c) => c.x + c.rx));
   const minY = Math.min(...clusters.map((c) => c.y - c.ry));
   const maxY = Math.max(...clusters.map((c) => c.y + c.ry));
-  const padX = hasHighDensity ? 72 : 48;
-  const padY = hasHighDensity ? 72 : 48;
+  const padX = hasHighDensity ? 56 : 44;
+  const padY = hasHighDensity ? 56 : 44;
   const spanW = Math.ceil(maxX - minX + padX * 2);
   const spanH = Math.ceil(maxY - minY + padY * 2);
 
