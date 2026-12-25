@@ -7,8 +7,9 @@ const HOUR = 3_600_000;
 const iso = (ms) => new Date(ms).toISOString();
 const inDays = (days, now = Date.now()) => iso(now + days * DAY);
 
-// A schedule and a loaded page whose times are relative to the test run.
-function railFixture({ many = false } = {}) {
+// A schedule and a loaded page whose times are relative to the test run. `only` leaves one group empty: the far,
+// closed and undated cards stay out, or the schedule keeps no entry within the window.
+function railFixture({ many = false, only = null } = {}) {
   const table = [
     { id: 'bohr-product', nameZh: '玻尔产品周赛', nameEn: 'Bohr Product Weekly', status: 'live', startAt: inDays(-30), endAt: inDays(60), dateText: '2026.11.22 起',
       webUrl: 'https://play.bohrium.com/competition/bohr-product', defaultPeriod: '2',
@@ -34,12 +35,13 @@ function railFixture({ many = false } = {}) {
       { id: 'c-closed', title: 'Closed', titleZh: '已结束', status: 'closed', startAt: inDays(-9), endsAt: inDays(1) },
       { id: 'c-none', title: 'No deadline', titleZh: '无截止时间', status: 'open', startAt: inDays(-1) },
     ];
-  return { table, challenges };
+  return { table: only === 'challenges' ? table.filter((row) => ['knight-s4', 'long-one', 'bare-date'].includes(row.id)) : table,
+    challenges: only === 'events' ? challenges.slice(-3) : challenges };
 }
 
-async function railPanel(t, { browser = {}, withRail = true, many = false } = {}) {
+async function railPanel(t, { browser = {}, withRail = true, many = false, only = null } = {}) {
   const calls = [];
-  const { table, challenges } = railFixture({ many });
+  const { table, challenges } = railFixture({ many, only });
   const f = await clientFixture(t, { connection: { rpc: { call: async (_route, _endpoint, payload) => {
     const input = payload.args.input;
     calls.push(input);
@@ -52,17 +54,22 @@ async function railPanel(t, { browser = {}, withRail = true, many = false } = {}
   const { catalog } = f.workbench('A');
   const view = () => f.render(catalog.type, catalog.props);
   await f.mount(catalog);
-  // The fixture leaves nested components as elements; the rail has no hooks, so rendering it is one call.
+  // The fixture leaves nested components as elements; rendering the rail keeps its one hook by component identity.
+  // The catalog always renders the element, so the fold outlives data that leaves the rail empty.
   const rail = () => {
     const element = f.find(view(), (node) => node.type?.name === 'DeadlineRail');
     return element && f.render(element.type, element.props);
   };
   const railChips = (section) => findAll(section, (node) => node.type === 'button' && node.props.className === 'pg-deadline-chip');
+  const railToggle = (section) => f.find(section, (node) => node.type === 'button' && node.props.className === 'pg-catalog-deadline-toggle');
   const savedToggle = () => findAll(f.find(view(), (node) => node.type === 'label' && node.props.className?.endsWith('pg-filter-saved')), (node) => node.type === 'input')[0];
-  return { f, calls, view, rail, railChips, savedToggle };
+  return { f, calls, view, rail, railChips, railToggle, savedToggle };
 }
 
 const groupLabels = (section) => findAll(section, (node) => node.props?.role === 'group').map((group) => group.props['aria-label']);
+const kindLabels = (section) => findAll(section, (node) => node.props?.className === 'pg-catalog-deadline-kind');
+const railSummary = (section) => findAll(section, (node) => node.props?.className === 'pg-catalog-deadline-summary')[0];
+const railLists = (section) => findAll(section, (node) => node.props?.id === 'pg-catalog-deadline-lists')[0];
 const chipRows = (section) => findAll(section, (node) => node.type === 'button' && node.props.className === 'pg-deadline-chip')
   .map((chip) => [text(chip), chip.props['data-kind'], chip.props['data-urgent'] ?? null]);
 
@@ -71,7 +78,6 @@ test('全部赛题 shows what ends or starts within two weeks, soonest first, ea
   const section = rail();
   assert.equal(section.type, 'section');
   assert.equal(section.props['aria-label'], '两周内开赛或截止');
-  assert.match(text(section), /按时间 · 仅含已加载的赛程与赛题/);
   assert.deepEqual(groupLabels(section), ['比赛', '赛题']);
   // Within each group the order is by time. Only deadlines three days out or less are urgent; a start never is.
   // The window edge (14 days) is inside; 15 days is out.
@@ -98,11 +104,58 @@ test('全部赛题 shows what ends or starts within two weeks, soonest first, ea
 });
 
 test('each rail group shows its six soonest entries', async (t) => {
-  const { rail } = await railPanel(t, { many: true });
+  const { rail, railToggle } = await railPanel(t, { many: true });
   assert.deepEqual(chipRows(rail()).map(([label]) => label), [
     '2 天后截止 玻尔产品周赛 · 第二期', '5 天后开赛 未来产业专项赛', '14 天后截止 窗口边缘赛',
     '2 天后截止 Many 0', '3 天后截止 Many 1', '4 天后截止 Many 2', '5 天后截止 Many 3', '6 天后截止 Many 4', '7 天后截止 Many 5',
   ]);
+  // Collapsed, the count names the six the row lists, not the eight that qualify.
+  railToggle(rail()).props.onClick();
+  assert.equal(text(railSummary(rail())), '3 项比赛 · 6 道赛题');
+});
+
+test('the rail folds to a count beside its title and unfolds again', async (t) => {
+  const { rail, railToggle } = await railPanel(t);
+  let section = rail();
+  assert.equal(railToggle(section).props['aria-expanded'], true);
+  assert.equal(text(railToggle(section)), '收起');
+  assert.equal(railToggle(section).props['aria-controls'], 'pg-catalog-deadline-lists');
+  assert.ok(railLists(section));
+  assert.equal(railSummary(section), undefined);
+  railToggle(section).props.onClick();
+  section = rail();
+  assert.equal(railToggle(section).props['aria-expanded'], false);
+  assert.equal(text(railToggle(section)), '展开');
+  assert.equal(text(railSummary(section)), '3 项比赛 · 4 道赛题');
+  // The rows go, not just their chips: the toggle's target and both groups leave the tree.
+  assert.equal(railLists(section), undefined);
+  assert.deepEqual(groupLabels(section), []);
+  assert.deepEqual(chipRows(section), []);
+  // The fold survives the catalog rendering again around it.
+  assert.equal(text(railSummary(rail())), '3 项比赛 · 4 道赛题');
+  railToggle(rail()).props.onClick();
+  section = rail();
+  assert.equal(railToggle(section).props['aria-expanded'], true);
+  assert.deepEqual(groupLabels(section), ['比赛', '赛题']);
+  assert.equal(chipRows(section).length, 7);
+  assert.equal(railSummary(section), undefined);
+});
+
+test('one group alone keeps its accessible name and drops the label block', async (t) => {
+  const eventsOnly = await railPanel(t, { only: 'events' });
+  const competitions = eventsOnly.rail();
+  assert.deepEqual(groupLabels(competitions), ['比赛']);
+  assert.deepEqual(kindLabels(competitions), []);
+  assert.equal(chipRows(competitions).length, 3);
+  const challengesOnly = await railPanel(t, { only: 'challenges' });
+  const challenges = challengesOnly.rail();
+  assert.deepEqual(groupLabels(challenges), ['赛题']);
+  assert.deepEqual(kindLabels(challenges), []);
+  assert.equal(chipRows(challenges).length, 4);
+  // Both groups together keep their labels, hidden from assistive technology.
+  const { rail } = await railPanel(t);
+  const both = rail();
+  assert.deepEqual(kindLabels(both).map((label) => [text(label), label.props['aria-hidden']]), [['比赛', true], ['赛题', true]]);
 });
 
 test('a competition chip opens that competition on the live period, drops the rail and moves focus to the heading', async (t) => {
@@ -139,23 +192,26 @@ test('a challenge chip opens that challenge\'s drawer and takes focus back when 
 });
 
 test('the rail leaves with 只看收藏 and stays away when nothing is within the window', async (t) => {
-  const { rail, savedToggle } = await railPanel(t);
+  const { rail, railToggle, savedToggle } = await railPanel(t);
   assert.ok(rail());
+  railToggle(rail()).props.onClick();
+  assert.equal(railToggle(rail()).props['aria-expanded'], false);
   savedToggle().props.onChange({ target: { checked: true } });
   await settle();
   assert.ok(!rail());
   savedToggle().props.onChange({ target: { checked: false } });
   await settle();
   assert.ok(rail(), 'back with the whole list');
+  assert.equal(railToggle(rail()).props['aria-expanded'], false, 'and still folded: the element stayed mounted');
   const quiet = await railPanel(t, { withRail: false });
   assert.ok(!quiet.rail());
 });
 
 test('in English the rail reads in English', async (t) => {
-  const { rail, railChips } = await railPanel(t, { browser: { localStorage: { getItem: (key) => key.endsWith('ui-language') ? 'en' : null } } });
+  const { rail, railChips, railToggle } = await railPanel(t, { browser: { localStorage: { getItem: (key) => key.endsWith('ui-language') ? 'en' : null } } });
   const section = rail();
   assert.equal(section.props['aria-label'], 'Starting or closing within two weeks');
-  assert.match(text(section), /By time · loaded schedule and challenges only/);
+  assert.equal(text(railToggle(section)), 'Collapse');
   assert.deepEqual(groupLabels(section), ['Competitions', 'Challenges']);
   assert.deepEqual(chipRows(section).map(([label]) => label), [
     '2 days until deadline Bohr Product Weekly · Period 2', '5 days until start Future Industries Challenge', '14 days until deadline Edge of Window',
@@ -163,4 +219,9 @@ test('in English the rail reads in English', async (t) => {
   ]);
   assert.equal(railChips(section)[0].props['aria-label'], 'Open competition: 2 days until deadline Bohr Product Weekly · Period 2');
   assert.doesNotMatch(text(section), /[\u4e00-\u9fff]/);
+  railToggle(section).props.onClick();
+  const collapsed = rail();
+  assert.equal(text(railToggle(collapsed)), 'Expand');
+  assert.equal(text(railSummary(collapsed)), '3 competitions · 4 challenges');
+  assert.doesNotMatch(text(collapsed), /[\u4e00-\u9fff]/);
 });

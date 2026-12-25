@@ -33,13 +33,19 @@ const catalogCss = `
   .pg-catalog-deadline{display:flex;align-items:baseline;gap:6px;font-size:12px;color:var(--pg-muted)}
   .pg-catalog-deadline strong{font-family:var(--pg-font-mono);font-size:26px;font-weight:500;color:var(--pg-accent)}
   .pg-catalog-deadlines{display:grid;gap:6px;margin:12px 0 0;padding:10px 12px;border:1px solid var(--pg-line);border-radius:var(--pg-r8);background:var(--pg-panel)}
-  .pg-catalog-deadline-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;font-size:12px;color:var(--pg-text)}
+  .pg-catalog-deadline-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 10px;font-size:12px;color:var(--pg-text)}
+  .pg-catalog-deadline-head-main{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;min-width:0}
   .pg-catalog-deadline-heading{margin:0;font:600 12.5px/1.4 var(--pg-font-title);color:var(--pg-text)}
-  .pg-catalog .pg-catalog-deadline-head .pg-note{margin:0;font-size:11px}
+  .pg-catalog-deadline-summary{color:var(--pg-muted);font-size:11px}
+  .pg-catalog .pg-catalog-deadline-toggle{flex:none;display:inline-flex;align-items:center;min-height:28px;padding:4px 10px;border:1px solid var(--pg-control-line);border-radius:var(--pg-r6);background:var(--pg-panel);color:var(--pg-muted);font:500 11.5px var(--pg-font-body);cursor:pointer}
+  .pg-catalog .pg-catalog-deadline-toggle:hover{background:var(--pg-hover);color:var(--pg-text)}
+  .pg-catalog .pg-catalog-deadline-toggle:focus-visible{outline:2px solid var(--pg-accent);outline-offset:2px}
+  .pg-catalog-deadline-lists{display:grid;gap:6px;min-width:0}
   .pg-catalog-deadline-group{display:flex;align-items:flex-start;gap:8px;min-width:0}
   .pg-catalog-deadline-kind{flex:none;min-height:28px;margin-top:4px;display:inline-flex;align-items:center;padding:0 6px;border-radius:var(--pg-r4);background:var(--pg-inset);color:var(--pg-muted);font:11px/1 var(--pg-font-mono)}
-  /* One row that scrolls sideways, so the rail stays two rows tall in a narrow panel; the 4px keeps the focus ring unclipped. */
-  .pg-catalog .pg-catalog-deadline-list{display:flex;flex-wrap:nowrap;gap:6px;min-width:0;margin:-4px;padding:4px;overflow-x:auto;list-style:none;scrollbar-width:thin}
+  /* One row that scrolls sideways, so the rail stays two rows tall in a narrow panel; the 4px keeps the focus ring
+     unclipped, the extra 12px on the right keeps the last chip clear of the fade that hints at more to scroll. */
+  .pg-catalog .pg-catalog-deadline-list{display:flex;flex-wrap:nowrap;flex:1;gap:6px;min-width:0;margin:-4px;padding:4px 12px 4px 4px;overflow-x:auto;list-style:none;scrollbar-width:thin;-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 14px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 14px),transparent)}
   .pg-catalog .pg-catalog-deadline-list>li{flex:0 0 auto;min-width:0;max-width:min(100%,340px)}
   .pg-catalog .pg-deadline-chip{display:inline-flex;align-items:center;gap:8px;min-height:28px;max-width:100%;padding:3px 10px 3px 8px;border:1px solid var(--pg-control-line);border-radius:var(--pg-r6);background:var(--pg-base);color:var(--pg-text);font-size:12px;text-align:start;cursor:pointer}
   .pg-catalog .pg-deadline-chip:focus-visible{outline:2px solid var(--pg-accent);outline-offset:2px}
