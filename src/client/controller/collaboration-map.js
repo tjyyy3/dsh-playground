@@ -525,8 +525,12 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
       }
       dragMapRef.current.lx = event.clientX;
       dragMapRef.current.ly = event.clientY;
+      const sx = el.scrollLeft || 0;
+      const sy = el.scrollTop || 0;
+      if (sx) el.scrollLeft = 0;
+      if (sy) el.scrollTop = 0;
       setViewport((prev) => {
-        const next = { ...prev, x: prev.x + dx, y: prev.y + dy };
+        const next = { ...prev, x: prev.x - sx + dx, y: prev.y - sy + dy };
         viewportRef.current = next;
         return next;
       });
@@ -548,12 +552,16 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
       const nextZoom = Math.max(0.55, Math.min(1.85, cur.zoom * Math.exp(-event.deltaY * unit * 0.0014)));
       if (nextZoom === cur.zoom) return;
       event.preventDefault();
-      const px = event.clientX - rect.left + el.scrollLeft;
-      const py = event.clientY - rect.top + el.scrollTop;
+      const sx = el.scrollLeft || 0;
+      const sy = el.scrollTop || 0;
+      if (sx) el.scrollLeft = 0;
+      if (sy) el.scrollTop = 0;
+      const px = event.clientX - rect.left;
+      const py = event.clientY - rect.top;
       const ratio = nextZoom / cur.zoom;
       const next = {
-        x: px - (px - cur.x) * ratio,
-        y: py - (py - cur.y) * ratio,
+        x: px - (px - (cur.x - sx)) * ratio,
+        y: py - (py - (cur.y - sy)) * ratio,
         zoom: nextZoom,
       };
       viewportRef.current = next;
@@ -646,10 +654,6 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
             || other.challenge.baseUrl !== shownGroup.challenge.baseUrl))
           ? h('small', { title: challengeIdentity(shownGroup.challenge) }, challengeIdentity(shownGroup.challenge)) : null),
       shownGroup && renderChallengeActions ? renderChallengeActions(shownGroup) : null,
-      mapTransformed ? h('button', { type: 'button', className: 'pg-button', 'data-action': 'reset-map-view',
-        onClick: () => { const next = { x: 0, y: 0, zoom: 1 }; viewportRef.current = next; setViewport(next); },
-        title: msg('复位协同图谱缩放与平移', 'Reset collaboration map zoom and pan') },
-        `${Math.round(viewport.zoom * 100)}% · ${msg('复位', 'Reset')}`) : null,
       onRefresh ? h('button', { type: 'button', className: 'pg-button', onClick: onRefresh,
         title: updated && rows ? msg(`状态更新于 ${updated.label}`, `Updated ${updated.label}`) : undefined },
         h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'aria-hidden': true },
@@ -660,42 +664,47 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
       : rows === undefined ? h('p', { className: 'pg-collaboration-status', role: 'status' }, msg('正在读取任务…', 'Loading tasks…'))
       : !rows.length && hiddenAutoRows.length ? h('p', { className: 'pg-collaboration-status', role: 'status' }, msg('已隐藏全部自动识别对话，可在下方恢复。', 'All auto-recognized chats are hidden. Restore them below.'))
       : !rows.length ? h('p', { className: 'pg-collaboration-status', role: 'status' }, msg('暂无任务', 'No tasks yet')) : null,
-    totalWorkers ? h('div', { ref: canvas, className: 'pg-collaboration-canvas', 'data-dragging': draggingMap ? 'true' : undefined, tabIndex: 0, role: 'region', 'aria-label': msg('协同任务拓扑', 'Collaboration task topology'),
-      onPointerDown: (event) => {
-        if (event.button && event.button !== 0) return;
-        if (event.target?.closest?.('button, a, input, select, summary, details')) return;
-        dragMapRef.current = { dragging: true, moved: false, suppressClick: false, lx: event.clientX, ly: event.clientY };
-      },
-      onClick: (event) => {
-        if (dragMapRef.current.suppressClick) {
-          dragMapRef.current.suppressClick = false;
-          return;
-        }
-        if (!selectedId || typeof onClearSelection !== 'function') return;
-        if (event.target?.closest?.('button, a, input, select, summary, details')) return;
-        onClearSelection();
-      } },
-      h('div', { className: 'pg-collaboration-graph', ref: graph,
-        style: mapTransformed ? { transform: `translate(${viewport.x.toFixed(1)}px, ${viewport.y.toFixed(1)}px) scale(${viewport.zoom.toFixed(3)})`, transformOrigin: '0 0' } : undefined },
-        links,
-        h('div', { ref: hub, className: 'pg-collaboration-hub', 'data-running': runningCount > 0 },
-          h('span', { className: 'pg-constellation-orb pg-constellation-core', 'aria-hidden': true }, 'HUB'),
-          h('strong', null, msg('工作区主控', 'Workspace controller')),
-          h('small', null, runningCount ? msg(`${runningCount} 并发执行中`, `${runningCount} active`)
-            : msg(`${totalWorkers} 个执行单元`, `${totalWorkers} worker${totalWorkers === 1 ? '' : 's'}`))),
-        h('div', { className: 'pg-constellation-branches' },
-          ...visibleGroups.map((group) => h(ChallengeGroup, { key: group.key, group, visible: group.visible, active, cardProps,
-            nodes, anchors: anchors.current, focused: group.key === effectiveFocusKey,
-            bestScore: typeof challengeBestScore === 'function' ? challengeBestScore(group) : undefined,
-            ghosting: runningGroups.length > 0 && entries.some(groupHistorical), onFocus: focusChallenge })),
-          linking.length ? h('section', { className: 'pg-collaboration-extras pg-collaboration-linking', 'data-linking': true },
-            h('h3', null,
-              h('span', { className: 'pg-constellation-branch-dot', 'data-tone': 'running', 'aria-hidden': true }),
-              msg('正在关联赛题…', 'Linking challenge…')),
-            h('div', { className: 'pg-collaboration-list' }, linking.map((row, index) => h(WorkerCard, { ...cardProps, key: row.childId, row, nodeCode: `W${index + 1}` })))) : null,
-          effectiveFilter === 'all' && unlinked.length ? h('section', { className: 'pg-collaboration-extras' },
-            h('h3', null, msg('未关联赛题', 'Unlinked tasks')),
-            h('div', { className: 'pg-collaboration-list' }, unlinked.map((row, index) => h(WorkerCard, { ...cardProps, key: row.childId, row, nodeCode: `W${linking.length + index + 1}` })))) : null))) : null,
+    totalWorkers ? h('div', { className: 'pg-collaboration-stage' },
+      h('div', { ref: canvas, className: 'pg-collaboration-canvas', 'data-dragging': draggingMap ? 'true' : undefined, 'data-transformed': mapTransformed ? 'true' : undefined, tabIndex: 0, role: 'region', 'aria-label': msg('协同任务拓扑', 'Collaboration task topology'),
+        onPointerDown: (event) => {
+          if (event.button && event.button !== 0) return;
+          if (event.target?.closest?.('button, a, input, select, summary, details')) return;
+          dragMapRef.current = { dragging: true, moved: false, suppressClick: false, lx: event.clientX, ly: event.clientY };
+        },
+        onClick: (event) => {
+          if (dragMapRef.current.suppressClick) {
+            dragMapRef.current.suppressClick = false;
+            return;
+          }
+          if (!selectedId || typeof onClearSelection !== 'function') return;
+          if (event.target?.closest?.('button, a, input, select, summary, details')) return;
+          onClearSelection();
+        } },
+        h('div', { className: 'pg-collaboration-graph', ref: graph,
+          style: mapTransformed ? { transform: `translate(${viewport.x.toFixed(1)}px, ${viewport.y.toFixed(1)}px) scale(${viewport.zoom.toFixed(3)})`, transformOrigin: '0 0' } : undefined },
+          links,
+          h('div', { ref: hub, className: 'pg-collaboration-hub', 'data-running': runningCount > 0 },
+            h('span', { className: 'pg-constellation-orb pg-constellation-core', 'aria-hidden': true }, 'HUB'),
+            h('strong', null, msg('工作区主控', 'Workspace controller')),
+            h('small', null, runningCount ? msg(`${runningCount} 并发执行中`, `${runningCount} active`)
+              : msg(`${totalWorkers} 个执行单元`, `${totalWorkers} worker${totalWorkers === 1 ? '' : 's'}`))),
+          h('div', { className: 'pg-constellation-branches' },
+            ...visibleGroups.map((group) => h(ChallengeGroup, { key: group.key, group, visible: group.visible, active, cardProps,
+              nodes, anchors: anchors.current, focused: group.key === effectiveFocusKey,
+              bestScore: typeof challengeBestScore === 'function' ? challengeBestScore(group) : undefined,
+              ghosting: runningGroups.length > 0 && entries.some(groupHistorical), onFocus: focusChallenge })),
+            linking.length ? h('section', { className: 'pg-collaboration-extras pg-collaboration-linking', 'data-linking': true },
+              h('h3', null,
+                h('span', { className: 'pg-constellation-branch-dot', 'data-tone': 'running', 'aria-hidden': true }),
+                msg('正在关联赛题…', 'Linking challenge…')),
+              h('div', { className: 'pg-collaboration-list' }, linking.map((row, index) => h(WorkerCard, { ...cardProps, key: row.childId, row, nodeCode: `W${index + 1}` })))) : null,
+            effectiveFilter === 'all' && unlinked.length ? h('section', { className: 'pg-collaboration-extras' },
+              h('h3', null, msg('未关联赛题', 'Unlinked tasks')),
+              h('div', { className: 'pg-collaboration-list' }, unlinked.map((row, index) => h(WorkerCard, { ...cardProps, key: row.childId, row, nodeCode: `W${linking.length + index + 1}` })))) : null))),
+      mapTransformed ? h('button', { type: 'button', className: 'pg-collaboration-zoom-reset', 'data-action': 'reset-map-view',
+        onClick: () => { const next = { x: 0, y: 0, zoom: 1 }; viewportRef.current = next; setViewport(next); },
+        title: msg('复位协同图谱缩放与平移', 'Reset collaboration map zoom and pan') },
+        `${Math.round(viewport.zoom * 100)}% · ${msg('复位', 'Reset')}`) : null) : null,
     effectiveFilter === 'all' && olderGroups.length ? h('div', { className: 'pg-collaboration-older' },
       h('button', { type: 'button', className: 'pg-collaboration-older-toggle', 'aria-expanded': showOlder,
         onClick: () => setShowOlder((previous) => !previous) },

@@ -4,6 +4,7 @@ import {
   HIGH_DENSITY_THRESHOLD,
   buildLiveChallengeSeriesIndex,
   computeStarfieldLayout,
+  estimateTextWidth,
   mergeStarfieldChallenges,
   resolveChallengeSeries,
   resolveStarLabels,
@@ -22,6 +23,7 @@ import {
   clientFixture,
   deferred,
   findAll,
+  focusDom,
   railAccount,
   railBase,
   renderWithEffects,
@@ -102,6 +104,15 @@ test('[starfield] extracted geometry helpers retain bounds and density tiers', (
   assert.deepEqual(nebulaCentersForCount([{ id: 'solo' }]).get('solo'), { x: 520, y: 338 });
 });
 
+function assertDisjoint(boxes) {
+  for (const [i, a] of boxes.entries()) {
+    for (const b of boxes.slice(i + 1)) {
+      assert.ok(a.maxX <= b.minX || b.maxX <= a.minX || a.maxY <= b.minY || b.maxY <= a.minY,
+        `overlapping boxes ${JSON.stringify(a)} and ${JSON.stringify(b)}`);
+    }
+  }
+}
+
 test('[starfield] liveMemberships classifies newer competition periods out of Other and triggers >=13 high-density sub-clusters with zero label overlap', () => {
   assert.equal(HIGH_DENSITY_THRESHOLD, 13);
   assert.deepEqual([0.72, 1.05, 1.45].map((z) => semanticZoomLevel(z, true)), [0, 1, 2]);
@@ -144,15 +155,210 @@ test('[starfield] liveMemberships classifies newer competition periods out of Ot
     z: 1.45, camX: layout.worldW / 2, camY: layout.worldH / 2,
     worldW: layout.worldW, worldH: layout.worldH,
     focusedKey: layout.stars[0].key, highDensityIds,
+    obstacles: layout.nebulae.map((nb) => nb.pill),
   }).values()];
-  for (let i = 0; i < placed.length; i++) {
-    for (let j = i + 1; j < placed.length; j++) {
-      const a = placed[i].box;
-      const b = placed[j].box;
-      const overlaps = a.minX < b.maxX && a.maxX > b.minX && a.minY < b.maxY && a.maxY > b.minY;
-      assert.equal(overlaps, false, `labels "${placed[i].text}" and "${placed[j].text}" must not overlap`);
-    }
+  assert.ok(placed.length > 1);
+  assertDisjoint([layout.nebulae[0].pill, ...placed.map((label) => label.box)]);
+});
+
+test('[starfield] stacked competition pills stay on canvas and disjoint when several series share one star', () => {
+  const competitions = Array.from({ length: 15 }, (_, i) => 'series-' + i);
+  const groups = [{ key: 'shared', challenge: { id: 'shared', title: 'AI 文献阅读 Group', competitions } }];
+  const { nebulae, stars, worldW, worldH } = computeStarfieldLayout(groups, () => ({ pillW: 280 }));
+  const obstacles = nebulae.map((nb) => nb.pill);
+  assert.equal(obstacles.length, competitions.length);
+  assert.ok(obstacles.every((box) => box.minX >= 0 && box.maxX <= worldW && box.minY >= 0 && box.maxY <= worldH));
+  const label = resolveStarLabels(stars, { obstacles, focusedKey: 'shared' }).get('shared');
+  assertDisjoint([...obstacles, label.box]);
+});
+
+test('[starfield] fixed pills, callouts and captions block every star label placement, including priority fallbacks', () => {
+  const star = { key: 'a', x: 400, y: 300, nebulae: ['weekly'], group: { challenge: { title: 'Star' } } };
+  const pill = { minX: 310, maxX: 490, minY: 253, maxY: 286 };
+  const callout = { minX: 340, maxX: 460, minY: 314, maxY: 348 };
+  const track = { minX: 420, maxX: 490, minY: 290, maxY: 310 };
+  const obstacles = Object.freeze([pill, callout, track]);
+  const below = resolveStarLabels([star], { obstacles: [pill], scoreOf: () => '80 / 90' }).get(star.key);
+  assert.equal(below.placement, 'below');
+  assert.ok(below.score.box.minY >= below.box.maxY + 3);
+  assertDisjoint([pill, below.box, below.score.box]);
+  const right = resolveStarLabels([star], { obstacles: [pill, callout] }).get(star.key);
+  assert.equal(right.placement, 'right');
+  assertDisjoint([pill, callout, right.box]);
+  const left = resolveStarLabels([star], { obstacles, focusedKey: star.key, scoreOf: () => '80 / 90' }).get(star.key);
+  assert.equal(left.placement, 'left');
+  assertDisjoint([...obstacles, left.box]);
+  assert.equal(left.score, undefined, 'the score would overlap the callout');
+
+  const dim = { ...star, group: { ...star.group, unlit: true } };
+  const dimTitle = resolveStarLabels([dim], { z: 1.5, obstacles, hoveredKey: dim.key }).get(dim.key);
+  assert.equal(dimTitle.placement, 'left');
+  assertDisjoint([...obstacles, dimTitle.box]);
+  const blocked = [{ minX: 200, maxX: 600, minY: 150, maxY: 450 }];
+  for (const target of [star, dim]) {
+    assert.equal(resolveStarLabels([target], { focusedKey: target.key, obstacles: blocked }).size, 0);
   }
+});
+
+test('[starfield] both lines of adjacent period callouts clear the outermost star ring, pills and siblings', () => {
+  const groups = Array.from({ length: 16 }, (_, i) => ({ key: `week-${i}`, challenge: { id: `week-${i}` } }));
+  const periods = groups.map(({ key }, i) => ({
+    slug: String(i), labelZh: `第 ${i} 期`, labelEn: `Weekly challenge ${i}`, challengeIds: [key],
+  }));
+  const layout = computeStarfieldLayout(groups, {
+    liveMemberships: { 'bohr-product': { periods } },
+    localize: (_, en) => en,
+  });
+  const [nb] = layout.nebulae;
+  assert.equal(nb.subClusters.length, periods.length);
+  assertDisjoint([nb.pill, ...nb.subClusters.map((sc) => sc.callout)]);
+  for (const sc of nb.subClusters) {
+    const top = Math.min(...sc.stars.map((star) => star.y));
+    assert.ok(sc.calloutY + 14 + 5 < top - 24, `${sc.id} metadata clears the enlarged ring`);
+    assert.ok(sc.callout.minY <= sc.calloutY - 12.5 && sc.callout.maxY >= sc.calloutY + 14);
+    assert.ok(sc.callout.maxX - sc.callout.minX >= estimateTextWidth(sc.calloutTitle, 12.5));
+    assert.match(sc.calloutTitle, /^Weekly challenge /);
+  }
+});
+
+test('[starfield] a crowded period layer preserves the running title and keeps callouts on canvas', () => {
+  const groups = Array.from({ length: 80 }, (_, i) => ({
+    key: `t${i}`, challenge: { id: `t${i}`, title: `图形星域挑战 ${i}` },
+    rows: i === 0 ? [{ state: 'running' }] : [],
+  }));
+  const periods = groups.map(({ key }, i) => ({ slug: String(i), labelZh: `第 ${i} 期 赛题专场`, challengeIds: [key] }));
+  const { nebulae: [nb], stars, worldW, worldH } = computeStarfieldLayout(groups, {
+    liveMemberships: { 'bohr-product': { periods } },
+  });
+  const obstacles = [nb.pill, ...nb.subClusters.map((sc) => sc.callout)];
+  assert.equal(obstacles.length, periods.length + 1);
+  assert.ok(obstacles.every((box) => box.minY >= 0 && box.minX >= 0 && box.maxX <= worldW && box.maxY <= worldH));
+  const titles = resolveStarLabels(stars, {
+    z: 1.05, camX: worldW / 2, camY: worldH / 2, worldW, worldH,
+    highDensityIds: new Set([nb.id]), obstacles,
+  });
+  assert.deepEqual([...titles.keys()], ['t0']);
+  assertDisjoint([...obstacles, titles.get('t0').box]);
+});
+
+test('[starfield] zoom eligibility respects exact boundaries, density, selection and priority', () => {
+  const stars = ['done', 'running', 'hover', 'focus', 'error', 'sparse', 'unlit'].map((key, i) => ({
+    key, x: 220 + i * 100, y: 300, status: key,
+    nebulae: [i < 5 ? 'dense' : 'small'], group: { challenge: { id: key }, unlit: key === 'unlit' },
+  }));
+  const labels = (z, activeNebulaId) => [...resolveStarLabels(stars, {
+    z, highDensityIds: new Set(['dense']), focusedKey: 'focus', hoveredKey: 'hover', activeNebulaId,
+  }).keys()].sort();
+  const priority = ['focus', 'hover', 'running'];
+  assert.deepEqual(labels(0.899, 'small'), priority);
+  assert.deepEqual(labels(0.90, 'dense'), [...priority, 'sparse']);
+  assert.deepEqual(labels(1.05, 'small'), [...priority, 'sparse', 'unlit']);
+  assert.deepEqual(labels(1.349, 'dense'), [...priority, 'sparse']);
+  assert.deepEqual(labels(1.35, 'dense'), stars.map((star) => star.key).sort());
+  assert.deepEqual([0.899, 0.90, 1.349, 1.35].map((z) => semanticZoomLevel(z, true)), [0, 1, 1, 2]);
+});
+
+test('[starfield] slider hands off from periods to dense titles without overlapping visible SVG labels', async (t) => {
+  const ids = Array.from({ length: 15 }, (_, i) => `weekly-${i}`);
+  const periods = [
+    { slug: '1', labelZh: '第一期', challengeIds: ids.slice(0, 13) },
+    { slug: '2', labelZh: '第二期', challengeIds: ids.slice(13) },
+  ];
+  const f = await submitFixture(t, {
+    account: null,
+    platformBase: railBase,
+    query: async ({ action }) => action === 'atlas_schedules'
+      ? { ok: true, memberships: { 'bohr-product': { periods } } }
+      : { ok: true },
+  });
+  f.find(f.renderElement(f.page), (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+  const view = f.component(f.renderElement(f.page), 'StarfieldView');
+  const workspaceTasks = ids.map((id, i) => ({
+    childId: id, state: i === 0 ? 'running' : 'ended', challenge: { id, title: `Task ${i}`, baseUrl: railBase },
+  }));
+  const mounted = renderWithEffects(f, view, (node) => f.renderElement(node, { workspaceTasks }));
+  t.after(() => mounted.unmount());
+  let tree = mounted.update();
+  await settle();
+  tree = mounted.update();
+  const zoom = (value) => {
+    f.find(tree, (n) => n.props?.className === 'pg-starfield-zoom-slider').props.onChange({ target: { value } });
+    tree = mounted.update();
+  };
+  const star = (i) => f.find(tree, (n) => n.props?.['data-challenge-id'] === ids[i]);
+  const titles = () => findAll(tree, (n) => n.props?.className?.includes('pg-star-label'));
+  const callouts = () => findAll(tree, (n) => n.props?.['data-subcluster-callout']);
+  const captions = () => findAll(tree, (n) => n.props?.['data-track-caption']);
+  const level = () => f.find(tree, (n) => n.props?.['data-starfield']).props['data-semantic-level'];
+  const assertClear = () => {
+    const pill = f.find(tree, (n) => n.props?.className === 'pg-nebula-pill-hit').props;
+    const boxes = [{
+      minX: Number(pill.x), maxX: Number(pill.x) + Number(pill.width),
+      minY: Number(pill.y), maxY: Number(pill.y) + Number(pill.height),
+    }];
+    for (const node of [...titles(), ...captions(), ...findAll(tree, (n) => n.props?.className?.includes('pg-star-sub'))]) {
+      const { x, y, fontSize = 10 } = node.props;
+      const half = estimateTextWidth(text(node), fontSize) / 2;
+      boxes.push({ minX: x - half, maxX: Number(x) + half, minY: y - fontSize, maxY: Number(y) + 4 });
+    }
+    for (const callout of callouts()) {
+      const [title, meta] = findAll(callout, (n) => n.type === 'text');
+      const { x, y } = title.props;
+      const half = Math.max(estimateTextWidth(text(title), 12.5), estimateTextWidth(text(meta), 10)) / 2;
+      boxes.push({ minX: x - half, maxX: Number(x) + half, minY: y - 14, maxY: Number(meta.props.y) + 5 });
+    }
+    assertDisjoint(boxes);
+  };
+
+  zoom(0.899);
+  assert.equal(level(), 0);
+  assert.equal(callouts().length, 0);
+  assert.deepEqual(titles().map(text), ['Task 0']);
+  assert.equal(findAll(tree, (n) => n.props?.['data-star']).length, ids.length);
+  assert.ok(f.find(star(1), (n) => n.type === 'circle' && n.props.fill === 'var(--pg-star-card-bg)' && Number(n.props.opacity) > 0));
+  star(13).props.onMouseEnter();
+  tree = mounted.update();
+  assert.deepEqual(titles().map(text), ['Task 0', 'Task 13']);
+  assert.ok(f.find(tree, (n) => n.props?.className === 'pg-star-hover-pill'));
+  star(13).props.onMouseLeave();
+  zoom(0.90);
+  assert.equal(level(), 1);
+  assert.equal(callouts().length, 2);
+  zoom(1.05);
+  f.find(tree, (n) => n.props?.['data-nebula'] === 'bohr-product').props.onClick();
+  tree = mounted.update();
+  assert.equal(callouts().length, 2);
+  assert.equal(captions().length, 0);
+  assert.deepEqual(titles().map(text), ['Task 0'], 'selecting a dense nebula does not reveal its titles');
+  star(13).props.onClick();
+  star(14).props.onMouseEnter();
+  tree = mounted.update();
+  assert.deepEqual(titles().map(text), ['Task 0', 'Task 13', 'Task 14']);
+  assertClear();
+
+  star(14).props.onMouseLeave();
+  zoom(1.32);
+  assert.equal(callouts().length, 2);
+  assert.ok(callouts().every((n) => Number(n.props.style.opacity) > 0 && Number(n.props.style.opacity) < 1));
+  assert.deepEqual(titles().map(text), ['Task 0', 'Task 13']);
+  callouts()[1].props.onMouseEnter();
+  zoom(1.35);
+  assert.equal(level(), 2);
+  assert.equal(callouts().length, 0);
+  zoom(1.38);
+  assert.ok(titles().some((n) => Number(n.props.style.opacity) > 0 && Number(n.props.style.opacity) < 1));
+  zoom(1.50);
+  assert.equal(callouts().length, 0);
+  assert.equal(captions().length, 2);
+  assert.ok(titles().length >= 8, 'ordinary dense challenge titles have space at L2');
+  assert.ok(titles().every((n) => Number(n.props.style.opacity) === 1));
+  assert.equal(Number(star(0).props.style.opacity), 1, 'a hidden period cannot keep sibling stars dimmed');
+  assert.ok(f.find(tree, (n) => n.props?.className === 'pg-starfield-breadcrumb'));
+  assertClear();
+  zoom(1.05);
+  assert.deepEqual(titles().map(text), ['Task 0', 'Task 13']);
+  assert.equal(callouts().length, 2);
+  assertClear();
 });
 
 test('[starfield] mergeStarfieldChallenges merges account-wide submissions with local workspace tasks and respects workspace-only scope', () => {
@@ -401,10 +607,27 @@ test('[starfield] SubmitPage mounts 参赛星海 as 3rd subview, loads atlas_sch
   assert.equal(challengeSelect.props.value, 'new-p5-xrd');
 });
 
-test('[A1] ControllerPanel -> PlaygroundWorkbench -> SubmitPage -> StarfieldView forwards 2-arg handoff and requestTask to ChallengeDetailDrawer', async (t) => {
+test('[starfield] lit stars prefill the native controller draft and unlit stars keep direct handoff and standalone tasks', async (t) => {
   const dispatchCalls = [];
   const requestedTasks = [];
+  const drafts = [];
+  const opened = [];
+  const binding = { sessionId: 'ctrl-star', ctx: {} };
+  let focused = 0;
+  const attempts = [
+    { id: 701, challengeId: 'star-ch-1', challengeTitle: 'Star Challenge', baseUrl: railBase,
+      score: 85, scoringState: { scoreIsFinal: true }, createdAt: '2026-12-20T08:00:00Z' },
+    { id: 703, challengeId: 'star-ch-1', challengeTitle: 'Star Challenge', baseUrl: railBase,
+      score: 0, scoringState: { scoreIsFinal: true }, createdAt: '2026-12-21T08:00:00Z' },
+  ];
   const f = await clientFixture(t, {
+    sessions: { binding: (id) => id === binding.sessionId ? binding : undefined,
+      list: { getSnapshot: () => ({ byId: { 'ctrl-star': { retainedBy: { mainView: 1 } } } }) } },
+    get: () => ({ input: {
+      for: () => ({ state: { getSnapshot: () => ({ phase: 'plain', draft: 'My notes', occurrences: [], attachmentIds: [] }) },
+        focus: () => { focused++; } }),
+      requestDraftInitialization(target, options) { drafts.push([target, options]); return 'applied'; },
+    } }),
     connection: {
       rpc: {
         call: async (_route, method, { args: { input } }) => {
@@ -412,15 +635,19 @@ test('[A1] ControllerPanel -> PlaygroundWorkbench -> SubmitPage -> StarfieldView
             dispatchCalls.push(input);
             return { ok: true, value: { kind: 'accepted', sessionId: input.sessionId } };
           }
-          if (input?.action === 'challenge') return { ok: true, value: { id: 'star-ch-1', title: 'Star Challenge', content: 'Body', contentGated: false } };
-          if (input?.action === 'atlas_schedules') return { ok: true, value: { ok: true, memberships: {} } };
+          if (input?.action === 'challenge') return { ok: true, value: { ok: true, id: input.challengeId, title: 'Star Challenge', content: 'Body', contentGated: false } };
+          if (input?.action === 'atlas_schedules') return { ok: true, value: { ok: true, memberships: {
+            'bohr-product': { competitionId: 'bohr-product', periods: [{ slug: '2026-12', challengeIds: ['star-ch-1', 'unlit-1'] }] },
+          } } };
+          if (input?.action === 'catalog') return { ok: true, value: { ok: true, currentPeriodIds: ['star-ch-1', 'unlit-1'],
+            challenges: { total: 2, items: [{ id: 'unlit-1', title: 'Unlit Star' }] } } };
           if (input?.action === 'my_attempts') return {
             ok: true,
             value: {
               ok: true,
               baseUrl: railBase,
-              items: [{ id: 701, challengeId: 'star-ch-1', challengeTitle: 'Star Challenge', baseUrl: railBase, score: 85, scoringState: { scoreIsFinal: true } }],
-              attemptEvidence: [{ id: 701, challengeId: 'star-ch-1', challengeTitle: 'Star Challenge', baseUrl: railBase, score: 85, scoringState: { scoreIsFinal: true } }],
+              items: attempts,
+              attemptEvidence: attempts,
             },
           };
           if (input?.action === 'challenge_leaderboard') return { ok: true, value: { ok: true, sota: { score: 95 } } };
@@ -433,18 +660,20 @@ test('[A1] ControllerPanel -> PlaygroundWorkbench -> SubmitPage -> StarfieldView
   const library = f.registrations.get('playground.library');
   const baseInjected = main.definition.inject();
   let libraryProps;
+  let sessionProps;
   const controllerProps = {
     ...baseInjected,
-    controllerSelection: { view: 'submissions', workspaceId: 'ws-star', sessionId: 'ctrl-star' },
+    controllerSelection: Object.assign(baseInjected.controllerSelection, { view: 'submissions', workspaceId: 'ws-star', sessionId: 'ctrl-star' }),
     useControllerTarget: (fn) => fn(null),
     useWorkspaces: (fn) => fn({ phase: 'ready', items: [{ workspaceId: 'ws-star', title: 'Star WS', path: '/ws/star', sessionIds: ['ctrl-star'] }], archivedSessionIds: [] }),
     useSessions: (fn) => fn({ ids: ['ctrl-star'], byId: { 'ctrl-star': { id: 'ctrl-star', workspaceId: 'ws-star', blank: false } }, projectionsBySession: {} }),
     inspectController: async () => ({ kind: 'existing', sessionId: 'ctrl-star', archived: false, blank: false, controllers: [{ sessionId: 'ctrl-star', index: 1, archived: false, blank: false }] }),
-    openControllerChat: async () => {},
+    openControllerChat: async (id) => { opened.push(id); },
     controllerTasks: async () => ({ kind: 'ready', rows: [] }),
     requestTask: (req) => requestedTasks.push(req),
     renderSlot: (name, data) => {
       if (name === 'playground.library' && data.section === 'submissions') libraryProps = data;
+      if (name === 'playground.controller.session') sessionProps = data;
       return null;
     },
   };
@@ -469,18 +698,19 @@ test('[A1] ControllerPanel -> PlaygroundWorkbench -> SubmitPage -> StarfieldView
   assert.equal(wbTree.props.handoff, libraryProps.handoff, 'PlaygroundWorkbench forwards handoff to SubmitPage');
   assert.equal(wbTree.props.requestTask, libraryProps.requestTask, 'PlaygroundWorkbench forwards requestTask to SubmitPage');
 
-  // Verify 2-arg handoff.start({ id, title }, { direct: true }) triggers direct dispatch without treating options as notice
   const mounted = renderWithEffects(f, wbTree, (node) =>
-    f.expand(f.render(node.type, { ...node.props, active: true }), ['StarfieldView'], 'drawer-starfield'));
+    f.expand(f.render(node.type, { ...node.props, active: true }), ['StarfieldView', 'StarfieldInspectorRail'], 'drawer-starfield'));
   t.after(() => mounted.unmount());
   let page = mounted.update();
   f.find(page, (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
   mounted.update();
   await settle();
+  mounted.update();
+  await settle();
   page = mounted.update();
-  const rail = f.find(page, (n) => n.type?.name === 'StarfieldInspectorRail');
+  const statement = () => f.find(mounted.update(), (n) => n.type === 'button' && text(n) === '查看题面');
   const openDrawer = () => {
-    rail.props.onOpenStatement({ id: 'star-ch-1', title: 'Star Challenge' });
+    statement().props.onClick();
     const drawer = f.find(mounted.update(), (n) => n.type?.name === 'ChallengeDetailDrawer');
     return f.expand(drawer, ['ChallengeDetailDrawer', 'DispatchChallengeButton'], 'star-drawer');
   };
@@ -488,11 +718,45 @@ test('[A1] ControllerPanel -> PlaygroundWorkbench -> SubmitPage -> StarfieldView
     f.find(openDrawer(), (n) => n.props?.className === 'pg-button pg-detail-more-trigger').props.onClick();
     return f.find(openDrawer(), (n) => n.props?.role === 'menuitem' && text(n).includes(label));
   };
-  const primary = f.find(openDrawer(), (n) => n.type === 'button' && n.props?.className?.includes('pg-primary'));
-  await primary.props.onClick();
-  await settle();
+  const primary = () => f.find(openDrawer(), (n) => n.type === 'button' && n.props?.className?.includes('pg-primary'));
+  f.find(page, (n) => n.props?.['data-challenge-id'] === 'star-ch-1').props.onClick();
+  const revisit = primary();
+  assert.match(text(revisit), /继续交给主控.*预填/);
+  assert.match(revisit.props.title, /不会自动发送.*Star WS/s);
+  opened.length = 0;
+  await revisit.props.onClick();
+  root = f.render(main.Component, controllerProps);
+  assert.equal(f.find(root, (n) => n.type?.name === 'ControllerHandoffDialog'), undefined);
+  assert.deepEqual(opened, ['ctrl-star']);
+  assert.equal(baseInjected.controllerSelection.view, 'controller');
+  const content = f.registrations.get('playground.controller.content');
+  await f.mount({ type: content.Component, props: { ...sessionProps, ...content.definition.inject('ctrl-star'),
+    sessionId: 'ctrl-star', phase: 'active', renderFactorySlot: () => null } });
+  assert.equal(drafts.length, 1);
+  const [[target, { prompt, whenDraftExists }]] = drafts;
+  assert.equal(target, binding);
+  assert.equal(whenDraftExists, 'append');
+  assert.equal(focused, 1);
+  assert.match(prompt, /Star Challenge.*star-ch-1.*最佳得分 85.*SOTA 95.*提交 2 次.*最近提交 #703/s);
+  assert.deepEqual(dispatchCalls, []);
+  assert.deepEqual(requestedTasks, []);
+  f.render(main.Component, controllerProps);
+  assert.equal(sessionProps.pendingDraft, null);
+
+  menuItem('在其他工作区预填').props.onClick();
+  root = f.render(main.Component, controllerProps);
+  const picker = f.find(root, (n) => n.type?.name === 'ControllerHandoffDialog');
+  assert.equal(picker.props.state.context.revisit.latestAttemptId, 703);
+  picker.props.close();
+
+  f.find(page, (n) => n.props?.['data-unlit'] === 'unlit-1').props.onClick();
+  await f.find(mounted.update(), (n) => n.type === 'button' && text(n).includes('交给主控点亮')).props.onClick();
   assert.equal(dispatchCalls.length, 1);
-  assert.equal(dispatchCalls[0].challengeId, 'star-ch-1');
+  const unlit = primary();
+  assert.equal(text(unlit), '交给 Star WS 主控');
+  await unlit.props.onClick();
+  assert.deepEqual(dispatchCalls.map((call) => call.challengeId), ['unlit-1', 'unlit-1']);
+  assert.equal(drafts.length, 1);
   assert.equal(dispatchCalls[0].workspaceId, 'ws-star');
   assert.equal(dispatchCalls[0].notice, undefined, '2nd arg options must never be misinterpreted as a notice');
 
@@ -501,11 +765,45 @@ test('[A1] ControllerPanel -> PlaygroundWorkbench -> SubmitPage -> StarfieldView
   root = f.render(main.Component, controllerProps);
   const dialog = f.find(root, (n) => n.type?.name === 'ControllerHandoffDialog');
   assert.ok(dialog, '{ openDialog: true } opens ControllerHandoffDialog');
-  assert.equal(dialog.props.state.challenge.id, 'star-ch-1');
+  assert.equal(dialog.props.state.challenge.id, 'unlit-1');
+  assert.equal(dialog.props.state.context.revisit, undefined);
 
   // Verify requestTask works end-to-end
   menuItem('新建独立对话').props.onClick();
-  assert.deepEqual(requestedTasks, [{ id: 'star-ch-1', title: 'Star Challenge', mode: 'participate' }]);
+  assert.deepEqual(requestedTasks, [{ id: 'unlit-1', title: 'Unlit Star', mode: 'participate' }]);
+});
+
+test('[starfield] a workspace task alone opens an English revisit drawer without claiming submission history', async (t) => {
+  focusDom(t);
+  const challenge = { id: 'local-only', title: 'Optics', titleZh: '光学', baseUrl: railBase };
+  const f = await submitFixture(t, {
+    account: null, platformBase: railBase,
+    browser: { localStorage: { getItem: (key) => key.endsWith('ui-language') ? 'en' : null } },
+    query: async ({ action }) => action === 'challenge'
+      ? { ...challenge, ok: true, contentGated: false, attempts: 120 }
+      : { ok: true, memberships: {} },
+  });
+  const requests = [];
+  const workspaceTasks = [{ childId: 'worker', challenge, state: 'running' }];
+  const mounted = renderWithEffects(f, f.page, (node) => f.expand(f.renderElement(node, {
+    workspaceTasks, handoff: { start: (payload) => requests.push(payload) },
+  }), ['StarfieldView', 'StarfieldInspectorRail']));
+  t.after(() => mounted.unmount());
+  f.find(mounted.update(), (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+  mounted.update();
+  await settle();
+  f.find(mounted.update(), (n) => n.props?.['data-challenge-id'] === challenge.id).props.onClick();
+  f.find(mounted.update(), (n) => n.props?.['data-action'] === 'open-statement').props.onClick();
+  const drawer = f.component(mounted.update(), 'ChallengeDetailDrawer');
+  const button = f.renderElement(f.component(await f.mount(drawer), 'DispatchChallengeButton'));
+  assert.equal(text(button), 'Continue in controller (prefill)');
+  assert.match(button.props.title, /without sending/);
+  assert.doesNotMatch(button.props.title, /[\u4e00-\u9fff]/);
+  assert.equal(button.props['aria-haspopup'], 'dialog');
+  button.props.onClick();
+  assert.deepEqual(requests, [{ id: challenge.id, title: 'Optics', revisit: {
+    localTaskCount: 1, bestScore: undefined, sota: undefined, submissionCount: undefined, latestAttemptId: undefined,
+  } }]);
 });
 
 test('[A6][B4][B5][B6] Starfield defaults rail width to 340px, resets selection/drawer on authScope change, revalidates expired SOTA per-challenge, and cleans drag state on blur/deactivate', async (t) => {
