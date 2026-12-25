@@ -902,7 +902,10 @@ test('the contest tools tell the controller to copy periods and groups instead o
   assert.match(challenges.description, /This tool itself does not recommend challenges\./);
   assert.doesNotMatch(challenges.description, /Do not choose or recommend/);
   assert.match(challenges.parameters.properties.season.description, /does not select a period/);
-  assert.ok(challenges.parameters.properties.competition.enum.includes('bohr-product'));
+  assert.equal(challenges.parameters.properties.competition.type, 'string');
+  assert.equal(challenges.parameters.properties.competition.enum, undefined);
+  assert.match(challenges.parameters.properties.competition.description, /bohr-product/);
+  assert.match(challenges.parameters.properties.competition.description, /overview:<id>/);
   assert.match(detail.description, /never to select a period/);
   assert.doesNotMatch(detail.description, /Use its slug as the season filter/);
   assert.match(challenges.description, /cannot provide this classification at this moment/);
@@ -927,4 +930,201 @@ test('a platform search stays on the challenge list and does not read the contes
   assert.equal(called.includes('getCompetitionSchedules'), false);
   assert.equal(called.includes('getChallenge'), false);
   assert.deepEqual(writes(called), []);
+});
+
+test('auto-discovered overview contests appear in view contests and return an empty overviewOnly catalog without hitting listChallenges', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-20T12:00:00+08:00'));
+  const overview = [
+    {
+      id: 'quantum-2027',
+      pagePath: 'competition/quantum-2027/overview',
+      titleZh: '量子前沿专项赛',
+      title: 'Quantum Frontier Challenge',
+      summaryZh: '面向国产量子硬件的算法优化挑战',
+      summary: 'Algorithm optimization for domestic quantum hardware',
+      startAt: '2026-12-18T20:00:00+08:00',
+      endAt: '2027-01-10T20:00:00+08:00',
+    },
+  ];
+  const { competitions, challenges, called } = toolsFor({ schedules: { overview } });
+  const table = await competitions.execute({ view: 'contests' }, exec);
+  const discovered = contest(table, 'overview:quantum-2027');
+  assert.equal(discovered.kind, 'overview');
+  assert.equal(discovered.overviewOnly, true);
+  assert.equal(discovered.status, 'live');
+  assert.equal(discovered.webUrl, 'https://play.example.test/competition/quantum-2027/overview');
+  assert.equal(discovered.summaryZh, '面向国产量子硬件的算法优化挑战');
+  assert.equal(discovered.summary, 'Algorithm optimization for domestic quantum hardware');
+  const contestsText = text(competitions, table);
+  assert.match(contestsText, /- `overview:quantum-2027` 量子前沿专项赛 · live .*overview only \(challenge list not synced\)/);
+  assert.match(contestsText, /Official page: https:\/\/play\.example\.test\/competition\/quantum-2027\/overview/);
+
+  // Selecting the auto-discovered contest returns an empty list with overviewOnly: true and never calls listChallenges/getChallenge.
+  const listed = await challenges.execute({ competition: 'overview:quantum-2027' }, exec);
+  assert.equal(listed.ok, true, JSON.stringify(listed.error));
+  assert.deepEqual([listed.total, listed.hasMore, listed.items, listed.overviewOnly], [0, false, [], true]);
+  assert.equal(listed.competition.id, 'overview:quantum-2027');
+  assert.equal(listed.competition.webUrl, 'https://play.example.test/competition/quantum-2027/overview');
+  assert.match(text(challenges, listed), /Auto-discovered from the website; challenge list is not synced locally yet\./);
+  assert.match(text(challenges, listed), /https:\/\/play\.example\.test\/competition\/quantum-2027\/overview/);
+  assert.equal(called.includes('listChallenges'), false);
+  assert.equal(called.includes('getChallenge'), false);
+
+  // Period, group, and nonexistent overview ids fail cleanly with structured reasons.
+  const withPeriod = await challenges.execute({ competition: 'overview:quantum-2027', period: '1' }, exec);
+  assert.deepEqual([withPeriod.ok, withPeriod.error.reason], [false, 'competition_has_no_periods']);
+  const withGroup = await challenges.execute({ competition: 'overview:quantum-2027', group: 'slides' }, exec);
+  assert.deepEqual([withGroup.ok, withGroup.error.reason], [false, 'competition_has_no_groups']);
+  const absent = await challenges.execute({ competition: 'overview:not-on-site' }, exec);
+  assert.deepEqual([absent.ok, absent.error.reason], [false, 'unknown_competition']);
+  assert.deepEqual(writes(called), []);
+});
+
+test('catalog() passes includeOverview: true and returns empty overviewOnly metadata without failing when an overview contest disappears', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-20T12:00:00+08:00'));
+  const scheduleCalls = [];
+  let includeCard = true;
+  const client = {
+    baseUrl: 'https://play.example.test/api',
+    listCompetitions: async () => ({ items: [] }),
+    listChallenges: async () => { throw new Error('must not call listChallenges for overview contest'); },
+    getCompetitionSchedules: async (options) => {
+      scheduleCalls.push(options);
+      return includeCard ? {
+        overview: [{ id: 'fresh-lab', pagePath: 'questions/fresh-lab', titleZh: '新实验室赛', title: 'Fresh Lab',
+          startAt: '2026-12-19T20:00:00+08:00' }],
+      } : {};
+    },
+  };
+  const { catalog } = createCatalog({ client });
+  const first = await catalog({ competition: 'overview:fresh-lab' }, exec);
+  assert.equal(first.ok, true);
+  assert.equal(first.overviewOnly, true);
+  assert.equal(first.competition.id, 'overview:fresh-lab');
+  assert.deepEqual(first.challenges.items, []);
+  assert.equal(first.challenges.total, 0);
+  assert.equal(first.challenges.hasMore, false);
+  assert.equal(scheduleCalls[0].includeOverview, true);
+
+  // When the card is removed from the website, catalog() still returns the updated competitionTable so the UI resets cleanly.
+  includeCard = false;
+  const afterRemoval = await catalog({ competition: 'overview:fresh-lab' }, exec);
+  assert.equal(afterRemoval.ok, true);
+  assert.equal(afterRemoval.overviewOnly, undefined);
+  assert.equal(afterRemoval.competition, undefined);
+  assert.equal(afterRemoval.competitionTable.some((item) => item.id === 'overview:fresh-lab'), false);
+});
+
+test('overview contest deduplication against API seasons is identical on page 1 and page 2', async () => {
+  const seasons = [{ slug: 's5', name: 'Spring Cup', nameZh: '春季赛', status: 'active' }];
+  const overview = [
+    { id: 's5-card', pagePath: 'competition/s5/overview', titleZh: '春季赛重复卡片', title: 'S5 Dup Card' },
+    { id: 'quantum-2027', pagePath: 'competition/quantum-2027', titleZh: '量子前沿赛', title: 'Quantum Frontier' },
+  ];
+  const { challenges } = toolsFor({
+    listCompetitions: async () => ({ items: seasons }),
+    schedules: { overview },
+  });
+
+  // Duplicate of API season s5 is rejected identically on page 1 and page 2.
+  for (const page of [1, 2]) {
+    const dup = await challenges.execute({ competition: 'overview:s5-card', page }, exec);
+    assert.deepEqual([dup.ok, dup.error?.reason], [false, 'unknown_competition'], `page ${page} must deduplicate against API seasons`);
+  }
+
+  // Genuine unknown overview contest succeeds identically on page 1 and page 2.
+  for (const page of [1, 2]) {
+    const valid = await challenges.execute({ competition: 'overview:quantum-2027', page }, exec);
+    assert.deepEqual([valid.ok, valid.overviewOnly, valid.competition?.id, valid.items], [true, true, 'overview:quantum-2027', []], `page ${page}`);
+  }
+});
+
+test('untrusted website overview titles escape Markdown links, images, backticks, angle brackets, pipes, and standalone CR', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-20T12:00:00+08:00'));
+  const hostileTitle = 'Title [Official page](https://evil.example) ![img](https://evil.example/x.png) `cmd` <https://evil.example> | cell\rInjected';
+  const overview = [{
+    id: 'hostile-md',
+    pagePath: 'competition/hostile-md',
+    titleZh: hostileTitle,
+    title: hostileTitle,
+    startAt: '2026-12-18T20:00:00+08:00',
+  }];
+  const { competitions, challenges } = toolsFor({ schedules: { overview, overviewStale: true } });
+  const table = await competitions.execute({ view: 'contests' }, exec);
+  const contestsRendered = text(competitions, table);
+  const listResult = await challenges.execute({ competition: 'overview:hostile-md' }, exec);
+  const listRendered = text(challenges, listResult);
+  assert.match(listRendered, /may be out of date/);
+  assert.match(listRendered, /Official page: .*hostile-md/);
+  assert.doesNotMatch(listRendered, /Found \*\*0/);
+
+  const group = { key: 'fusion', labelZh: hostileTitle, count: 1 };
+  const schedule = { ...listResult.competition, id: 'future-industries', kind: 'builtin',
+    periods: [{ slug: '1', labelZh: hostileTitle, groups: [group] }], groups: [group] };
+  const scheduleTable = text(competitions, { ...table, contests: [schedule] });
+  const scheduleList = text(challenges, { ...listResult, overviewOnly: false, competition: schedule });
+
+  for (const [label, rendered] of [['formatContests', contestsRendered], ['formatContestList', listRendered], ['schedule table', scheduleTable], ['schedule list', scheduleList]]) {
+    assert.equal(rendered.includes('\r'), false, `${label}: standalone CR must be stripped`);
+    assert.doesNotMatch(rendered, /(?<!\\)\[Official page\]\(https:\/\/evil\.example\)/, `${label}: Markdown link must be escaped`);
+    assert.doesNotMatch(rendered, /(?<!\\)!\[img\]\(https:\/\/evil\.example\/x\.png\)/, `${label}: Markdown image must be escaped`);
+    assert.match(rendered, /\\\[Official page\\\]\\\(https:\/\/evil\.example\\\)/, `${label}: escaped link text preserved`);
+    assert.match(rendered, /\\!\\\[img\\\]\\\(https:\/\/evil\.example\/x\.png\\\)/, `${label}: escaped image text preserved`);
+    assert.match(rendered, /\\`cmd\\`/, `${label}: backticks must be escaped`);
+    assert.match(rendered, /\\<https:\/\/evil\.example\\>/, `${label}: angle brackets must be escaped`);
+    assert.match(rendered, /\\\| cell Injected/, `${label}: pipe escaped and CR replaced with space`);
+  }
+});
+
+test('Future Industries exposes its 9 challenges and 2 groups across contests view, challenge listing, and atlas_schedules', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-22T12:00:00+08:00'));
+  const { competitions, challenges } = toolsFor({
+    getChallenge: async (id) => ({ id, title: `Title ${id}`, status: 'open' }),
+  });
+  const table = await competitions.execute({ view: 'contests' }, exec);
+  const fi = contest(table, 'future-industries');
+  assert.equal(fi.status, 'live');
+  assert.equal(fi.periods.length, 1);
+  assert.deepEqual(fi.periods[0], {
+    slug: '1',
+    labelZh: '预赛阶段',
+    labelEn: 'Preliminary round',
+    startAt: '2026-12-21T20:00:00+08:00',
+    endAt: '2026-12-28T20:00:00+08:00',
+    dateText: '2026.12.21 — 2026.12.28',
+    timeText: '2026.12.21 20:00 — 2026.12.28 20:00',
+    status: 'live',
+    count: 9,
+    groupedCount: 9,
+    webUrl: 'https://play.example.test/competition/FutureIndustries',
+    groups: [
+      { key: 'quantum', labelZh: '量子计算', labelEn: 'Quantum computing', count: 6 },
+      { key: 'fusion', labelZh: '核聚变', labelEn: 'Nuclear fusion', count: 3 },
+    ],
+  });
+
+  const fusion = await challenges.execute({ competition: 'future-industries', period: '1', group: 'fusion' }, exec);
+  assert.equal(fusion.ok, true);
+  assert.equal(fusion.total, 3);
+  assert.deepEqual(fusion.items.map((item) => item.id), [
+    'challenge-40bba745',
+    'challenge-fe4f2e99',
+    'challenge-e695018b',
+  ]);
+
+  const { atlasSchedules } = createCatalog({
+    client: {
+      baseUrl: 'https://play.example.test',
+      getCompetitionSchedules: async () => ({}),
+      getSeasonRounds: async () => ({ rounds: [] }),
+    },
+  });
+  const atlas = await atlasSchedules(exec);
+  assert.equal(atlas.ok, true);
+  assert.equal(atlas.memberships['future-industries'].periods.length, 1);
+  assert.equal(atlas.memberships['future-industries'].periods[0].challengeIds.length, 9);
+  assert.deepEqual(atlas.memberships['future-industries'].periods[0].groups.map((g) => [g.key, g.challengeIds.length]), [
+    ['quantum', 6],
+    ['fusion', 3],
+  ]);
 });

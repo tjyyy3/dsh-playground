@@ -12,6 +12,7 @@ const page = (entry) => `<!doctype html><head><script crossorigin SRC="${entry}"
 const bohrProduct = 'bohr-product';
 const scientificFacilities = 'scientific-facilities';
 const pku = 'pku';
+const futureIndustries = 'future-industries';
 const unavailable = { periods: undefined, stale: true };
 
 test('first visit lists confirmed live contests by deadline, ignoring expired status, invalid dates and unzoned windows', () => {
@@ -157,11 +158,11 @@ function facilitiesBundle(published = false) {
     ];
     const hR = ${published ? '"facility-new"' : 'null'};
     const xJ = [
-      {code: "Q01", period: "p1", direction: "microscopy", challengeId: "facility-z", title: {zh: "样品分析"}},
-      {code: "Q02", period: "p2", direction: "imaging", challengeId: "facility-future"},
-      {code: "Q03", period: "p1", direction: "imaging", challengeId: "facility-a"},
-      {code: "Q04", period: "p2", direction: "microscopy", challengeId: hR},
-      {code: "Q05", period: "p1", direction: "imaging", challengeId: null},
+      {code: "Q01", period: "p1", direction: "microscopy", challengeId: "facility-z", title: {zh: "样品分析"}, summary: {zh: "样品分析摘要", en: "Sample summary"}, facts: {zh: "要点"}},
+      {code: "Q02", period: "p2", direction: "imaging", challengeId: "facility-future", summary: {zh: "成像摘要", en: "Imaging summary"}, facts: {zh: "要点"}},
+      {code: "Q03", period: "p1", direction: "imaging", challengeId: "facility-a", summary: {zh: "成像二摘要"}, facts: {zh: "要点"}},
+      {code: "Q04", period: "p2", direction: "microscopy", challengeId: hR, summary: {zh: "显微二摘要"}, facts: {zh: "要点"}},
+      {code: "Q05", period: "p1", direction: "imaging", challengeId: null, summary: {zh: "待公布"}, facts: {zh: "要点"}},
     ];
     const decoy = [{code: "Q01", period: "p1", challengeId: "unrelated"}];
   `;
@@ -210,22 +211,70 @@ const extendedPkuPeriods = [pkuPeriods[0], { ...pkuPeriods[1], labelZh: '学术�
   challengeIds: ['pku-slides-z', 'pku-writing-a'],
   groups: [{ key: 'writing', labelZh: '写作', labelEn: 'Writing', challengeIds: ['pku-writing-a'] }, { key: 'slides', labelZh: '幻灯片', labelEn: 'Slides', challengeIds: ['pku-slides-z'] }],
 }];
-const firstBundle = bohrBundle() + facilitiesBundle() + pkuBundle();
-const nextBundle = bohrBundle(true) + facilitiesBundle(true) + pkuBundle(true);
+const sfPeriodJoin = 'function renderSfPeriods() { return rQ.map((p) => xJ.filter((q) => q.period === p.key)); }\n';
+
+function futureIndustriesBundle(extended = false) {
+  return `
+    const fOpen = "2026-12-21T20:00+08:00", fClose = "2026-12-28T20:00+08:00";
+    const Lm = [
+      {key: "p1", name: {zh: "预赛阶段", en: "Preliminary round"}, openAt: fOpen, endAt: fClose},
+      ${extended ? '{key: "p2", name: {zh: "决赛阶段", en: "Final round"}, openAt: "2027-01-04T20:00+08:00", endAt: "2027-01-11T20:00+08:00"},' : ''}
+    ];
+    const $S = [
+      {key: "quantum", title: {zh: "量子计算", en: "Quantum computing"}, summary: {zh: "量子方向", en: "Quantum track"}},
+      {key: "fusion", title: {zh: "核聚变", en: "Nuclear fusion"}, summary: {zh: "聚变方向", en: "Fusion track"}},
+    ];
+    const Fb = [
+      {code: "F01", period: "p1", direction: "quantum", challengeId: "fi-q1", title: {zh: "量子一", en: "Q1"}, summary: {zh: "简介", en: "Intro"}, resources: "GPU"},
+      {code: "F02", period: "p1", direction: "fusion", challengeId: "fi-f1", title: {zh: "聚变一", en: "F1"}, summary: {zh: "简介", en: "Intro"}, resources: "CPU"},
+      {code: "F03", period: "p1", direction: "fusion", challengeId: null, title: {zh: "待公布", en: "TBD"}, summary: {zh: "待公布", en: "TBD"}, resources: "CPU"},
+      ${extended ? '{code: "F04", period: "p2", direction: "quantum", challengeId: "fi-q2", title: {zh: "决赛一", en: "Final 1"}, summary: {zh: "简介", en: "Intro"}, resources: "GPU"},' : ''}
+    ];
+    function renderFiPeriods() { return Lm.map((p) => Fb.filter((q) => q.period === p.key)); }
+  `;
+}
+
+const futureIndustriesBasePeriods = [
+  {
+    slug: '1', labelZh: '预赛阶段', labelEn: 'Preliminary round',
+    startAt: '2026-12-21T20:00+08:00', endAt: '2026-12-28T20:00+08:00',
+    challengeIds: ['fi-q1', 'fi-f1'],
+    groups: [
+      { key: 'quantum', labelZh: '量子计算', labelEn: 'Quantum computing', challengeIds: ['fi-q1'] },
+      { key: 'fusion', labelZh: '核聚变', labelEn: 'Nuclear fusion', challengeIds: ['fi-f1'] },
+    ],
+  },
+];
+const extendedFutureIndustriesPeriods = [
+  ...futureIndustriesBasePeriods,
+  {
+    slug: '2', labelZh: '决赛阶段', labelEn: 'Final round',
+    startAt: '2027-01-04T20:00+08:00', endAt: '2027-01-11T20:00+08:00',
+    challengeIds: ['fi-q2'],
+    groups: [
+      { key: 'quantum', labelZh: '量子计算', labelEn: 'Quantum computing', challengeIds: ['fi-q2'] },
+    ],
+  },
+];
+const firstBundle = bohrBundle() + facilitiesBundle() + sfPeriodJoin + pkuBundle() + futureIndustriesBundle();
+const nextBundle = bohrBundle(true) + facilitiesBundle(true) + sfPeriodJoin + pkuBundle(true) + futureIndustriesBundle(true);
 const firstSchedules = {
   [bohrProduct]: { periods: fourPeriods },
   [scientificFacilities]: { periods: facilitiesPeriods },
   [pku]: { periods: pkuPeriods },
+  [futureIndustries]: { periods: futureIndustriesBasePeriods },
 };
 const nextSchedules = {
   [bohrProduct]: { periods: [...fourPeriods, fifthPeriod] },
   [scientificFacilities]: { periods: publishedFacilitiesPeriods },
   [pku]: { periods: extendedPkuPeriods },
+  [futureIndustries]: { periods: extendedFutureIndustriesPeriods },
 };
 const unavailableSchedules = {
   [bohrProduct]: unavailable,
   [scientificFacilities]: unavailable,
   [pku]: unavailable,
+  [futureIndustries]: unavailable,
 };
 
 // Most tests change a bundle under the same entry URL, so they retry a failed decode at once.
@@ -437,6 +486,7 @@ test('keeps each last good snapshot through page and bundle failures, then recov
     [bohrProduct]: { periods: fourPeriods, stale: true },
     [scientificFacilities]: { periods: facilitiesPeriods, stale: true },
     [pku]: { periods: pkuPeriods, stale: true },
+    [futureIndustries]: { periods: futureIndustriesBasePeriods, stale: true },
   };
   files.set(pageUrl.pathname, '<p>Unavailable</p>');
   assert.deepEqual(await reader.read(), stale);
@@ -474,7 +524,7 @@ test('keeps the whole Bohr schedule stale when its table fails and refreshes the
     ['second table', original + original.slice(original.indexOf('const deployedPeriods')).replace('deployedPeriods', 'duplicateTable')],
   ]);
   for (const [reason, source] of invalidBundles) {
-    files.set(nextEntry, source + facilitiesBundle(true) + pkuBundle(true));
+    files.set(nextEntry, source + facilitiesBundle(true) + sfPeriodJoin + pkuBundle(true) + futureIndustriesBundle(true));
     assert.deepEqual(await reader.read(), {
       ...nextSchedules,
       [bohrProduct]: { periods: fourPeriods, stale: true },
@@ -504,7 +554,8 @@ test('keeps the whole Scientific Facilities schedule stale when either table fai
     ['second period table', original + 'const another = [{key: "p1", name: {zh: "第一期"}, openAt: null, endAt: null}];'],
   ]);
   for (const [reason, source] of invalidBundles) {
-    files.set(nextEntry, bohrBundle(true) + source + pkuBundle(true));
+    const join = reason === 'second period table' ? '' : sfPeriodJoin;
+    files.set(nextEntry, bohrBundle(true) + source + join + pkuBundle(true) + futureIndustriesBundle(true));
     assert.deepEqual(await reader.read(), {
       ...nextSchedules,
       [scientificFacilities]: { periods: facilitiesPeriods, stale: true },
@@ -531,7 +582,7 @@ test('keeps the whole PKU schedule stale when either table fails and refreshes t
     ['invalid challenge ID', original.replace('"pku-writing-a"', '"not/a/segment"')],
   ]);
   for (const [reason, source] of invalidBundles) {
-    files.set(nextEntry, bohrBundle(true) + facilitiesBundle(true) + source);
+    files.set(nextEntry, bohrBundle(true) + facilitiesBundle(true) + sfPeriodJoin + source + futureIndustriesBundle(true));
     assert.deepEqual(await reader.read(), {
       ...nextSchedules,
       [pku]: { periods: pkuPeriods, stale: true },
@@ -548,7 +599,7 @@ test('does not download an undecodable entry again until the retry delay passes,
   const bundleUrl = (entry) => new URL(entry, pageUrl).href;
   await reader.read();
   files.set(pageUrl.pathname, page(nextEntry));
-  files.set(nextEntry, bohrBundle(true).replace('slug: "2"', 'slug: "1"') + facilitiesBundle(true) + pkuBundle(true));
+  files.set(nextEntry, bohrBundle(true).replace('slug: "2"', 'slug: "1"') + facilitiesBundle(true) + sfPeriodJoin + pkuBundle(true) + futureIndustriesBundle(true));
   const bohrStale = { ...nextSchedules, [bohrProduct]: { periods: fourPeriods, stale: true } };
   assert.deepEqual(await reader.read(), bohrStale);
   requests.length = 0;
@@ -627,7 +678,7 @@ test('reuses an entry’s successful tables when returning during its failed tab
   t.mock.method(Date, 'now', () => Date.parse('2026-11-30T12:00:00Z'));
   const { reader, files, requests } = fixture({ decodeRetryMs: 60_000 });
   const read = () => reader.read({ includeOverview: true });
-  files.set(firstEntry, facilitiesBundle() + pkuBundle() + overviewSource(
+  files.set(firstEntry, facilitiesBundle() + sfPeriodJoin + pkuBundle() + futureIndustriesBundle() + overviewSource(
     '{id: "entry-a", track: "lab", title: "Entry A", description: "", enterTarget: "questions/entry-a"},',
   ));
   const { overview: firstOverview, ...first } = await read();
@@ -635,7 +686,7 @@ test('reuses an entry’s successful tables when returning during its failed tab
   assert.equal(firstOverview.at(-1).id, 'entry-a');
 
   files.set(pageUrl.pathname, page(nextEntry));
-  files.set(nextEntry, facilitiesBundle(true) + pkuBundle(true) + overviewSource());
+  files.set(nextEntry, facilitiesBundle(true) + sfPeriodJoin + pkuBundle(true) + futureIndustriesBundle(true) + overviewSource());
   const { overview: nextOverview, ...next } = await read();
   assert.deepEqual(next, { ...nextSchedules, [bohrProduct]: unavailable });
   assert.equal(nextOverview.some(({ id }) => id === 'entry-a'), false);
@@ -1148,5 +1199,209 @@ test('decodes overview cards with nested static copy members and nested template
     fresh.files.set(firstEntry, firstBundle + bad);
     const result = await fresh.reader.read({ includeOverview: true });
     assert.equal(result.overview, undefined);
+  }
+});
+
+test('failed schedule refresh preserves last-known-good overview for catalog while keeping notices fresh-only', async () => {
+  const { reader, files } = fixture();
+  const extra = '{id: "quantum-keep", track: "research", title: "量子保持赛", titleEn: "Quantum Keep", description: "", enterTarget: "questions/quantum-keep"},';
+  files.set(firstEntry, firstBundle + overviewSource(extra));
+
+  const client = {
+    baseUrl: pageUrl.origin,
+    getCompetitionSchedules: (options) => reader.read(options),
+    listCompetitions: async () => ({ items: [] }),
+    listChallenges: async () => { throw new Error('must not call listChallenges'); },
+    noticeSeasons: async () => [],
+    noticeHub: async () => [],
+  };
+  const { catalog } = createCatalog({ client });
+
+  // Warm in-memory overview snapshot.
+  const fresh = await catalog({ competition: 'overview:quantum-keep' }, { signal: new AbortController().signal });
+  assert.equal(fresh.ok, true);
+  assert.equal(fresh.overviewOnly, true);
+  assert.equal(fresh.competition.id, 'overview:quantum-keep');
+  assert.equal(fresh.competition.overviewStale, undefined);
+  assert.equal((await readCompetitionNotices(client)).sources.includes('overview'), true);
+
+  // Transient page outage: reader keeps last-known-good overview marked overviewStale: true.
+  files.set(pageUrl.pathname, '<p>Unavailable</p>');
+  const duringOutage = await reader.read({ revalidate: true, includeOverview: true });
+  assert.equal(duringOutage.overviewStale, true);
+  assert.equal(duringOutage.overview.some((card) => card.id === 'quantum-keep'), true);
+
+  // Catalog keeps the discovered contest instead of vanishing/resetting; notices ignores stale overview.
+  const catalogDuringOutage = await catalog({ competition: 'overview:quantum-keep' }, { signal: new AbortController().signal });
+  assert.equal(catalogDuringOutage.ok, true);
+  assert.equal(catalogDuringOutage.overviewOnly, true);
+  assert.equal(catalogDuringOutage.competition.id, 'overview:quantum-keep');
+  assert.equal(catalogDuringOutage.competition.overviewStale, true);
+  assert.equal(catalogDuringOutage.competitionTable.some((item) => item.id === 'overview:quantum-keep'), true);
+  const noticesDuringOutage = await readCompetitionNotices(client);
+  assert.equal(noticesDuringOutage.sources.includes('overview'), false);
+  assert.equal(noticesDuringOutage.items.some((item) => item.source === 'overview'), false);
+
+  // Malformed replacement bundle also keeps last-known-good overview stale, then recovers cleanly.
+  files.set(pageUrl.pathname, page(nextEntry));
+  files.set(nextEntry, nextBundle);
+  const malformed = await reader.read({ revalidate: true, includeOverview: true });
+  assert.equal(malformed.overviewStale, true);
+  assert.equal(malformed.overview.some((card) => card.id === 'quantum-keep'), true);
+
+  files.set(nextEntry, nextBundle + overviewSource(extra));
+  const recovered = await reader.read({ revalidate: true, includeOverview: true });
+  assert.equal(recovered.overviewStale, undefined);
+  assert.equal(recovered.overview.some((card) => card.id === 'quantum-keep'), true);
+  assert.equal((await readCompetitionNotices(client)).sources.includes('overview'), true);
+});
+
+test('decodes live-shaped Future Industries bundle alongside Scientific Facilities via multi-hop overview refs and handles future multi-period & fail-closed cases', async () => {
+  const liveFutureIds = [
+    ['F01', 'quantum', 'husihan-hsh-qi-0001-66e37f38'],
+    ['F02', 'quantum', 'quantum-neutral-atom-array-joint-control-v4-15b2905b'],
+    ['F03', 'quantum', 'science-joint-mismatch-transmon-xpi-0297ffc8'],
+    ['F04', 'quantum', 'taskfoundry-noise-adapted-qec-robust-frontier-5bae1803'],
+    ['F05', 'quantum', 'reduce-t-count-while-preserving-the-exact-phase-fu-8598d4b7'],
+    ['F06', 'quantum', 'challenge-041a4b21'],
+    ['F07', 'fusion', 'challenge-40bba745'],
+    ['F08', 'fusion', 'challenge-fe4f2e99'],
+    ['F09', 'fusion', 'challenge-e695018b'],
+  ];
+  const liveFutureSource = `
+    const vc = "2026-12-21T20:00+08:00", vu = "2026-12-28T20:00+08:00";
+    const Lm = [{key: "p1", name: {zh: "预赛阶段", en: "Preliminary round"}, openAt: vc, endAt: vu}];
+    const $S = [
+      {key: "quantum", title: {zh: "量子计算", en: "Quantum computing"}, summary: {zh: "量子方向", en: "Quantum computing track"}},
+      {key: "fusion", title: {zh: "核聚变", en: "Nuclear fusion"}, summary: {zh: "核聚变方向", en: "Nuclear fusion track"}},
+    ];
+    const Fb = [
+      ${liveFutureIds.map(([code, direction, id], idx) =>
+        `{code: "${code}", direction: "${direction}", challengeId: "${id}", title: {zh: "题${idx + 1}", en: "Q${idx + 1}"}, summary: {zh: "简介", en: "Summary"}${idx === 8 ? '' : ', resources: "GPU"'}}`,
+      ).join(',\n      ')},
+      {code: "F10", direction: "fusion", challengeId: null, title: {zh: "待公布", en: "TBD"}, summary: {zh: "待公布", en: "TBD"}},
+    ];
+    function jA() { return Lm[0]; }
+    function NA() { return jA(); }
+    function IA() { return { status: NA().openAt }; }
+  `;
+  const combinedOverview = overviewSource(
+    '{id: "scientific-facilities", track: "knight", startAt: aK, endAt: fmt(Math.max(...rQ.map(p => Date.parse(p.endAt ?? "")))), ...status(), title: "大科学装置专项赛", description: "", enterTarget: "competition/ScientificFacilities"},' +
+    '{id: "future-industries", track: "knight", startAt: vc, endAt: vu, ...IA(), title: "未来产业专项赛", description: "", enterTarget: "competition/FutureIndustries"},',
+  );
+
+  // 1. Live single-period bundle without `period` on questions (and with `summary` + `facts` on SF questions,
+  // matching live index-arxMfBuI.js) decodes BOTH scientific-facilities and future-industries cleanly.
+  const sfDirections = `
+    const cg = [
+      {key: "microscopy", sources: [{zh: "装置一"}], title: {zh: "显微", en: "Microscopy"}},
+      {key: "imaging", sources: [{zh: "装置二"}], title: {zh: "成像", en: "Imaging"}},
+    ];
+  `;
+  const combined = await readBundle(facilitiesBundle(true) + sfDirections + liveFutureSource + combinedOverview);
+  assert.deepEqual(combined[scientificFacilities].periods.map(({ slug, challengeIds }) => ({ slug, challengeIds })),
+    publishedFacilitiesPeriods.map(({ slug, challengeIds }) => ({ slug, challengeIds })));
+  assert.deepEqual(combined[futureIndustries], {
+    periods: [{
+      slug: '1',
+      labelZh: '预赛阶段',
+      labelEn: 'Preliminary round',
+      startAt: '2026-12-21T20:00+08:00',
+      endAt: '2026-12-28T20:00+08:00',
+      challengeIds: liveFutureIds.map(([, , id]) => id),
+      groups: [
+        { key: 'quantum', labelZh: '量子计算', labelEn: 'Quantum computing', challengeIds: liveFutureIds.slice(0, 6).map(([, , id]) => id) },
+        { key: 'fusion', labelZh: '核聚变', labelEn: 'Nuclear fusion', challengeIds: liveFutureIds.slice(6).map(([, , id]) => id) },
+      ],
+    }],
+  });
+
+  // 2. Future multi-period bundle with optional `period` field on questions decodes cleanly alongside Scientific Facilities,
+  // including when both question tables share `period` + `summary` without `facts`/`resources`/`dailyLimit` (separated by direction ownership).
+  const multiPeriod = await readBundle(facilitiesBundle(true) + sfPeriodJoin + futureIndustriesBundle(true));
+  assert.deepEqual(multiPeriod[scientificFacilities], { periods: publishedFacilitiesPeriods });
+  assert.deepEqual(multiPeriod[futureIndustries], { periods: extendedFutureIndustriesPeriods });
+
+  const structuralOverlap = `
+    const rQ = [{key: "p1", name: {zh: "第一期"}, openAt: "2026-11-13T20:00:00+08:00", endAt: "2026-11-14T20:00:00+08:00"}];
+    const cg = [{key: "microscopy", sources: [{zh: "装置"}], title: {zh: "显微", en: "Microscopy"}}];
+    const xJ = [{code: "Q01", period: "p1", direction: "microscopy", challengeId: "sf-overlap-1", summary: {zh: "SF摘要"}}];
+    function sfJoin() { return rQ.map((p) => xJ.filter((q) => q.period === p.key)); }
+    const Lm = [{key: "p1", name: {zh: "预赛阶段", en: "Preliminary round"}, openAt: "2026-12-21T20:00+08:00", endAt: "2026-12-28T20:00+08:00"}];
+    const $S = [{key: "quantum", title: {zh: "量子计算", en: "Quantum computing"}, summary: {zh: "量子"}}];
+    const Fb = [{code: "F01", period: "p1", direction: "quantum", challengeId: "fi-overlap-1", summary: {zh: "FI摘要"}}];
+    function fiJoin() { return Lm.map((p) => Fb.filter((q) => q.period === p.key)); }
+  `;
+  const overlapped = await readBundle(structuralOverlap);
+  assert.deepEqual(overlapped[scientificFacilities].periods[0].challengeIds, ['sf-overlap-1']);
+  assert.deepEqual(overlapped[futureIndustries].periods[0].challengeIds, ['fi-overlap-1']);
+
+  // Distinct periods share p1. Only the SF card references the question table.
+  const missingSfDirections = `
+    const rQ = [{key: "p1", name: {zh: "第一期"}, openAt: "2026-11-13", endAt: "2026-11-14"}];
+    const sfQuestions = [{code: "Q1", period: "p1", direction: "fusion", challengeId: "sf-only"}];
+    ${liveFutureSource.slice(0, liveFutureSource.indexOf('const Fb'))}
+    function IA() { return Lm[0]; }
+  `;
+  const sfClaim = combinedOverview.replace('fmt(Math.max', 'fmt(sfQuestions, Math.max');
+  for (const source of [
+    missingSfDirections + combinedOverview,
+    missingSfDirections + sfClaim,
+    missingSfDirections.replace('code: "Q1"', 'code: "Q1", resources: "CPU"') + sfClaim,
+  ]) {
+    const result = await readBundle(source);
+    assert.deepEqual(result[futureIndustries], unavailable);
+  }
+
+  // Overlapping direction keys between SF and FI direction tables fail closed for both.
+  const ambiguousDirections = structuralOverlap.replace('key: "quantum"', 'key: "microscopy"').replace('direction: "quantum"', 'direction: "microscopy"');
+  const ambiguousDirsResult = await readBundle(ambiguousDirections);
+  assert.deepEqual(ambiguousDirsResult[scientificFacilities], unavailable);
+  assert.deepEqual(ambiguousDirsResult[futureIndustries], unavailable);
+
+  // Cross-contest period ownership conflict: if SF join and FI overview card claim the exact same period table, BOTH fail closed.
+  const crossContestConflict = facilitiesBundle(true) + sfPeriodJoin + liveFutureSource.slice(liveFutureSource.indexOf('const $S')) + overviewSource(
+    '{id: "future-industries", track: "knight", startAt: "2026-12-21T20:00+08:00", endAt: fmt(rQ), ...status(), title: "未来产业专项赛", description: "", enterTarget: "competition/FutureIndustries"},',
+  );
+  const crossConflictResult = await readBundle(crossContestConflict);
+  assert.deepEqual(crossConflictResult[scientificFacilities], unavailable);
+  assert.deepEqual(crossConflictResult[futureIndustries], unavailable);
+
+  // Sole period table with NO ownership signals fails closed when the other contest is also present in the bundle.
+  const soleNoSignalSfPresent = facilitiesBundle(true) + liveFutureSource.slice(liveFutureSource.indexOf('const $S'));
+  const soleNoSignalResult = await readBundle(soleNoSignalSfPresent);
+  assert.deepEqual(soleNoSignalResult[scientificFacilities], unavailable);
+  assert.deepEqual(soleNoSignalResult[futureIndustries], unavailable);
+
+  // Invalid calendar dates (zoned and date-only) fail closed for both Scientific Facilities and Future Industries.
+  for (const badDate of ['2027-02-30T20:00+08:00', '2027-02-30']) {
+    const badFi = await readBundle(liveFutureSource.replace('2026-12-28T20:00+08:00', badDate));
+    assert.deepEqual(badFi[futureIndustries], unavailable, `FI invalid calendar date ${badDate}`);
+    const badSf = await readBundle(facilitiesBundle(true).replace('2026-12-10T20:00:00+08:00', badDate));
+    assert.deepEqual(badSf[scientificFacilities], unavailable, `SF invalid calendar date ${badDate}`);
+  }
+
+  // 3. Fail-closed cases: multi-period without `period` field on questions, ambiguous period tables,
+  // conflicting join vs overview signals, sole period table owned by Scientific Facilities, and ambiguous/incomplete directions.
+  for (const [reason, bad] of [
+    ['multi-period without period field on questions', facilitiesBundle(true) + liveFutureSource.replace(
+      'openAt: vc, endAt: vu}]',
+      'openAt: vc, endAt: vu}, {key: "p2", name: {zh: "决赛阶段", en: "Final round"}, openAt: "2027-01-04T20:00+08:00", endAt: "2027-01-11T20:00+08:00"}]',
+    ) + combinedOverview],
+    ['ambiguous period tables with no overview card or join', facilitiesBundle(true) + sfPeriodJoin + liveFutureSource],
+    ['conflicting join vs overview card', facilitiesBundle(true) + futureIndustriesBundle(true) + overviewSource(
+      '{id: "future-industries", track: "knight", startAt: aK, endAt: fmt(rQ), ...status(), title: "未来产业专项赛", description: "", enterTarget: "competition/FutureIndustries"},',
+    )],
+    ['sole period table owned by Scientific Facilities via SF join', facilitiesBundle(true) + sfPeriodJoin +
+      liveFutureSource.slice(liveFutureSource.indexOf('const $S'))],
+    ['sole period table owned by Scientific Facilities via SF overview card', facilitiesBundle(true) +
+      liveFutureSource.slice(liveFutureSource.indexOf('const $S')) + overviewSource(
+      '{id: "scientific-facilities", track: "knight", endAt: fmt(rQ), title: "大科学装置专项赛", description: "", enterTarget: "competition/ScientificFacilities"},',
+    )],
+    ['ambiguous direction tables', liveFutureSource + liveFutureSource.slice(liveFutureSource.indexOf('const $S'), liveFutureSource.indexOf('const Fb')).replace('$S', '$S2')],
+    ['direction table missing question direction', liveFutureSource.replace('{key: "fusion", title: {zh: "核聚变", en: "Nuclear fusion"}, summary: {zh: "核聚变方向", en: "Nuclear fusion track"}},', '')],
+    ['unknown question period key', futureIndustriesBundle(true).replace('period: "p2"', 'period: "p9"')],
+  ]) {
+    assert.deepEqual((await readBundle(bad))[futureIndustries], unavailable, reason);
   }
 });

@@ -8,7 +8,7 @@ import { challengeLifecycleState } from '../../../lib/task/evidence.js';
 import { ChallengeDetailDrawer, DispatchChallengeButton } from './detail.js';
 import { challengeLifecycleNotice } from './lifecycle.js';
 import { DeadlineRail, challengeTarget, scheduleTarget } from './deadlines.js';
-import { challengeProgress, progressSummary, samePlatform } from './progress.js';
+import { challengeProgress, progressSummary, revisitFromProgress } from './progress.js';
 import { useChallengeDetailProgress } from './detail-progress.js';
 import { catalogCss } from './styles.js';
 
@@ -230,12 +230,12 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
     setStatus(['输入学科后按回车筛选', 'Enter a discipline and press Enter to filter']);
   };
   const handleReadFailure = (kind, requestedFilters, error, refresh = false) => {
-    if (requestedFilters.period && error?.reason === 'period_not_available') {
+    if (requestedFilters.period && (error?.reason === 'period_not_available' || error?.reason === 'competition_has_no_periods')) {
       setPeriod(''); setGroup('');
       return readFirstPage({ ...requestedFilters, period: '', group: '' }, { refresh, notice: ['之前选择的分期已不在列表中，已改为显示全部期。', 'The selected period is no longer listed. Showing all periods.'] });
     }
     // The fresh official schedule cannot give this group now; the reason does not say why.
-    if (requestedFilters.group && error?.reason === 'group_not_available') {
+    if (requestedFilters.group && (error?.reason === 'group_not_available' || error?.reason === 'competition_has_no_groups')) {
       setGroup('');
       // A competition the website groups without periods has no 本期 to fall back to, only its own list.
       return readFirstPage({ ...requestedFilters, group: '' }, { refresh,
@@ -305,15 +305,16 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
       if (latest.metadataOnly) return;
 
       const facts = pageFacts(result?.challenges);
+      const overviewOnly = result?.overviewOnly === true;
+      const nextEntry = { selection: listSelection(next), filters: next, input, page: 1, items: uniqueCards(result?.challenges?.items), updatedAt: Date.now(), periodTotal: result?.periodCounts?.count, overviewOnly, accountKey: requestAccount, webBase: entryWebBase, ...facts };
       // A chosen competition the new table no longer lists: go back to 全部比赛 and read once more.
       if (next.season && table && !table.some((item) => item && typeof item === 'object' && competitionValue(item) === next.season)) {
         latest.buckets.delete(key);
-        setList({ selection: listSelection(next), filters: next, input, page: 1, items: uniqueCards(result?.challenges?.items), updatedAt: Date.now(), periodTotal: result?.periodCounts?.count, accountKey: requestAccount, webBase: entryWebBase, ...facts });
+        setList(nextEntry);
         setSeason(''); setPeriod(''); setGroup('');
         return readFirstPage({ ...next, season: '', period: '', group: '' }, { bypassBucket: true, notice: ['之前选择的比赛已不在列表中，已改为显示全部比赛。', 'The selected competition is no longer listed. Showing all competitions.'] });
       }
       // Keep the filters with the results so 重试 can repeat the same query, and save to the scoped bucket cache.
-      const nextEntry = { selection: listSelection(next), filters: next, input, page: 1, items: uniqueCards(result?.challenges?.items), updatedAt: Date.now(), periodTotal: result?.periodCounts?.count, accountKey: requestAccount, webBase: entryWebBase, ...facts };
       writeBucket(key, nextEntry, entryWebBase);
       setList(nextEntry);
       setStatus(facts.missing ? [`赛题目录已更新，有 ${facts.missing} 道赛题读取失败。`, `Catalog updated. Challenges that failed to load: ${facts.missing}.`] : ['赛题目录已更新。', 'Challenge catalog updated.']);
@@ -467,20 +468,13 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
   const candidates = savedOnly ? savedChallenges : loaded;
   const challenges = openOnly ? candidates.filter((item) => item.status === 'open' && challengeLifecycleState(item) === 'open') : candidates;
   const total = exactList?.total;
-  const tracked = new Set(taskSessions.flatMap((session) => {
-    const state = session.projectionValues?.playgroundTask;
-    return state?.task && (state.receipt?.attemptId || state.attemptIds?.length)
-      && samePlatform(state.task.baseUrl, webBase) ? [String(state.task.challengeId)] : [];
-  }));
-  // One snapshot per loaded catalog result, shared by its tracked cards.
-  const trackedIds = JSON.stringify(exactLoaded.map(({ id }) => String(id)).filter((id) => tracked.has(id)));
   const signedIn = account != null && account !== '';
   React.useEffect(() => {
     if (!signedIn) {
       setCatalogHistory(null);
       return;
     }
-    if (!active || !webBase || trackedIds === '[]') return;
+    if (!active || !webBase) return;
     const abort = new AbortController();
     const read = async () => {
       const result = await Promise.resolve().then(() => query({ action: 'my_attempts_summary' }, abort.signal)).catch(() => undefined);
@@ -488,7 +482,7 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
     };
     void read();
     return () => abort.abort();
-  }, [active, account, webBase, query, exactList, trackedIds]);
+  }, [active, account, webBase, query]);
   const detailProgress = useChallengeDetailProgress({ detail, active, account, webBase, query, controllerRows, taskSessions });
   const matchesAccount = (snapshot) => snapshot && snapshot.account === account && snapshot.webBase === webBase && snapshot.query === query;
   const historyById = matchesAccount(catalogHistory) ? catalogHistory.byId : undefined;
@@ -562,6 +556,13 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
   const daysUntilStart = infoStatus === 'upcoming' ? Math.ceil((startTime - Date.now()) / 86_400_000) : NaN;
   const daysLeft = infoStatus === 'upcoming' ? NaN : Math.ceil((endTime - Date.now()) / 86_400_000);
   const hasExactFilter = Boolean(exactList?.filters?.search?.trim() || exactList?.filters?.discipline || exactList?.filters?.origin || exactList?.filters?.group);
+  const isOverviewOnly = Boolean(
+    selectedCompetition && (selectedCompetition.kind === 'overview' || selectedCompetition.overviewOnly === true)
+    || (exactList?.overviewOnly === true && exactList?.filters?.season === season),
+  );
+  const overviewSummary = (selectedCompetition?.summaryZh || selectedCompetition?.summary)
+    ? msg(selectedCompetition.summaryZh || selectedCompetition.summary, selectedCompetition.summary || selectedCompetition.summaryZh)
+    : '';
   const periodTotal = selectedPeriod?.count ?? exactList?.periodTotal ?? (!group && !search.trim() && !origin && !discipline ? total : undefined);
   const lastRead = exactList && !isPlaceholderData && new Intl.DateTimeFormat(currentLanguage() === 'zh' ? 'zh-CN' : 'en-GB', {
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -683,6 +684,7 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
             msg('只看收藏', 'Saved only'), bookmarks.length ? ` (${bookmarks.length})` : ''))),
       selectedCompetition?.periodsStale ? h('p', { className: 'pg-note', role: 'status' }, msg('赛程暂未同步，当前显示已有分期。', 'The schedule is out of date. Showing available periods.')) : null,
       selectedCompetition?.groupsStale ? h('p', { className: 'pg-note', role: 'status' }, msg('官方分类暂未同步，当前显示已有分类。', 'The official groups could not be refreshed. Showing the available groups.')) : null,
+      selectedCompetition?.overviewStale ? h('p', { className: 'pg-note', role: 'status' }, msg('官网赛事列表暂未同步，当前显示已缓存的赛事信息。', 'Website contest list could not be refreshed. Showing cached contest details.')) : null,
       // Wraps onto further lines in a narrow column, so every group stays reachable.
       groups.length ? h('div', { className: 'pg-catalog-groups', role: 'group', 'aria-label': msg('按分类筛选', 'Filter by group') },
         h('button', { type: 'button', className: 'pg-group-chip', 'aria-pressed': !group, onClick: () => chooseGroup('') }, msg('全部', 'All'),
@@ -701,10 +703,29 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
       savedOnly && !challenges.length ? h('div', { className: 'pg-catalog-saved-empty' },
         h('p', { className: 'pg-note', role: 'status' }, msg('暂无收藏赛题', 'No saved challenges match')),
         h('button', { type: 'button', className: 'pg-button', onClick: () => toggleSavedOnly(false) }, msg('显示全部赛题', 'Show all challenges'))) : null,
-      !savedOnly && exactList && !isPlaceholderData && !showSkeleton && !exactLoaded.length ? h('p', { className: 'pg-note' },
-        infoStatus === 'upcoming' && !hasExactFilter
-          ? msg('赛题将在开赛后公布。', 'Challenges will be published when the competition starts.')
-          : msg('没有找到匹配赛题。换一个关键词或筛选条件试试。', 'No matching challenges. Try another keyword or filter.')) : null,
+      !savedOnly && exactList && !isPlaceholderData && !showSkeleton && !exactLoaded.length ? (
+        isOverviewOnly ? h('div', { className: 'pg-card pg-overview-empty', 'data-overview-only': 'true', role: 'region', 'aria-label': msg('官网自动发现赛事', 'Auto-discovered competition') },
+          h('div', { className: 'pg-overview-empty-head' },
+            h('span', { className: 'pg-badge' }, msg('官网自动发现', 'Auto-discovered')),
+            infoStatus ? h('span', { className: 'pg-badge', 'data-tone': COMPETITION_TONES[infoStatus] }, competitionStatusText(infoStatus)) : null,
+            h('span', { className: 'pg-note pg-overview-empty-time' }, infoTime)),
+          overviewSummary ? h('p', { className: 'pg-overview-summary' }, overviewSummary) : null,
+          h('p', { className: 'pg-note' },
+            infoStatus === 'upcoming'
+              ? msg('该赛事由官网自动发现，尚未开赛，赛题列表尚未同步到本地目录。', 'Auto-discovered from the website; this competition has not started yet and its challenge list is not synced locally.')
+              : msg('该赛事由官网自动发现，赛题列表尚未同步到本地目录。', 'Auto-discovered from the website; challenge list is not synced yet.')),
+          h('div', { className: 'pg-actions' },
+            openWebButton(selectedCompetition?.webUrl, infoName, { label: msg('前往官网查看比赛', 'Open official contest page'), className: 'pg-primary pg-catalog-open' }),
+            h('button', { type: 'button', className: 'pg-button', onClick: () => {
+              setSeason(''); setPeriod(''); setGroup(''); setSearch(''); setOrigin(''); setOpenOnly(false);
+              setDisciplineChoice(''); setOtherDiscipline(''); setAppliedOther(null);
+              load({ season: '', period: '', group: '', search: '', origin: '' }, { discipline: '' });
+            } }, msg('浏览全部赛题', 'Browse all challenges'))))
+          : h('p', { className: 'pg-note' },
+            infoStatus === 'upcoming' && !hasExactFilter
+              ? msg('赛题将在开赛后公布。', 'Challenges will be published when the competition starts.')
+              : msg('没有找到匹配赛题。换一个关键词或筛选条件试试。', 'No matching challenges. Try another keyword or filter.'))
+      ) : null,
       !savedOnly && exactList && !isPlaceholderData && !showSkeleton && exactLoaded.length > 0 && !challenges.length ? h('p', { className: 'pg-note' }, `${msg('已加载的赛题中没有开放的题。', 'No open challenges among those loaded. ')}${canLoadMore ? msg('可以点“加载更多”继续查找。', 'Select “Load more” to keep looking.') : ''}`) : null,
       otherPending ? h('p', { className: 'pg-note pg-catalog-hint' }, msg('输入学科后按回车筛选', 'Enter a discipline and press Enter to filter')) : null,
       h(DeadlineRail, { events: deadlineEvents, challenges: deadlineChallenges, onOpenEvent: openDeadlineEvent, onOpenChallenge: openDetail }),
@@ -731,7 +752,11 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
         }, challenges.map((item) => {
         const title = msg(item.titleZh || item.title, item.title || item.titleZh) || item.id;
         const id = String(item.id);
-        const progressLines = progressSummary(progressFor(item, tracked.has(id) ? historyById?.[id] : undefined), msg);
+        const history = historyById?.[id];
+        const progress = progressFor(item, history);
+        const progressLines = progressSummary(progress, msg);
+        const revisit = revisitFromProgress(progress, history, account, id);
+        const cardTarget = revisit ? { ...item, revisit } : item;
         const itemGroup = groupFor(item);
         const lifecycle = challengeLifecycleNotice(item, contestContext);
         const status = lifecycle && !lifecycle.keepOriginalBadge ? lifecycle.pillLabel : (item.status && (locales[currentLanguage()].states[item.status] || item.status));
@@ -739,7 +764,7 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
         const difficulty = Number.isFinite(item.difficulty) ? item.difficulty : undefined;
         const attempts = Number.isFinite(item.attempts) ? item.attempts : undefined;
         return h('article', { className: 'pg-card pg-challenge', key: item.id,
-          onClick: isPlaceholderData ? undefined : (event) => { if (!event.target.closest('button, a[href]') && !window.getSelection?.()?.toString()) openDetail(item); } },
+          onClick: isPlaceholderData ? undefined : (event) => { if (!event.target.closest('button, a[href]') && !window.getSelection?.()?.toString()) openDetail(cardTarget); } },
           h('div', { className: 'pg-head pg-challenge-head' },
             h('span', { className: 'pg-challenge-id' }, isPlaceholderData ? String(item.id) : (openWebButton(item.webUrl, title, { label: String(item.id) }) || item.id)),
             status ? h('span', { className: 'pg-badge', 'data-tone': badgeTone }, status) : null,
@@ -754,9 +779,9 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
           progressLines.length ? h('div', { className: 'pg-challenge-progress-group' },
             progressLines.map(({ text, tone }) => h('p', { key: tone, className: 'pg-challenge-progress', 'data-tone': tone }, text))) : null,
           h('div', { className: 'pg-actions' },
-            h('button', { type: 'button', className: 'pg-button pg-challenge-detail', disabled: isPlaceholderData, tabIndex: isPlaceholderData ? -1 : undefined, 'aria-haspopup': 'dialog', 'aria-label': msg(`查看详情：${title}`, `View details: ${title}`), onClick: isPlaceholderData ? undefined : () => openDetail(item),
+            h('button', { type: 'button', className: 'pg-button pg-challenge-detail', disabled: isPlaceholderData, tabIndex: isPlaceholderData ? -1 : undefined, 'aria-haspopup': 'dialog', 'aria-label': msg(`查看详情：${title}`, `View details: ${title}`), onClick: isPlaceholderData ? undefined : () => openDetail(cardTarget),
               ref: (node) => { if (node) latest.details.set(String(item.id), node); else latest.details.delete(String(item.id)); } }, msg('查看详情', 'View details')),
-            !isPlaceholderData && handoff ? h(DispatchChallengeButton, { challenge: item, handoff: catalogHandoff }) : null));
+            !isPlaceholderData && handoff ? h(DispatchChallengeButton, { challenge: cardTarget, handoff: catalogHandoff }) : null));
       })),
       // aria-disabled, not disabled, while a read runs: a disabled button would drop keyboard focus. loadMore
       // itself ignores a press while any read is running.

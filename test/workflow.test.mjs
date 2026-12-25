@@ -1296,7 +1296,9 @@ test('an API season with an unusual slug is listed without a web address', async
   assert.equal(competitionTable.find((item) => item.id === 'season:s9').webUrl, 'https://play.bohrium.com/hackathon-s9');
 });
 
-test('Future Industries reads no challenges and DPA evaluation reads only its fixed ID', async () => {
+test('Future Industries opens its 9 challenges and 2 groups at start while DPA evaluation reads only its fixed ID', async (t) => {
+  let now = Date.parse('2026-12-21T11:59:59Z');
+  t.mock.method(Date, 'now', () => now);
   const f = await fixture();
   const reads = [];
   f.client.listChallenges = async () => { reads.push('list'); return { items: [] }; };
@@ -1306,6 +1308,29 @@ test('Future Industries reads no challenges and DPA evaluation reads only its fi
   assert.deepEqual(empty.challenges.items, []);
   assert.equal(empty.challenges.total, 0);
   assert.equal(empty.challenges.hasMore, false);
+
+  now = Date.parse('2026-12-21T12:00:00Z');
+  const live = await f.workflow.catalog({ competition: 'future-industries', period: '1', refresh: true }, f.exec);
+  assert.equal(live.challenges.total, 9);
+  assert.deepEqual(live.challenges.items.map((item) => item.id), [
+    'husihan-hsh-qi-0001-66e37f38',
+    'quantum-neutral-atom-array-joint-control-v4-15b2905b',
+    'science-joint-mismatch-transmon-xpi-0297ffc8',
+    'taskfoundry-noise-adapted-qec-robust-frontier-5bae1803',
+    'reduce-t-count-while-preserving-the-exact-phase-fu-8598d4b7',
+    'challenge-041a4b21',
+    'challenge-40bba745',
+    'challenge-fe4f2e99',
+    'challenge-e695018b',
+  ]);
+  const fiEntry = live.competitionTable.find((item) => item.id === 'future-industries');
+  assert.equal(fiEntry.periods[0].webUrl, 'http://127.0.0.1:15000/competition/FutureIndustries');
+  assert.deepEqual(fiEntry.periods[0].groups, [
+    { key: 'quantum', labelZh: '量子计算', labelEn: 'Quantum computing', count: 6 },
+    { key: 'fusion', labelZh: '核聚变', labelEn: 'Nuclear fusion', count: 3 },
+  ]);
+
+  reads.length = 0;
   const dpa = await f.workflow.catalog({ competition: 'dpa-eval' }, f.exec);
   assert.deepEqual(reads, ['dpa-mtt-s5000-400f6b3d']);
   assert.deepEqual(dpa.challenges.items.map((item) => item.id), reads);

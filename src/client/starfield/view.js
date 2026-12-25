@@ -25,6 +25,7 @@ import {
   shortChallengeTitle,
   smoothstep,
 } from './layout.js';
+import { starfieldLabelAlphas } from './geometry.js';
 import { challengeDisplayTitle, formatScore, nebulaDisplayName } from './format.js';
 import { StarfieldInspectorRail } from './rail.js';
 import { starfieldCss } from './styles.js';
@@ -110,19 +111,32 @@ function saveAccountEvidenceCache(authScope, items) {
 function loadSotaCache(authScope) {
   const parsed = readStorageJson(SOTA_STORAGE_KEY);
   if (parsed?.authScope !== authScope || !Array.isArray(parsed.entries)) return null;
-  if (Date.now() - (parsed.savedAt ?? 0) > SOTA_TTL_MS) return null;
+  const now = Date.now();
+  const fallbackAt = Number.isFinite(parsed.savedAt) ? parsed.savedAt : 0;
   const scores = new Map();
-  for (const pair of parsed.entries) {
-    if (Array.isArray(pair) && typeof pair[0] === 'string' && Number.isFinite(pair[1])) scores.set(pair[0], pair[1]);
+  for (const item of parsed.entries) {
+    if (!Array.isArray(item) || typeof item[0] !== 'string') continue;
+    const score = item[1];
+    const fetchedAt = Number.isFinite(item[2]) ? item[2] : fallbackAt;
+    if (now - fetchedAt >= SOTA_TTL_MS) continue;
+    if (score === null || Number.isFinite(score)) {
+      scores.set(item[0], { score, fetchedAt });
+    }
   }
   return scores.size ? scores : null;
 }
 
 function saveSotaCache(authScope, scores) {
+  const now = Date.now();
+  const entries = [];
+  for (const [key, { score, fetchedAt }] of scores) {
+    if (now - fetchedAt >= SOTA_TTL_MS) continue;
+    if (score === null || Number.isFinite(score)) entries.push([key, score, fetchedAt]);
+  }
   writeStorageJson(SOTA_STORAGE_KEY, {
     authScope,
-    entries: [...scores.entries()].slice(-300),
-    savedAt: Date.now(),
+    entries: entries.slice(-300),
+    savedAt: now,
   });
 }
 
@@ -212,6 +226,20 @@ function statusStrokeVar(status) {
   return 'var(--pg-star-done)';
 }
 
+function starTitle(star, dense) {
+  return shortChallengeTitle(challengeDisplayTitle(star.group.challenge), dense ? 10 : 13);
+}
+
+function starScoreText({ bestScore, sota, submissionCount }) {
+  return Number.isFinite(bestScore) && Number.isFinite(sota)
+    ? `${bestScore.toFixed(1)} / ${sota.toFixed(1)}`
+    : Number.isFinite(bestScore)
+      ? msg(`最佳 ${Number(bestScore.toFixed(2))}`, `Best ${Number(bestScore.toFixed(2))}`)
+      : submissionCount > 0
+        ? msg(`${submissionCount} 次提交`, `${submissionCount} subs`)
+        : msg('本地探索中', 'Local work');
+}
+
 function prefersReducedMotion() {
   return Boolean(globalThis.window?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
 }
@@ -263,7 +291,8 @@ export function StarfieldView({
   const animFrameRef = React.useRef(null);
   const dragRef = React.useRef({ dragging: false, moved: false, suppressClick: false, lx: 0, ly: 0 });
   const [railWidth, setRailWidth] = React.useState(() => {
-    const saved = Number(readStorageJson(RAIL_WIDTH_STORAGE_KEY));
+    const raw = readStorageJson(RAIL_WIDTH_STORAGE_KEY);
+    const saved = raw != null && raw !== '' ? Number(raw) : NaN;
     return Number.isFinite(saved) ? clamp(saved, RAIL_WIDTH_MIN, RAIL_WIDTH_MAX) : RAIL_WIDTH_DEFAULT;
   });
   const railWidthRef = React.useRef(railWidth);
@@ -293,7 +322,7 @@ export function StarfieldView({
       ? accountEvidenceState.items
       : (accountEvidenceMemory.get(authScope) ?? loadAccountEvidenceCache(authScope)))
     : null;
-  const accountEvidence = cachedAccountEvidence ?? (verified && Array.isArray(historyItems) ? historyItems : []);
+  const accountEvidence = cachedAccountEvidence ?? (verified ? historyItems : null);
 
   // Coalesce the first cold-start wave (atlas_schedules + my_attempts) before
   // committing the first layout. Warm SWR caches skip the gate and paint in 1 frame.
@@ -452,13 +481,21 @@ export function StarfieldView({
     [entries],
   );
   const sotaSig = sotaTargets.join('|');
+  const [sotaTick, setSotaTick] = React.useState(0);
+  const [sotaRetryAt, setSotaRetryAt] = React.useState(0);
+  React.useEffect(() => {
+    setSotaRetryAt(0);
+  }, [authScope, sotaSig]);
   React.useEffect(() => {
     if (!active || !query || !sotaTargets.length) return undefined;
-    const pending = sotaTargets.filter((key) => !sotaByKey.has(key));
+    const now = Date.now();
+    const pending = sotaTargets.filter((key) => {
+      const entry = sotaByKey.get(key);
+      return !entry || !Number.isFinite(entry.fetchedAt) || now - entry.fetchedAt >= SOTA_TTL_MS;
+    });
     if (!pending.length) return undefined;
     const abort = new AbortController();
     const scores = new Map();
-    let disposed = false;
     const run = async () => {
       await mapWithConcurrency(pending, SOTA_CONCURRENCY, async (key) => {
         let base;
@@ -472,26 +509,66 @@ export function StarfieldView({
           const result = await query({ action: 'challenge_leaderboard', challengeId: id, ...(base ? { baseUrl: base } : {}) }, abort.signal);
           if (abort.signal.aborted || !result?.ok) return;
           const score = Number.isFinite(result.sota?.score) ? result.sota.score : null;
-          scores.set(key, score);
+          scores.set(key, { score, fetchedAt: Date.now() });
         } catch {
           // One failed leaderboard read must not blank the rest of the atlas.
         }
       });
-      if (disposed || abort.signal.aborted || !scores.size) return;
+      if (abort.signal.aborted) return;
+      if (!scores.size) {
+        setSotaRetryAt(Date.now() + 5 * 60 * 1000);
+        return;
+      }
+      setSotaRetryAt(0);
       setSotaState((previous) => {
         const baseScores = previous.authScope === authScope ? previous.scores : (loadSotaCache(authScope) ?? new Map());
         const merged = new Map(baseScores);
-        for (const [key, score] of scores) merged.set(key, score);
+        for (const [key, entry] of scores) merged.set(key, entry);
         saveSotaCache(authScope, merged);
         return { authScope, scores: merged };
       });
     };
     void run();
-    return () => {
-      disposed = true;
-      abort.abort();
+    return () => abort.abort();
+  }, [active, query, authScope, sotaSig, sotaTick]);
+
+  // Refresh expired SOTA scores while Starfield remains continuously active (pausing when tab is hidden).
+  React.useEffect(() => {
+    if (!active || !query || !sotaTargets.length) return undefined;
+    const pageVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
+    const now = Date.now();
+    let nextWakeAt = Infinity;
+    for (const key of sotaTargets) {
+      const entry = sotaByKey.get(key);
+      if (!entry || !Number.isFinite(entry.fetchedAt)) continue;
+      const expiresAt = entry.fetchedAt + SOTA_TTL_MS;
+      if (expiresAt > now && expiresAt < nextWakeAt) nextWakeAt = expiresAt;
+    }
+    if (Number.isFinite(sotaRetryAt) && sotaRetryAt > now && sotaRetryAt < nextWakeAt) {
+      nextWakeAt = sotaRetryAt;
+    }
+    if (!Number.isFinite(nextWakeAt)) return undefined;
+    let dueWhileHidden = false;
+    const bump = () => {
+      if (!pageVisible()) { dueWhileHidden = true; return; }
+      dueWhileHidden = false;
+      setSotaTick((tick) => tick + 1);
     };
-  }, [active, query, authScope, sotaSig]);
+    const timer = setTimeout(bump, Math.max(0, nextWakeAt - now + 1));
+    timer?.unref?.();
+    const onVisibility = () => {
+      if (!pageVisible()) return;
+      if (dueWhileHidden || Date.now() > nextWakeAt) {
+        dueWhileHidden = false;
+        setSotaTick((tick) => tick + 1);
+      }
+    };
+    if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', onVisibility);
+    return () => {
+      clearTimeout(timer);
+      if (typeof document !== 'undefined') document.removeEventListener?.('visibilitychange', onVisibility);
+    };
+  }, [active, query, authScope, sotaSig, sotaByKey, sotaRetryAt]);
 
   // Submission count feeds only nebula pill widths in the layout pass, so it is
   // kept independent of `sotaByKey`: leaderboard responses must not re-run the
@@ -507,15 +584,19 @@ export function StarfieldView({
     if (!group || group.unlit) return { bestScore: undefined, sota: undefined, submissionCount: 0, attempts: [] };
     const attempts = attemptsByKey.get(group.key) ?? [];
     let bestScore;
+    let scoreMax;
     for (const item of attempts) {
-      const { finalScore } = attemptScore(item);
+      const { finalScore, scoring } = attemptScore(item);
       if (Number.isFinite(finalScore) && (bestScore === undefined || finalScore > bestScore)) {
         bestScore = finalScore;
       }
+      if (scoreMax === undefined && Number.isFinite(scoring.scoreMax) && scoring.scoreMax > 0) {
+        scoreMax = scoring.scoreMax;
+      }
     }
-    const rawSota = sotaByKey.get(group.key);
+    const rawSota = sotaByKey.get(group.key)?.score;
     const sota = Number.isFinite(rawSota) ? rawSota : undefined;
-    return { bestScore, sota, submissionCount: pillSubmissionsOf(group), attempts };
+    return { bestScore, sota, scoreMax, submissionCount: pillSubmissionsOf(group), attempts };
   }, [attemptsByKey, sotaByKey, pillSubmissionsOf]);
 
   const measurePill = (nb) => {
@@ -535,6 +616,8 @@ export function StarfieldView({
 
   const layout = React.useMemo(() => computeStarfieldLayout(entries, {
     measurePill,
+    localize: msg,
+    titleOf: starTitle,
     unlitByCompetition: competitionCatalogs,
     showUnlit,
     bookmarks,
@@ -551,21 +634,28 @@ export function StarfieldView({
   const cameraRef = React.useRef(camera);
   cameraRef.current = camera;
 
-  // Reset camera cleanly when switching scope mode or density tier.
-  React.useEffect(() => {
-    setCamera(null);
-    setSelectedNebula(null);
-    setActiveSubClusterId(null);
-    setFocusedKey(null);
-    setRailMode('all');
-  }, [scopeMode, hasHighDensity]);
-
   const cancelCameraAnimation = React.useCallback(() => {
     if (animFrameRef.current != null && typeof globalThis.cancelAnimationFrame === 'function') {
       globalThis.cancelAnimationFrame(animFrameRef.current);
     }
     animFrameRef.current = null;
   }, []);
+
+  // Reset camera and selection cleanly when switching scope mode, density tier, or account/platform.
+  React.useEffect(() => {
+    cancelCameraAnimation();
+    setCamera(null);
+    setSelectedNebula(null);
+    setActiveSubClusterId(null);
+    setHoveredSubClusterId(null);
+    setFocusedKey(null);
+    setHoveredStarKey(null);
+    setRailMode('all');
+  }, [scopeMode, hasHighDensity, authScope, cancelCameraAnimation]);
+
+  React.useEffect(() => {
+    setDrawerChallenge(null);
+  }, [authScope]);
 
   const animateCamera = React.useCallback((tx, ty, tz, duration = 420) => {
     cancelCameraAnimation();
@@ -598,9 +688,18 @@ export function StarfieldView({
   // Drag pan + wheel zoom around cursor (re-binds when svg mounts after initializing gate / async load)
   const canvasReady = !initializing && entries.length > 0;
   React.useEffect(() => {
+    const resetDrag = () => {
+      dragRef.current.dragging = false;
+      dragRef.current.moved = false;
+      dragRef.current.suppressClick = false;
+      setIsDragging(false);
+    };
     const svg = svgRef.current;
     const win = svg?.ownerDocument?.defaultView ?? globalThis.window;
-    if (!active || !canvasReady || !svg || typeof win?.addEventListener !== 'function') return undefined;
+    if (!active || !canvasReady || !svg || typeof win?.addEventListener !== 'function') {
+      resetDrag();
+      return undefined;
+    }
     const onMove = (event) => {
       if (!dragRef.current.dragging) return;
       const targetSvg = svgRef.current;
@@ -633,10 +732,15 @@ export function StarfieldView({
     win.addEventListener('pointermove', onMove);
     win.addEventListener('pointerup', onUp);
     win.addEventListener('pointercancel', onUp);
+    win.addEventListener('blur', resetDrag);
+    svg.addEventListener?.('lostpointercapture', onUp);
     return () => {
       win.removeEventListener('pointermove', onMove);
       win.removeEventListener('pointerup', onUp);
       win.removeEventListener('pointercancel', onUp);
+      win.removeEventListener('blur', resetDrag);
+      svg.removeEventListener?.('lostpointercapture', onUp);
+      resetDrag();
     };
   }, [active, canvasReady, worldW, worldH]);
 
@@ -679,8 +783,16 @@ export function StarfieldView({
   }, [maxRailWidth]);
 
   React.useEffect(() => {
-    const win = pageRef.current?.ownerDocument?.defaultView ?? globalThis.window;
-    if (!active || typeof win?.addEventListener !== 'function') return undefined;
+    const resetRailDrag = () => {
+      resizeRailRef.current.dragging = false;
+      setResizingRail(false);
+    };
+    const page = pageRef.current;
+    const win = page?.ownerDocument?.defaultView ?? globalThis.window;
+    if (!active || typeof win?.addEventListener !== 'function') {
+      resetRailDrag();
+      return undefined;
+    }
     const onMove = (event) => {
       if (!resizeRailRef.current.dragging) return;
       const delta = resizeRailRef.current.startX - event.clientX;
@@ -697,10 +809,15 @@ export function StarfieldView({
     win.addEventListener('pointermove', onMove);
     win.addEventListener('pointerup', onUp);
     win.addEventListener('pointercancel', onUp);
+    win.addEventListener('blur', onUp);
+    page?.addEventListener?.('lostpointercapture', onUp);
     return () => {
       win.removeEventListener('pointermove', onMove);
       win.removeEventListener('pointerup', onUp);
       win.removeEventListener('pointercancel', onUp);
+      win.removeEventListener('blur', onUp);
+      page?.removeEventListener?.('lostpointercapture', onUp);
+      resetRailDrag();
     };
   }, [active, maxRailWidth]);
 
@@ -710,11 +827,16 @@ export function StarfieldView({
   const viewBox = `${(camera.x - vw / 2).toFixed(1)} ${(camera.y - vh / 2).toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}`;
   const activeNebulaId = railMode === 'nebula' ? selectedNebula : null;
   const semLevel = semanticZoomLevel(z, hasHighDensity);
-  const doneLabelAlpha = smoothstep(0.82, 1, z);
-  const periodCalloutAlpha = hasHighDensity ? smoothstep(0.84, 0.98, z) * (1 - smoothstep(1.36, 1.54, z)) : 0;
-  const trackCaptionAlpha = hasHighDensity ? smoothstep(1.24, 1.38, z) : 0;
+  const labelAlpha = starfieldLabelAlphas(z, hasHighDensity);
+  const showPeriods = labelAlpha.period > 0.04;
+  const showTracks = labelAlpha.track > 0.04;
   const filamentAlpha = 0.14 + smoothstep(0.85, 1.35, z) * 0.42;
   const starScaleMorph = smoothstep(0.88, 1.34, z);
+
+  // A wheel zoom can unmount the hovered callout without a mouseleave.
+  React.useEffect(() => {
+    if (!showPeriods) setHoveredSubClusterId(null);
+  }, [showPeriods]);
 
   const nebulaById = new Map(layout.nebulae.map((nb) => [nb.id, nb]));
   const focusedStar = focusedKey ? layout.stars.find((s) => s.key === focusedKey) : null;
@@ -737,12 +859,21 @@ export function StarfieldView({
     [layout.nebulae],
   );
   const focusedStarKey = focusedStar?.key ?? null;
-  // Label positions live in world space; only the in-view candidate window
-  // depends on the camera. Quantize the pan/zoom inputs so the O(n^2) greedy
-  // solver does not re-run on every pointermove or rAF micro-step.
-  const labelZoom = Math.round(z * 50) / 50;
+  const obstacles = React.useMemo(() => {
+    const boxes = layout.nebulae.map((nb) => nb.pill);
+    for (const nb of layout.nebulae) {
+      for (const sc of nb.subClusters) {
+        if (showPeriods) boxes.push(sc.callout);
+        if (showTracks && sc.multiTrack) boxes.push(...sc.tracks.map((tr) => tr.caption));
+      }
+    }
+    return boxes;
+  }, [layout.nebulae, showPeriods, showTracks]);
+  // Quantize the solver's viewport without rounding up across a semantic boundary.
+  const labelZoom = Math.floor(z * 100) / 100;
   const labelCamX = Math.round(camera.x / 20) * 20;
   const labelCamY = Math.round(camera.y / 20) * 20;
+  const scoreMetrics = activeNebulaId || railMode === 'challenge' ? metricsOf : null;
   const resolvedLabels = React.useMemo(() => resolveStarLabels(layout.stars, {
     z: labelZoom,
     camX: labelCamX,
@@ -753,9 +884,14 @@ export function StarfieldView({
     hoveredKey: hoveredStarKey,
     activeNebulaId,
     highDensityIds,
-    titleOf: (star, dense) => shortChallengeTitle(challengeDisplayTitle(star.group.challenge), dense ? 10 : 13),
+    obstacles,
+    scoreOf: scoreMetrics && ((star) => {
+      const selected = activeNebulaId ? star.nebulae.includes(activeNebulaId) : star.key === focusedStarKey;
+      return selected ? starScoreText(scoreMetrics(star.group)) : null;
+    }),
+    titleOf: starTitle,
     dimTitleOf: (star) => shortChallengeTitle(challengeDisplayTitle(star.group.challenge), 8),
-  }), [layout.stars, labelZoom, labelCamX, labelCamY, worldW, worldH, focusedStarKey, hoveredStarKey, activeNebulaId, highDensityIds, language]);
+  }), [layout.stars, labelZoom, labelCamX, labelCamY, worldW, worldH, focusedStarKey, hoveredStarKey, activeNebulaId, highDensityIds, obstacles, scoreMetrics, language]);
 
   const resetOverview = () => {
     setSelectedNebula(null);
@@ -999,23 +1135,19 @@ export function StarfieldView({
               ? nb.subClusters.map((sc) => {
                 const scHovered = hoveredSubClusterId === sc.id;
                 const siblingHovered = Boolean(hoveredSubClusterId && hoveredSubClusterId.startsWith(`${nb.id}:`) && !scHovered);
-                const scLabel = msg(...sc.labelPair);
-                const scMeta = sc.multiTrack
-                  ? msg(`${sc.litCount}/${sc.total} 题 · ${sc.tracks.length} 赛道`, `${sc.litCount}/${sc.total} · ${sc.tracks.length} tracks`)
-                  : msg(`${sc.litCount}/${sc.total} 题`, `${sc.litCount}/${sc.total}`);
                 return h('g', { key: sc.id, 'data-subcluster': sc.id, className: 'pg-star-fade', style: { opacity: siblingHovered ? 0.3 : 1 } },
                   sc.tracks.map((tr) => h('g', { key: tr.key },
                     tr.edges?.length ? h('g', {
                       pointerEvents: 'none', stroke: nb.color, strokeWidth: scHovered ? 1.2 : 0.85,
                       opacity: scHovered ? 0.72 : filamentAlpha.toFixed(2),
                     }, tr.edges.map((line) => h('line', { key: line.key, x1: line.x1.toFixed(1), y1: line.y1.toFixed(1), x2: line.x2.toFixed(1), y2: line.y2.toFixed(1) }))) : null,
-                    sc.multiTrack && trackCaptionAlpha > 0.04 ? h('text', {
+                    sc.multiTrack && showTracks ? h('text', {
                       'data-track-caption': tr.key, x: tr.captionX.toFixed(1), y: tr.captionY.toFixed(1), textAnchor: 'middle',
-                      className: 'pg-atlas-track-caption pg-star-fade', style: { opacity: (trackCaptionAlpha * 0.88).toFixed(2) },
-                    }, `${msg(...tr.labelPair)} · ${tr.stars.length}`) : null)),
-                  periodCalloutAlpha > 0.04 ? h('g', {
+                      className: 'pg-atlas-track-caption pg-star-fade', style: { opacity: (labelAlpha.track * 0.88).toFixed(2) },
+                    }, tr.captionText) : null)),
+                  showPeriods ? h('g', {
                     'data-subcluster-callout': sc.id, className: 'pg-atlas-callout pg-star-fade', role: 'button', tabIndex: 0,
-                    'aria-label': `${scLabel} · ${scMeta}`, style: { opacity: periodCalloutAlpha.toFixed(2) },
+                    'aria-label': `${sc.calloutTitle} · ${sc.calloutMeta}`, style: { opacity: labelAlpha.period.toFixed(2) },
                     onMouseEnter: () => setHoveredSubClusterId(sc.id),
                     onMouseLeave: () => setHoveredSubClusterId((prev) => (prev === sc.id ? null : prev)),
                     onClick: (event) => {
@@ -1038,8 +1170,8 @@ export function StarfieldView({
                     },
                   },
                   h('circle', { cx: sc.x.toFixed(1), cy: sc.y.toFixed(1), r: sc.multiTrack ? 96 : 64, fill: 'transparent' }),
-                  h('text', { x: sc.calloutX.toFixed(1), y: sc.calloutY.toFixed(1), textAnchor: 'middle', className: 'pg-atlas-callout-title' }, scLabel),
-                  h('text', { x: sc.calloutX.toFixed(1), y: (sc.calloutY + 14).toFixed(1), textAnchor: 'middle', className: 'pg-atlas-callout-meta' }, scMeta)) : null);
+                  h('text', { x: sc.calloutX.toFixed(1), y: sc.calloutY.toFixed(1), textAnchor: 'middle', className: 'pg-atlas-callout-title' }, sc.calloutTitle),
+                  h('text', { x: sc.calloutX.toFixed(1), y: (sc.calloutY + 14).toFixed(1), textAnchor: 'middle', className: 'pg-atlas-callout-meta' }, sc.calloutMeta)) : null);
               })
               : h('g', { 'data-nb-threads': nb.id, className: 'pg-star-fade', pointerEvents: 'none' },
                 nb.threads.map((line) => h('line', { key: line.key, x1: line.x1.toFixed(1), y1: line.y1.toFixed(1), x2: line.x2.toFixed(1), y2: line.y2.toFixed(1), stroke: nb.color, strokeWidth: 0.95 }))),
@@ -1109,11 +1241,12 @@ export function StarfieldView({
               dimLbl ? h('text', { x: (dimLbl.x - star.x).toFixed(1), y: (dimLbl.y - star.y).toFixed(1), fontSize: dimLbl.fontSize, textAnchor: 'middle', className: 'pg-star-sub' }, dimLbl.text) : null);
             }
             const toneColor = statusStrokeVar(star.status);
-            const { bestScore, sota, submissionCount } = metricsOf(star.group);
+            const metrics = metricsOf(star.group);
+            const { bestScore, sota } = metrics;
             const hasSotaRatio = Number.isFinite(bestScore) && Number.isFinite(sota) && sota > 0 && bestScore >= 0;
             const pct = hasSotaRatio ? clamp(bestScore / sota, 0, 1) : null;
             const morph = inDense ? starScaleMorph : 1;
-            const ringAlpha = inDense ? smoothstep(0.25, 0.82, morph) : 1;
+            const ringAlpha = inDense ? 0.32 + 0.68 * smoothstep(0.25, 0.82, morph) : 1;
             const r = isActive ? 10.5 : 8.5;
             const circ = 2 * Math.PI * r;
             const coreS = inDense
@@ -1124,21 +1257,14 @@ export function StarfieldView({
             const coreH = coreS.toFixed(1);
             const fullTitle = challengeDisplayTitle(star.group.challenge);
             const labelPlacement = resolvedLabels.get(star.key);
-            const showLbl = Boolean(labelPlacement) && (isActive || isFocused || Boolean(activeNebulaId && inComp) || doneLabelAlpha > 0.04 || inDense);
-            const scoreSub = Number.isFinite(bestScore) && Number.isFinite(sota)
-              ? `${bestScore.toFixed(1)} / ${sota.toFixed(1)}`
-              : Number.isFinite(bestScore)
-                ? msg(`最佳 ${Number(bestScore.toFixed(2))}`, `Best ${Number(bestScore.toFixed(2))}`)
-                : submissionCount > 0
-                  ? msg(`${submissionCount} 次提交`, `${submissionCount} subs`)
-                  : msg('本地探索中', 'Local work');
-            const subY = labelPlacement?.placement === 'below' ? labelPlacement.y + 13 : star.y + 29;
+            const titleAlpha = labelPlacement?.emphasized ? 1 : inDense ? labelAlpha.dense : labelAlpha.sparse;
+            const score = labelPlacement?.score;
             return h('g', {
               key: star.key, className: 'pg-star-group', 'data-star': star.key, 'data-challenge-key': star.key,
               'data-challenge-id': star.group.challenge.id, 'data-status': star.status,
               'data-overlap': isOverlap ? 'true' : undefined, 'data-focused': isFocused ? 'true' : undefined,
               role: 'button', tabIndex: 0, 'aria-pressed': isFocused && railMode === 'challenge',
-              'aria-label': `${fullTitle} · ${scoreSub}`, style: { opacity: finalOp.toFixed(2) },
+              'aria-label': `${fullTitle} · ${starScoreText(metrics)}`, style: { opacity: finalOp.toFixed(2) },
               onMouseEnter: () => setHoveredStarKey(star.key),
               onMouseLeave: () => setHoveredStarKey((prev) => (prev === star.key ? null : prev)),
               onClick: (event) => {
@@ -1156,13 +1282,13 @@ export function StarfieldView({
             h('g', { className: 'pg-star-visual' },
               h('circle', { cx: star.x, cy: star.y, r: inDense ? (9 + morph * 15) : 25, fill: `url(#${markerPrefix}-light)`, opacity: inDense ? (0.26 + morph * 0.16) : 0.42 }),
               star.status === 'running' ? h('circle', { cx: star.x.toFixed(1), cy: star.y.toFixed(1), r: inDense ? (6 + morph * 6) : 12, fill: 'none', stroke: toneColor, strokeWidth: 1.3, className: 'pg-star-pulse' }) : null,
-              ringAlpha > 0.04 ? h('circle', {
+              h('circle', {
                 cx: star.x.toFixed(1), cy: star.y.toFixed(1), r, fill: 'var(--pg-star-card-bg)',
                 stroke: hasSotaRatio ? 'var(--pg-track)' : toneColor, style: { '--pg-tone': toneColor },
                 strokeOpacity: hasSotaRatio ? 0.44 : (isActive ? 0.58 : 0.38),
                 opacity: ringAlpha < 1 ? ringAlpha.toFixed(2) : undefined, strokeWidth: 1.8,
-              }) : null,
-              pct !== null && ringAlpha > 0.04 ? h('circle', {
+              }),
+              pct !== null ? h('circle', {
                 cx: star.x.toFixed(1), cy: star.y.toFixed(1), r, fill: 'none', stroke: toneColor, strokeWidth: 2, strokeLinecap: 'round',
                 opacity: ringAlpha < 1 ? ringAlpha.toFixed(2) : undefined,
                 strokeDasharray: `${(circ * pct).toFixed(1)} ${circ.toFixed(1)}`,
@@ -1171,17 +1297,17 @@ export function StarfieldView({
               }) : null,
               h('path', { transform: `translate(${star.x} ${star.y})`, fill: toneColor,
                 d: `M0 -${coreH} Q${coreQ} -${coreQ} ${coreW} 0 Q${coreQ} ${coreQ} 0 ${coreH} Q-${coreQ} ${coreQ} -${coreW} 0 Q-${coreQ} -${coreQ} 0 -${coreH}` }),
-              isOverlap && ringAlpha > 0.04 ? h('circle', { cx: star.x.toFixed(1), cy: star.y.toFixed(1), r: isActive ? 15.5 : 13, fill: 'none', stroke: 'var(--pg-star-text)', strokeOpacity: (0.34 * ringAlpha).toFixed(2), strokeWidth: 0.9 }) : null,
+              isOverlap ? h('circle', { cx: star.x.toFixed(1), cy: star.y.toFixed(1), r: isActive ? 15.5 : 13, fill: 'none', stroke: 'var(--pg-star-text)', strokeOpacity: (0.34 * ringAlpha).toFixed(2), strokeWidth: 0.9 }) : null,
               h('circle', { 'data-sel-ring': star.key, cx: star.x.toFixed(1), cy: star.y.toFixed(1), r: 18.5, fill: 'none', stroke: toneColor, strokeWidth: 1.6, className: 'pg-star-fade', style: { opacity: isFocused && railMode === 'challenge' && ringAlpha > 0.4 ? 1 : 0 } })),
             labelPlacement ? h('text', {
               x: labelPlacement.x.toFixed(1), y: labelPlacement.y.toFixed(1), textAnchor: 'middle',
               fontSize: labelPlacement.fontSize, fontWeight: 700, className: 'pg-star-label pg-star-fade',
-              style: { opacity: showLbl ? (isActive || isFocused || Boolean(activeNebulaId && inComp) || inDense ? 1 : doneLabelAlpha.toFixed(2)) : 0 },
+              style: { opacity: titleAlpha.toFixed(2) },
             }, labelPlacement.text) : null,
-            h('text', {
-              x: star.x.toFixed(1), y: subY.toFixed(1), textAnchor: 'middle', fill: 'var(--pg-star-muted)', fontSize: 9.5,
-              className: 'pg-star-sub pg-star-fade', style: { opacity: (ringAlpha > 0.6 && ((activeNebulaId && inComp) || (isFocused && railMode === 'challenge'))) ? 0.92 : 0 },
-            }, scoreSub));
+            score && ringAlpha > 0.6 ? h('text', {
+              x: star.x.toFixed(1), y: score.y.toFixed(1), textAnchor: 'middle', fill: 'var(--pg-star-muted)', fontSize: 9.5,
+              className: 'pg-star-sub pg-star-fade', style: { opacity: (titleAlpha * 0.92).toFixed(2) },
+            }, score.text) : null);
           }))),
         hoveredStar ? h('div', { className: 'pg-star-hover-pill', role: 'status' },
           h('div', { className: 'pg-star-hover-title' }, challengeDisplayTitle(hoveredStar.group.challenge)),
