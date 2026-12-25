@@ -4,7 +4,7 @@ import { h } from '../shared/react.js';
 import { msg, usePluginLanguage } from '../shared/preferences.js';
 import { displayAttemptTime } from '../tasks/attempts.js';
 import { sortSubmissionRows, submissionStatus } from '../tasks/submit-evidence.js';
-import { attemptTimestampMs, computeProgressFrontier } from './progress-frontier.js';
+import { attemptTimestampMs, computeProgressFrontier, scoreProgressOf } from './progress-frontier.js';
 import { challengeDisplayTitle, formatScore as formatNum, nebulaDisplayName as nebulaName, starSearchText } from './format.js';
 import { clamp } from './layout.js';
 
@@ -253,14 +253,38 @@ export function StarfieldInspectorRail({
     ? Math.max(activeNebula.total || 0, litStars.length)
     : nebulae.reduce((sum, nb) => sum + (nb.total || nb.litCount || 0), 0);
   const showSearch = litStars.length >= 5;
-  const subClusterChoices = activeNebula?.subClusters?.length > 1
-    ? activeNebula.subClusters
-    : nebulae.flatMap((nb) => nb.subClusters ?? []);
-  const showPeriods = showSearch && subClusterChoices.length > 1;
+  const litNebulae = nebulae.filter((nb) => nb.litCount > 0);
+  const activeSubClusters = activeNebula?.subClusters ?? [];
+  const overviewSubClusters = litNebulae.flatMap((nb) => nb.subClusters ?? []);
+  const showFilter = activeNebula
+    ? activeSubClusters.length > 1
+    : litStars.length >= 2 && (litNebulae.length > 1 || overviewSubClusters.length > 1);
+  const validFilterValues = new Set(['all']);
+  if (activeNebula) {
+    for (const sc of activeSubClusters) validFilterValues.add(`period:${sc.id}`);
+  } else {
+    for (const nb of litNebulae) {
+      validFilterValues.add(`nebula:${nb.id}`);
+      if ((nb.subClusters?.length ?? 0) > 1) {
+        for (const sc of nb.subClusters) validFilterValues.add(`period:${sc.id}`);
+      }
+    }
+  }
+  const activeFilter = validFilterValues.has(periodFilter) ? periodFilter : 'all';
   const needle = searchQuery.trim().toLowerCase();
-  const filteredLit = showSearch ? litStars.filter(({ star }) =>
-    (!showPeriods || periodFilter === 'all' || star.subClusterKey === periodFilter)
-    && (!needle || starSearchText(star).includes(needle))) : litStars;
+  const matchesFilter = (star) => {
+    if (!showFilter || activeFilter === 'all') return true;
+    if (activeFilter.startsWith('nebula:')) {
+      return star.nebulae.includes(activeFilter.slice('nebula:'.length));
+    }
+    if (activeFilter.startsWith('period:')) {
+      return star.subClusterKey === activeFilter.slice('period:'.length);
+    }
+    return star.subClusterKey === activeFilter;
+  };
+  const filteredLit = (showSearch || showFilter)
+    ? litStars.filter(({ star }) => matchesFilter(star) && (!showSearch || !needle || starSearchText(star).includes(needle)))
+    : litStars;
 
   const heading = activeNebula ? nebulaName(activeNebula) : msg('全部参赛星域', 'All starfield contests');
   const suppressedUnlit = activeNebula ? activeNebula.suppressedUnlit : nebulae.some((nb) => nb.suppressedUnlit);
@@ -288,14 +312,29 @@ export function StarfieldInspectorRail({
         'aria-label': msg('搜索已点亮赛题', 'Search lit challenges'),
         onChange: (event) => setSearchQuery(event.target.value),
       }) : null,
-      showPeriods ? h('select', {
+      showFilter ? h('select', {
         className: 'pg-sf-period-select',
-        value: periodFilter,
-        'aria-label': msg('按分期筛选', 'Filter by period'),
+        value: activeFilter,
+        'aria-label': activeNebula ? msg('按分期筛选', 'Filter by period') : msg('按赛事或分期筛选', 'Filter by contest or period'),
         onChange: (event) => setPeriodFilter(event.target.value),
       },
-      h('option', { value: 'all' }, msg('全部分期', 'All periods')),
-      subClusterChoices.map((sc) => h('option', { key: sc.id, value: sc.id }, msg(...sc.labelPair)))) : null,
+      activeNebula
+        ? [
+            h('option', { key: 'all', value: 'all' }, msg('全部分期', 'All periods')),
+            ...activeSubClusters.map((sc) => h('option', { key: sc.id, value: `period:${sc.id}` }, msg(...sc.labelPair))),
+          ]
+        : [
+            h('option', { key: 'all', value: 'all' }, msg('全部赛事 / 分期', 'All contests / periods')),
+            ...litNebulae.map((nb) => {
+              const name = nebulaName(nb);
+              if ((nb.subClusters?.length ?? 0) > 1) {
+                return h('optgroup', { key: `nb-group:${nb.id}`, label: name },
+                  h('option', { value: `nebula:${nb.id}` }, msg(`全部 · ${name}`, `All · ${name}`)),
+                  nb.subClusters.map((sc) => h('option', { key: sc.id, value: `period:${sc.id}` }, msg(...sc.labelPair))));
+              }
+              return h('option', { key: `nb-opt:${nb.id}`, value: `nebula:${nb.id}` }, name);
+            }),
+          ]) : null,
       h('select', {
         className: 'pg-sf-sort-select',
         value: sortMode,
@@ -310,8 +349,14 @@ export function StarfieldInspectorRail({
     h('div', { className: 'pg-sf-list' },
       filteredLit.map(({ star, metrics: m, title }) => {
         const ch = star.group.challenge;
-        const hasRatio = Number.isFinite(m.bestScore) && Number.isFinite(m.sota) && m.sota > 0;
-        const pct = hasRatio ? clamp((m.bestScore / m.sota) * 100, 0, 100) : 0;
+        const progress = scoreProgressOf(m);
+        const pct = progress ? clamp(progress.pct * 100, 0, 100) : 0;
+        const pctLabel = pct.toFixed(0);
+        const barTitle = progress
+          ? (progress.mode === 'sota'
+            ? msg(`最佳分占 SOTA ${pctLabel}%`, `Best score is ${pctLabel}% of SOTA`)
+            : msg(`按满分 ${formatNum(progress.denominator, 2)} 估算 ${pctLabel}%（暂缺 SOTA）`, `${pctLabel}% of max ${formatNum(progress.denominator, 2)} (SOTA unavailable)`))
+          : undefined;
         const localCount = star.group.rows?.length ?? 0;
         return h('button', {
           key: star.key,
@@ -336,10 +381,10 @@ export function StarfieldInspectorRail({
           h('span', { className: 'pg-sf-score-text' },
             Number.isFinite(m.bestScore) ? formatNum(m.bestScore, 2) : '—',
             Number.isFinite(m.sota) ? h('small', null, ` / ${formatNum(m.sota, 1)}`) : null),
-          hasRatio ? h('span', { className: 'pg-sf-bar', title: msg(`最佳分占 SOTA ${pct.toFixed(0)}%`, `Best score is ${pct.toFixed(0)}% of SOTA`) },
-            h('span', { className: 'pg-sf-bar-fill', style: { width: `${pct.toFixed(0)}%` } })) : null));
+          progress ? h('span', { className: 'pg-sf-bar', 'data-progress-mode': progress.mode, title: barTitle },
+            h('span', { className: 'pg-sf-bar-fill', style: { width: `${pctLabel}%` } })) : null));
       }),
-      !filteredLit.length && showSearch ? h('p', { className: 'pg-note', style: { margin: '6px 0' } }, msg('没有匹配的赛题。', 'No matching challenges.')) : null),
+      !filteredLit.length && (showSearch || showFilter) ? h('p', { className: 'pg-note', style: { margin: '6px 0' } }, msg('没有匹配的赛题。', 'No matching challenges.')) : null),
     unlitStars.length ? h('div', { className: 'pg-sf-list' },
       unlitStars.slice(0, 12).map((star) => {
         const ch = star.group.challenge;

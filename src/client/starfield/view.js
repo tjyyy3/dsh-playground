@@ -29,7 +29,7 @@ import { starfieldLabelAlphas } from './geometry.js';
 import { periodLabelPair } from './constellation.js';
 import { builtInPeriodsForCompetition } from './domains.js';
 import { challengeDisplayTitle, formatScore, nebulaDisplayName, starSearchText } from './format.js';
-import { attemptTimestampMs } from './progress-frontier.js';
+import { attemptTimestampMs, scoreProgressOf } from './progress-frontier.js';
 import { StarfieldInspectorRail } from './rail.js';
 import { starfieldCss } from './styles.js';
 
@@ -1477,9 +1477,10 @@ export function StarfieldView({
             }
             const toneColor = statusStrokeVar(star.status);
             const metrics = metricsOf(star.group);
-            const { bestScore, sota } = metrics;
-            const hasSotaRatio = Number.isFinite(bestScore) && Number.isFinite(sota) && sota > 0 && bestScore >= 0;
-            const pct = hasSotaRatio ? clamp(bestScore / sota, 0, 1) : null;
+            const progress = scoreProgressOf(metrics);
+            const hasProgressTrack = progress !== null;
+            const pct = progress ? progress.pct : null;
+            const showProgressArc = progress !== null && (progress.mode === 'sota' || progress.pct > 0);
             const morph = inDense ? starScaleMorph : 1;
             const ringAlpha = inDense ? 0.32 + 0.68 * smoothstep(0.25, 0.82, morph) : 1;
             const r = isActive ? 10.5 : 8.5;
@@ -1519,16 +1520,18 @@ export function StarfieldView({
               star.status === 'running' ? h('circle', { cx: star.x.toFixed(1), cy: star.y.toFixed(1), r: inDense ? (6 + morph * 6) : 12, fill: 'none', stroke: toneColor, strokeWidth: 1.3, className: 'pg-star-pulse' }) : null,
               h('circle', {
                 cx: star.x.toFixed(1), cy: star.y.toFixed(1), r, fill: 'var(--pg-star-card-bg)',
-                stroke: hasSotaRatio ? 'var(--pg-track)' : toneColor, style: { '--pg-tone': toneColor },
-                strokeOpacity: hasSotaRatio ? 0.44 : (isActive ? 0.58 : 0.38),
+                stroke: hasProgressTrack ? 'var(--pg-track)' : toneColor, style: { '--pg-tone': toneColor },
+                strokeOpacity: hasProgressTrack ? 0.44 : (isActive ? 0.58 : 0.38),
                 opacity: ringAlpha < 1 ? ringAlpha.toFixed(2) : undefined, strokeWidth: 1.8,
               }),
-              pct !== null ? h('circle', {
+              showProgressArc ? h('circle', {
                 cx: star.x.toFixed(1), cy: star.y.toFixed(1), r, fill: 'none', stroke: toneColor, strokeWidth: 2, strokeLinecap: 'round',
                 opacity: ringAlpha < 1 ? ringAlpha.toFixed(2) : undefined,
                 strokeDasharray: `${(circ * pct).toFixed(1)} ${circ.toFixed(1)}`,
                 transform: `rotate(-90 ${star.x.toFixed(1)} ${star.y.toFixed(1)})`,
-                'data-sota-arc': Math.round(pct * 100),
+                ...(progress.mode === 'sota'
+                  ? { 'data-sota-arc': Math.round(pct * 100) }
+                  : { 'data-score-arc': Math.round(pct * 100) }),
               }) : null,
               h('path', { transform: `translate(${star.x} ${star.y})`, fill: toneColor,
                 d: `M0 -${coreH} Q${coreQ} -${coreQ} ${coreW} 0 Q${coreQ} ${coreQ} 0 ${coreH} Q-${coreQ} ${coreQ} -${coreW} 0 Q-${coreQ} -${coreQ} 0 -${coreH}` }),

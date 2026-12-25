@@ -1,7 +1,7 @@
 export const WORLD_W = 1040;
 export const WORLD_H = 660;
 export const ZOOM_MIN = 0.6;
-export const ZOOM_MIN_DENSE = 0.54;
+export const ZOOM_MIN_DENSE = 0.45;
 export const ZOOM_MAX = 2.2;
 const ZOOM_L1 = 0.90;
 export const ZOOM_L2 = 1.35;
@@ -27,9 +27,10 @@ export function starfieldLabelAlphas(z, hasHighDensity) {
 
 export function fitCamera(count, worldW = WORLD_W, worldH = WORLD_H, hasHighDensity = false) {
   if (hasHighDensity) {
-    return { x: worldW / 2, y: worldH / 2, zoom: 0.72 };
+    const zoom = worldW > 2200 ? 0.78 : 0.72;
+    return { x: worldW / 2, y: worldH / 2, zoom };
   }
-  const zoom = count === 1 ? 1.4 : count === 2 || count === 3 ? 1.2 : 1;
+  const zoom = count === 1 ? 1.4 : count === 2 || count === 3 ? 1.2 : worldW > WORLD_W ? 0.92 : 1;
   return { x: worldW / 2, y: worldH / 2, zoom };
 }
 
