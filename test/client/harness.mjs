@@ -980,6 +980,29 @@ async function submitFixture(t, { state = submitTaskState, query, submission, ac
   return { ...f, renderElement: render, component, btn, page, task, workflow, openScores, session };
 }
 
+async function starfieldFixture(t, { attempts = [], workspaceTasks = [], periods = [], catalog = [], sota = {}, browser }) {
+  const f = await submitFixture(t, {
+    account: railAccount, platformBase: railBase, browser,
+    query: async ({ action, challengeId }) => {
+      if (action === 'atlas_schedules') return { ok: true, memberships: { 'bohr-product': { periods } } };
+      if (action === 'my_attempts') return { ok: true, baseUrl: railBase, attemptEvidence: attempts };
+      if (action === 'catalog') return { ok: true, challenges: { items: catalog } };
+      if (action === 'challenge_leaderboard') return { ok: true, sota: { score: sota[challengeId] } };
+      return { ok: true };
+    },
+  });
+  f.find(f.renderElement(f.page), (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+  const view = f.component(f.renderElement(f.page), 'StarfieldView');
+  const mounted = renderWithEffects(f, view, (node) => f.expand(f.renderElement(node, { workspaceTasks }),
+    ['StarfieldQuickSearch', 'StarfieldInspectorRail', 'OfficialProgressChart'], 'starfield'));
+  t.after(() => mounted.unmount());
+  mounted.update();
+  await settle();
+  mounted.update();
+  await settle();
+  return { ...f, renderStarfield: mounted.update };
+}
+
 function renderWithEffects(f, element, render = f.renderElement) {
   let effects = [];
   return {
@@ -1191,6 +1214,7 @@ export {
   settle,
   singleNotice,
   squash,
+  starfieldFixture,
   submitFinal,
   submitFixture,
   submitOlder,

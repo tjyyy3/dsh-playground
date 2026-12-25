@@ -7,7 +7,7 @@ function attemptNumericScore(item) {
   return Number.isFinite(parsed.finalScore) ? parsed.finalScore : null;
 }
 
-function attemptTimestampMs(item) {
+export function attemptTimestampMs(item) {
   const candidates = [item?.createdAt, item?.submittedAt, item?.updatedAt];
   for (const value of candidates) {
     if (typeof value === 'number' && Number.isFinite(value)) return value;

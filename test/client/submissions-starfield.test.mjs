@@ -4,6 +4,7 @@ import {
   HIGH_DENSITY_THRESHOLD,
   buildLiveChallengeSeriesIndex,
   computeStarfieldLayout,
+  estimateTextWidth,
   mergeStarfieldChallenges,
   resolveChallengeSeries,
   resolveStarLabels,
@@ -18,14 +19,19 @@ import { constellationGeometry } from '../../src/client/starfield/constellation.
 import { nebulaCentersForCount } from '../../src/client/starfield/domains.js';
 import { computeProgressFrontier } from '../../src/client/starfield/progress-frontier.js';
 import { starfieldCss } from '../../src/client/starfield/styles.js';
+import { challengeDetailCss } from '../../src/client/catalog/styles.js';
+import { collaborationMapCss } from '../../src/client/controller/collaboration-map-styles.js';
+import { controllerPanelCss } from '../../src/client/controller/styles.js';
 import {
   clientFixture,
   deferred,
   findAll,
+  focusDom,
   railAccount,
   railBase,
   renderWithEffects,
   settle,
+  starfieldFixture,
   submitFixture,
   text,
 } from './harness.mjs';
@@ -102,6 +108,15 @@ test('[starfield] extracted geometry helpers retain bounds and density tiers', (
   assert.deepEqual(nebulaCentersForCount([{ id: 'solo' }]).get('solo'), { x: 520, y: 338 });
 });
 
+function assertDisjoint(boxes) {
+  for (const [i, a] of boxes.entries()) {
+    for (const b of boxes.slice(i + 1)) {
+      assert.ok(a.maxX <= b.minX || b.maxX <= a.minX || a.maxY <= b.minY || b.maxY <= a.minY,
+        `overlapping boxes ${JSON.stringify(a)} and ${JSON.stringify(b)}`);
+    }
+  }
+}
+
 test('[starfield] liveMemberships classifies newer competition periods out of Other and triggers >=13 high-density sub-clusters with zero label overlap', () => {
   assert.equal(HIGH_DENSITY_THRESHOLD, 13);
   assert.deepEqual([0.72, 1.05, 1.45].map((z) => semanticZoomLevel(z, true)), [0, 1, 2]);
@@ -144,15 +159,210 @@ test('[starfield] liveMemberships classifies newer competition periods out of Ot
     z: 1.45, camX: layout.worldW / 2, camY: layout.worldH / 2,
     worldW: layout.worldW, worldH: layout.worldH,
     focusedKey: layout.stars[0].key, highDensityIds,
+    obstacles: layout.nebulae.map((nb) => nb.pill),
   }).values()];
-  for (let i = 0; i < placed.length; i++) {
-    for (let j = i + 1; j < placed.length; j++) {
-      const a = placed[i].box;
-      const b = placed[j].box;
-      const overlaps = a.minX < b.maxX && a.maxX > b.minX && a.minY < b.maxY && a.maxY > b.minY;
-      assert.equal(overlaps, false, `labels "${placed[i].text}" and "${placed[j].text}" must not overlap`);
-    }
+  assert.ok(placed.length > 1);
+  assertDisjoint([layout.nebulae[0].pill, ...placed.map((label) => label.box)]);
+});
+
+test('[starfield] stacked competition pills stay on canvas and disjoint when several series share one star', () => {
+  const competitions = Array.from({ length: 15 }, (_, i) => 'series-' + i);
+  const groups = [{ key: 'shared', challenge: { id: 'shared', title: 'AI 文献阅读 Group', competitions } }];
+  const { nebulae, stars, worldW, worldH } = computeStarfieldLayout(groups, () => ({ pillW: 280 }));
+  const obstacles = nebulae.map((nb) => nb.pill);
+  assert.equal(obstacles.length, competitions.length);
+  assert.ok(obstacles.every((box) => box.minX >= 0 && box.maxX <= worldW && box.minY >= 0 && box.maxY <= worldH));
+  const label = resolveStarLabels(stars, { obstacles, focusedKey: 'shared' }).get('shared');
+  assertDisjoint([...obstacles, label.box]);
+});
+
+test('[starfield] fixed pills, callouts and captions block every star label placement, including priority fallbacks', () => {
+  const star = { key: 'a', x: 400, y: 300, nebulae: ['weekly'], group: { challenge: { title: 'Star' } } };
+  const pill = { minX: 310, maxX: 490, minY: 253, maxY: 286 };
+  const callout = { minX: 340, maxX: 460, minY: 314, maxY: 348 };
+  const track = { minX: 420, maxX: 490, minY: 290, maxY: 310 };
+  const obstacles = Object.freeze([pill, callout, track]);
+  const below = resolveStarLabels([star], { obstacles: [pill], scoreOf: () => '80 / 90' }).get(star.key);
+  assert.equal(below.placement, 'below');
+  assert.ok(below.score.box.minY >= below.box.maxY + 3);
+  assertDisjoint([pill, below.box, below.score.box]);
+  const right = resolveStarLabels([star], { obstacles: [pill, callout] }).get(star.key);
+  assert.equal(right.placement, 'right');
+  assertDisjoint([pill, callout, right.box]);
+  const left = resolveStarLabels([star], { obstacles, focusedKey: star.key, scoreOf: () => '80 / 90' }).get(star.key);
+  assert.equal(left.placement, 'left');
+  assertDisjoint([...obstacles, left.box]);
+  assert.equal(left.score, undefined, 'the score would overlap the callout');
+
+  const dim = { ...star, group: { ...star.group, unlit: true } };
+  const dimTitle = resolveStarLabels([dim], { z: 1.5, obstacles, hoveredKey: dim.key }).get(dim.key);
+  assert.equal(dimTitle.placement, 'left');
+  assertDisjoint([...obstacles, dimTitle.box]);
+  const blocked = [{ minX: 200, maxX: 600, minY: 150, maxY: 450 }];
+  for (const target of [star, dim]) {
+    assert.equal(resolveStarLabels([target], { focusedKey: target.key, obstacles: blocked }).size, 0);
   }
+});
+
+test('[starfield] both lines of adjacent period callouts clear the outermost star ring, pills and siblings', () => {
+  const groups = Array.from({ length: 16 }, (_, i) => ({ key: `week-${i}`, challenge: { id: `week-${i}` } }));
+  const periods = groups.map(({ key }, i) => ({
+    slug: String(i), labelZh: `第 ${i} 期`, labelEn: `Weekly challenge ${i}`, challengeIds: [key],
+  }));
+  const layout = computeStarfieldLayout(groups, {
+    liveMemberships: { 'bohr-product': { periods } },
+    localize: (_, en) => en,
+  });
+  const [nb] = layout.nebulae;
+  assert.equal(nb.subClusters.length, periods.length);
+  assertDisjoint([nb.pill, ...nb.subClusters.map((sc) => sc.callout)]);
+  for (const sc of nb.subClusters) {
+    const top = Math.min(...sc.stars.map((star) => star.y));
+    assert.ok(sc.calloutY + 14 + 5 < top - 24, `${sc.id} metadata clears the enlarged ring`);
+    assert.ok(sc.callout.minY <= sc.calloutY - 12.5 && sc.callout.maxY >= sc.calloutY + 14);
+    assert.ok(sc.callout.maxX - sc.callout.minX >= estimateTextWidth(sc.calloutTitle, 12.5));
+    assert.match(sc.calloutTitle, /^Weekly challenge /);
+  }
+});
+
+test('[starfield] a crowded period layer preserves the running title and keeps callouts on canvas', () => {
+  const groups = Array.from({ length: 80 }, (_, i) => ({
+    key: `t${i}`, challenge: { id: `t${i}`, title: `图形星域挑战 ${i}` },
+    rows: i === 0 ? [{ state: 'running' }] : [],
+  }));
+  const periods = groups.map(({ key }, i) => ({ slug: String(i), labelZh: `第 ${i} 期 赛题专场`, challengeIds: [key] }));
+  const { nebulae: [nb], stars, worldW, worldH } = computeStarfieldLayout(groups, {
+    liveMemberships: { 'bohr-product': { periods } },
+  });
+  const obstacles = [nb.pill, ...nb.subClusters.map((sc) => sc.callout)];
+  assert.equal(obstacles.length, periods.length + 1);
+  assert.ok(obstacles.every((box) => box.minY >= 0 && box.minX >= 0 && box.maxX <= worldW && box.maxY <= worldH));
+  const titles = resolveStarLabels(stars, {
+    z: 1.05, camX: worldW / 2, camY: worldH / 2, worldW, worldH,
+    highDensityIds: new Set([nb.id]), obstacles,
+  });
+  assert.deepEqual([...titles.keys()], ['t0']);
+  assertDisjoint([...obstacles, titles.get('t0').box]);
+});
+
+test('[starfield] zoom eligibility respects exact boundaries, density, selection and priority', () => {
+  const stars = ['done', 'running', 'hover', 'focus', 'error', 'sparse', 'unlit'].map((key, i) => ({
+    key, x: 220 + i * 100, y: 300, status: key,
+    nebulae: [i < 5 ? 'dense' : 'small'], group: { challenge: { id: key }, unlit: key === 'unlit' },
+  }));
+  const labels = (z, activeNebulaId) => [...resolveStarLabels(stars, {
+    z, highDensityIds: new Set(['dense']), focusedKey: 'focus', hoveredKey: 'hover', activeNebulaId,
+  }).keys()].sort();
+  const priority = ['focus', 'hover', 'running'];
+  assert.deepEqual(labels(0.899, 'small'), priority);
+  assert.deepEqual(labels(0.90, 'dense'), [...priority, 'sparse']);
+  assert.deepEqual(labels(1.05, 'small'), [...priority, 'sparse', 'unlit']);
+  assert.deepEqual(labels(1.349, 'dense'), [...priority, 'sparse']);
+  assert.deepEqual(labels(1.35, 'dense'), stars.map((star) => star.key).sort());
+  assert.deepEqual([0.899, 0.90, 1.349, 1.35].map((z) => semanticZoomLevel(z, true)), [0, 1, 1, 2]);
+});
+
+test('[starfield] slider hands off from periods to dense titles without overlapping visible SVG labels', async (t) => {
+  const ids = Array.from({ length: 15 }, (_, i) => `weekly-${i}`);
+  const periods = [
+    { slug: '1', labelZh: '第一期', challengeIds: ids.slice(0, 13) },
+    { slug: '2', labelZh: '第二期', challengeIds: ids.slice(13) },
+  ];
+  const f = await submitFixture(t, {
+    account: null,
+    platformBase: railBase,
+    query: async ({ action }) => action === 'atlas_schedules'
+      ? { ok: true, memberships: { 'bohr-product': { periods } } }
+      : { ok: true },
+  });
+  f.find(f.renderElement(f.page), (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+  const view = f.component(f.renderElement(f.page), 'StarfieldView');
+  const workspaceTasks = ids.map((id, i) => ({
+    childId: id, state: i === 0 ? 'running' : 'ended', challenge: { id, title: `Task ${i}`, baseUrl: railBase },
+  }));
+  const mounted = renderWithEffects(f, view, (node) => f.renderElement(node, { workspaceTasks }));
+  t.after(() => mounted.unmount());
+  let tree = mounted.update();
+  await settle();
+  tree = mounted.update();
+  const zoom = (value) => {
+    f.find(tree, (n) => n.props?.className === 'pg-starfield-zoom-slider').props.onChange({ target: { value } });
+    tree = mounted.update();
+  };
+  const star = (i) => f.find(tree, (n) => n.props?.['data-challenge-id'] === ids[i]);
+  const titles = () => findAll(tree, (n) => n.props?.className?.includes('pg-star-label'));
+  const callouts = () => findAll(tree, (n) => n.props?.['data-subcluster-callout']);
+  const captions = () => findAll(tree, (n) => n.props?.['data-track-caption']);
+  const level = () => f.find(tree, (n) => n.props?.['data-starfield']).props['data-semantic-level'];
+  const assertClear = () => {
+    const pill = f.find(tree, (n) => n.props?.className === 'pg-nebula-pill-hit').props;
+    const boxes = [{
+      minX: Number(pill.x), maxX: Number(pill.x) + Number(pill.width),
+      minY: Number(pill.y), maxY: Number(pill.y) + Number(pill.height),
+    }];
+    for (const node of [...titles(), ...captions(), ...findAll(tree, (n) => n.props?.className?.includes('pg-star-sub'))]) {
+      const { x, y, fontSize = 10 } = node.props;
+      const half = estimateTextWidth(text(node), fontSize) / 2;
+      boxes.push({ minX: x - half, maxX: Number(x) + half, minY: y - fontSize, maxY: Number(y) + 4 });
+    }
+    for (const callout of callouts()) {
+      const [title, meta] = findAll(callout, (n) => n.type === 'text');
+      const { x, y } = title.props;
+      const half = Math.max(estimateTextWidth(text(title), 12.5), estimateTextWidth(text(meta), 10)) / 2;
+      boxes.push({ minX: x - half, maxX: Number(x) + half, minY: y - 14, maxY: Number(meta.props.y) + 5 });
+    }
+    assertDisjoint(boxes);
+  };
+
+  zoom(0.899);
+  assert.equal(level(), 0);
+  assert.equal(callouts().length, 0);
+  assert.deepEqual(titles().map(text), ['Task 0']);
+  assert.equal(findAll(tree, (n) => n.props?.['data-star']).length, ids.length);
+  assert.ok(f.find(star(1), (n) => n.type === 'circle' && n.props.fill === 'var(--pg-star-card-bg)' && Number(n.props.opacity) > 0));
+  star(13).props.onMouseEnter();
+  tree = mounted.update();
+  assert.deepEqual(titles().map(text), ['Task 0', 'Task 13']);
+  assert.ok(f.find(tree, (n) => n.props?.className === 'pg-star-hover-pill'));
+  star(13).props.onMouseLeave();
+  zoom(0.90);
+  assert.equal(level(), 1);
+  assert.equal(callouts().length, 2);
+  zoom(1.05);
+  f.find(tree, (n) => n.props?.['data-nebula'] === 'bohr-product').props.onClick();
+  tree = mounted.update();
+  assert.equal(callouts().length, 2);
+  assert.equal(captions().length, 0);
+  assert.deepEqual(titles().map(text), ['Task 0'], 'selecting a dense nebula does not reveal its titles');
+  star(13).props.onClick();
+  star(14).props.onMouseEnter();
+  tree = mounted.update();
+  assert.deepEqual(titles().map(text), ['Task 0', 'Task 13', 'Task 14']);
+  assertClear();
+
+  star(14).props.onMouseLeave();
+  zoom(1.32);
+  assert.equal(callouts().length, 2);
+  assert.ok(callouts().every((n) => Number(n.props.style.opacity) > 0 && Number(n.props.style.opacity) < 1));
+  assert.deepEqual(titles().map(text), ['Task 0', 'Task 13']);
+  callouts()[1].props.onMouseEnter();
+  zoom(1.35);
+  assert.equal(level(), 2);
+  assert.equal(callouts().length, 0);
+  zoom(1.38);
+  assert.ok(titles().some((n) => Number(n.props.style.opacity) > 0 && Number(n.props.style.opacity) < 1));
+  zoom(1.50);
+  assert.equal(callouts().length, 0);
+  assert.equal(captions().length, 2);
+  assert.ok(titles().length >= 8, 'ordinary dense challenge titles have space at L2');
+  assert.ok(titles().every((n) => Number(n.props.style.opacity) === 1));
+  assert.equal(Number(star(0).props.style.opacity), 1, 'a hidden period cannot keep sibling stars dimmed');
+  assert.ok(f.find(tree, (n) => n.props?.className === 'pg-starfield-breadcrumb'));
+  assertClear();
+  zoom(1.05);
+  assert.deepEqual(titles().map(text), ['Task 0', 'Task 13']);
+  assert.equal(callouts().length, 2);
+  assertClear();
 });
 
 test('[starfield] mergeStarfieldChallenges merges account-wide submissions with local workspace tasks and respects workspace-only scope', () => {
@@ -401,10 +611,409 @@ test('[starfield] SubmitPage mounts 参赛星海 as 3rd subview, loads atlas_sch
   assert.equal(challengeSelect.props.value, 'new-p5-xrd');
 });
 
-test('[A1] ControllerPanel -> PlaygroundWorkbench -> SubmitPage -> StarfieldView forwards 2-arg handoff and requestTask to ChallengeDetailDrawer', async (t) => {
+test('[starfield] quick search flies to lit and visible unlit stars from overview and a focused nebula', async (t) => {
+  const f = await starfieldFixture(t, {
+    attempts: [{
+      id: 7, challengeId: 'xrd-42', challengeTitle: 'Diffraction', challengeTitleZh: '衍射分析',
+      score: 72.25, scoringState: { scoreIsFinal: true },
+    }],
+    sota: { 'xrd-42': 91 },
+    periods: [{ slug: '3', labelZh: '第三期', challengeIds: ['xrd-42', 'cell-53'] }],
+    catalog: [
+      { id: 'cell-53', title: 'Battery', titleZh: '电池预测', tags: ['lithium', 'science'] },
+      { id: 'xrd-42', title: 'Diffraction', tags: ['crystal', 'science'], discipline: 'Physics' },
+      ...Array.from({ length: 9 }, (_, i) => ({ id: `more-${i}`, title: `Science ${i}` })),
+    ],
+  });
+  let tree = f.renderStarfield();
+  const update = () => { tree = f.renderStarfield(); };
+  const input = () => f.find(f.find(tree, (n) => n.props?.['data-starfield']), (n) => n.props?.role === 'combobox');
+  const results = () => findAll(tree, (n) => n.props?.role === 'option');
+  const rail = () => f.find(tree, (n) => n.props?.['data-rail-mode']);
+  const search = (value) => {
+    input().props.onChange({ target: { value } });
+    update();
+    return results().map((n) => f.find(n, (el) => el.props?.className === 'pg-star-search-title')).map(text);
+  };
+  const press = (key) => {
+    const event = { key, preventDefault: t.mock.fn(), stopPropagation: t.mock.fn() };
+    input().props.onKeyDown(event);
+    assert.equal(event.preventDefault.mock.callCount(), 1);
+    assert.equal(event.stopPropagation.mock.callCount(), 1);
+    update();
+  };
+  const zoom = () => Number.parseFloat(text(f.find(tree, (n) => n.props?.['data-zoom-readout'])));
+  const checkFocus = (id, title, mode) => {
+    assert.equal(rail().props['data-rail-mode'], mode);
+    assert.equal(text(f.find(rail(), (n) => n.props?.className === 'pg-sf-detail-title')), title);
+    const star = f.find(tree, (n) => n.props?.['data-star'] && (n.props['data-challenge-id'] ?? n.props['data-unlit']) === id);
+    assert.equal(star.props['aria-pressed'], true);
+    assert.equal(star.props['data-focused'], 'true');
+    const ring = f.find(star, (n) => n.props?.['data-sel-ring']);
+    const [x, y] = ring ? [Number(ring.props.cx), Number(ring.props.cy)]
+      : star.props.transform.slice('translate('.length, -1).split(' ').map(Number);
+    const svg = f.find(tree, (n) => n.props?.className === 'pg-star-svg');
+    const [left, top, width, height] = svg.props.viewBox.split(' ').map(Number);
+    assert.ok(Math.abs(left + width / 2 - x) < 0.15 && Math.abs(top + height / 2 - y) < 0.15, 'camera centers on the chosen star');
+    assert.ok(zoom() >= 1.45);
+    assert.equal(input().props['aria-expanded'], false);
+    assert.equal(input().props['aria-activedescendant'], undefined);
+    assert.equal(results().length, 0);
+  };
+
+  assert.equal(rail().props['data-rail-mode'], 'all');
+  assert.equal(input().props['aria-expanded'], false);
+  assert.equal(f.find(rail(), (n) => n.type === 'select'), undefined);
+  for (const keyword of ['衍射', '  DIFFraction ', 'xrd-42', 'crystal', 'physics']) {
+    assert.deepEqual(search(keyword), ['衍射分析'], keyword);
+  }
+  for (const keyword of ['电池', 'battery', 'cell-53', 'Lithium']) {
+    assert.deepEqual(search(keyword), ['电池预测'], keyword);
+  }
+  for (const keyword of ['第三期', 'Period 3']) assert.deepEqual(search(keyword), ['衍射分析', '电池预测']);
+  for (const keyword of ['玻尔AI', 'Bohrium AI', 'science']) {
+    const titles = search(keyword);
+    assert.equal(titles.length, 8);
+    assert.deepEqual(titles.slice(0, 2), ['衍射分析', '电池预测']);
+  }
+  assert.match(text(results()[0]), /玻尔AI产品周赛 · 第三期/);
+  assert.match(text(results()[0]), /72\.25 \/ 91/);
+  assert.match(text(results()[1]), /未做/);
+  assert.equal(input().props['aria-controls'], f.find(tree, (n) => n.props?.role === 'listbox').props.id);
+  press('ArrowUp');
+  assert.equal(input().props['aria-activedescendant'], results()[7].props.id);
+  press('ArrowDown');
+  assert.equal(results()[0].props['aria-selected'], true);
+  press('Escape');
+  assert.equal(input().props.value, '');
+  assert.equal(results().length, 0);
+  assert.deepEqual(search('no such star'), []);
+  assert.match(text(tree), /没有匹配的赛题/);
+  search('衍射');
+  input().props.onKeyDown({ key: 'Enter', nativeEvent: { isComposing: true } });
+  update();
+  assert.equal(rail().props['data-rail-mode'], 'all');
+
+  let frame;
+  const previous = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (callback) => { frame = callback; return 1; };
+  t.after(() => {
+    if (previous) globalThis.requestAnimationFrame = previous;
+    else delete globalThis.requestAnimationFrame;
+  });
+  t.mock.method(performance, 'now', () => 1000);
+  const initialZoom = zoom();
+  press('Enter');
+  assert.equal(zoom(), initialZoom);
+  frame(1100);
+  update();
+  assert.ok(zoom() > initialZoom && zoom() < 1.45, 'camera animates through intermediate zoom levels');
+  frame(1500);
+  update();
+  checkFocus('xrd-42', '衍射分析', 'star');
+  assert.equal(input().props.value, '衍射');
+  f.btn(tree, '×').props.onClick();
+  update();
+  assert.equal(input().props.value, '');
+  assert.equal(rail().props['data-rail-mode'], 'star');
+
+  globalThis.window.matchMedia = () => ({ matches: true });
+  f.find(tree, (n) => n.props?.['data-nebula'] === 'bohr-product').props.onClick();
+  update();
+  assert.equal(rail().props['data-rail-mode'], 'nebula');
+  search('period 3');
+  press('ArrowDown');
+  assert.equal(results()[1].props['aria-selected'], true);
+  press('Enter');
+  checkFocus('cell-53', '电池预测', 'unlit');
+  f.find(rail(), (n) => n.props?.['data-action'] === 'rail-back').props.onClick();
+  update();
+  assert.equal(rail().props['data-rail-mode'], 'nebula');
+  search('crystal');
+  results()[0].props.onClick();
+  update();
+  checkFocus('xrd-42', '衍射分析', 'star');
+  search('lithium');
+  results()[0].props.onClick();
+  update();
+  checkFocus('cell-53', '电池预测', 'unlit');
+  f.btn(tree, '未做暗星').props.onClick();
+  update();
+  assert.deepEqual(search('battery'), []);
+  assert.deepEqual(search('science'), ['衍射分析']);
+});
+
+test('[starfield] rail sorts lit challenges by recency, best score, signed SOTA gap and submissions in both scopes', async (t) => {
+  const attempts = [
+    ['b', 55, '2026-12-02T01:00:00Z'],
+    ['a', 70, '2026-11-01T01:00:00Z'],
+    ['d', undefined, 'invalid'],
+    ['f', 10, undefined, 'Alpha'],
+    ['e', 90, undefined, 'Zulu'],
+    ['b', 70, '2026-12-01T01:00:00Z'],
+    ['a', 5, '2026-12-10T01:00:00Z'],
+    ['c', 0, '2026-12-04T01:00:00Z'],
+  ].map(([challengeId, score, createdAt, challengeTitle], i) => ({
+    id: i + 1, challengeId, challengeTitle, score, createdAt, scoringState: { scoreIsFinal: score !== undefined },
+  }));
+  const f = await starfieldFixture(t, {
+    attempts,
+    workspaceTasks: [
+      { challenge: { id: 'd', tags: ['pending'] }, attemptCount: 4 },
+      { challenge: { id: 'b' }, attemptCount: 3 },
+    ],
+    sota: { a: 90, b: 60, c: 100, d: 200, f: 0 },
+    periods: [{ slug: '4', labelZh: '第四期', challengeIds: ['a', 'b', 'u'] }],
+    catalog: [{ id: 'u', title: 'Unlit' }],
+  });
+  let tree = f.renderStarfield();
+  const rail = () => f.find(tree, (n) => n.props?.['data-rail-mode']);
+  const sort = () => f.find(rail(), (n) => n.props?.className === 'pg-sf-sort-select');
+  const search = () => f.find(rail(), (n) => n.type === 'input');
+  const rows = () => findAll(rail(), (n) => n.props?.['data-challenge-id']).map((n) => n.props['data-challenge-id']);
+  const change = (control, value) => {
+    control.props.onChange({ target: { value } });
+    tree = f.renderStarfield();
+  };
+  assert.equal(rail().props['data-rail-mode'], 'all');
+  assert.equal(sort().props.value, 'recent');
+  assert.equal(sort().props['aria-label'], '赛题排序');
+  assert.deepEqual(findAll(sort(), (n) => n.type === 'option').map(text), ['最近提交', '得分高→低', '得分低→高', '离榜首最远', '提交最多']);
+  const recent = ['a', 'c', 'b', 'd', 'f', 'e'];
+  assert.deepEqual(rows(), recent, 'latest non-first attempt wins, missing times fall back to counts and titles');
+  for (const [mode, expected] of [
+    ['score-desc', ['e', 'a', 'b', 'f', 'c', 'd']],
+    ['score-asc', ['c', 'f', 'a', 'b', 'e', 'd']],
+    ['gap-desc', ['c', 'a', 'b', 'f', 'd', 'e']],
+    ['subs-desc', ['d', 'b', 'a', 'c', 'e', 'f']],
+    ['recent', recent],
+  ]) {
+    change(sort(), mode);
+    assert.deepEqual(rows(), expected, mode);
+    assert.ok(f.find(rail(), (n) => n.props?.['data-unlit'] === 'u'));
+  }
+  change(search(), 'pending');
+  assert.deepEqual(rows(), ['d']);
+  change(sort(), 'subs-desc');
+  assert.deepEqual(rows(), ['d']);
+  change(search(), '');
+  f.find(tree, (n) => n.props?.['data-nebula'] === 'bohr-product').props.onClick();
+  tree = f.renderStarfield();
+  assert.equal(rail().props['data-rail-mode'], 'nebula');
+  assert.equal(search(), undefined);
+  assert.equal(sort().props.value, 'subs-desc', 'sorting stays available with just two lit stars');
+  assert.deepEqual(rows(), ['b', 'a']);
+  change(sort(), 'gap-desc');
+  assert.deepEqual(rows(), ['a', 'b']);
+  f.find(rail(), (n) => n.props?.['data-challenge-id'] === 'a').props.onClick();
+  tree = f.renderStarfield();
+  assert.equal(sort(), undefined);
+});
+
+test('[starfield] period filter, text search and sort work together in a dense nebula', async (t) => {
+  const ids = Array.from({ length: HIGH_DENSITY_THRESHOLD }, (_, i) => `item-${i}`);
+  const f = await starfieldFixture(t, {
+    attempts: ids.map((challengeId, i) => ({
+      id: i + 1, challengeId, challengeTitle: i % 2 === 0 ? 'Even' : 'Odd', score: i, scoringState: { scoreIsFinal: true },
+    })),
+    periods: [
+      { slug: '1', labelZh: '第一期', challengeIds: ids.slice(0, 5) },
+      { slug: '2', labelZh: '第二期', challengeIds: ids.slice(5) },
+    ],
+    catalog: [{ id: 'hidden', title: 'Hidden preview' }],
+  });
+  let tree = f.renderStarfield();
+  f.find(tree, (n) => n.props?.['data-nebula'] === 'bohr-product').props.onClick();
+  tree = f.renderStarfield();
+  const control = (className) => f.find(tree, (n) => n.props?.className === className);
+  const period = control('pg-sf-period-select');
+  const first = f.find(period, (n) => n.type === 'option' && text(n) === '第一期');
+  period.props.onChange({ target: { value: first.props.value } });
+  control('pg-sf-search-input').props.onChange({ target: { value: 'even' } });
+  control('pg-sf-sort-select').props.onChange({ target: { value: 'score-desc' } });
+  f.find(tree, (n) => n.props?.role === 'combobox').props.onChange({ target: { value: 'Hidden preview' } });
+  tree = f.renderStarfield();
+  assert.deepEqual(findAll(tree, (n) => n.props?.className === 'pg-sf-row').map((n) => n.props['data-challenge-id']),
+    ['item-4', 'item-2', 'item-0']);
+  assert.equal(f.find(tree, (n) => n.props?.role === 'option'), undefined, 'dense layouts suppress unlit catalog entries');
+});
+
+test('[starfield] zero-input quick suggestions group recent and farthest-from-top lit stars with scope, keyboard and dismissal support', async (t) => {
+  const docListeners = new Map();
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    visibilityState: 'visible',
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) { docListeners.get(type)?.delete(fn); },
+  };
+  t.after(() => {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+  });
+
+  const attempts = [
+    ['r1', '最近一', 80, '2026-12-25T10:00:00Z'],
+    ['r2', '最近二', 75, '2026-12-24T10:00:00Z'],
+    ['r3', '最近三', 70, '2026-12-23T10:00:00Z'],
+    ['r4', '最近四', 65, '2026-12-22T10:00:00Z'],
+    ['r5', '最近五', 60, '2026-12-21T10:00:00Z'],
+    ['g1', '可冲刺一', 50, '2026-12-10T10:00:00Z'],
+    ['g2', '可冲刺二', 45, '2026-12-09T10:00:00Z'],
+    ['g3', '已领先', 95, '2026-12-08T10:00:00Z'],
+    ['g4', '可冲刺四', 70, '2026-12-07T10:00:00Z'],
+    ['g0', '外部高差', 30, '2026-12-06T10:00:00Z'],
+  ].map(([challengeId, challengeTitleZh, score, createdAt], i) => ({
+    id: i + 1, challengeId, challengeTitleZh, score, createdAt, scoringState: { scoreIsFinal: true },
+  }));
+  const f = await starfieldFixture(t, {
+    attempts,
+    sota: { r1: 99, r2: 95, r3: 90, r4: 85, r5: 80, g1: 80, g2: 90, g3: 90, g4: 85, g0: 90 },
+    periods: [{ slug: '3', labelZh: '第三期', challengeIds: ['r1', 'r2', 'r3', 'r4', 'r5', 'g1', 'g2', 'g3', 'g4', 'unlit-9'] }],
+    catalog: [{ id: 'unlit-9', title: 'Unlit Nine', titleZh: '未做九' }],
+  });
+  globalThis.window.matchMedia = () => ({ matches: true });
+  let tree = f.renderStarfield();
+  const update = () => { tree = f.renderStarfield(); };
+  const input = () => f.find(f.find(tree, (n) => n.props?.['data-starfield']), (n) => n.props?.role === 'combobox');
+  const groups = () => findAll(tree, (n) => n.props?.['data-suggestion-group']);
+  const options = () => findAll(tree, (n) => n.props?.role === 'option');
+  const rail = () => f.find(tree, (n) => n.props?.['data-rail-mode']);
+  const zoom = () => Number.parseFloat(text(f.find(tree, (n) => n.props?.['data-zoom-readout'])));
+  const press = (key) => {
+    const event = { key, preventDefault: t.mock.fn(), stopPropagation: t.mock.fn() };
+    input().props.onKeyDown(event);
+    assert.equal(event.preventDefault.mock.callCount(), 1);
+    assert.equal(event.stopPropagation.mock.callCount(), 1);
+    update();
+  };
+
+  assert.equal(input().props['aria-expanded'], false);
+  assert.equal(options().length, 0);
+
+  // Focusing empty input opens both Recent (5) and Farthest from top (3, deduplicated, positive gap only).
+  input().props.onFocus();
+  update();
+  assert.equal(input().props['aria-expanded'], true);
+  assert.equal(f.find(tree, (n) => n.props?.role === 'listbox').props['aria-label'], '快速跳转建议');
+  assert.deepEqual(groups().map((g) => g.props['data-suggestion-group']), ['recent', 'farthest']);
+  assert.match(text(groups()[0]), /最近做过/);
+  assert.match(text(groups()[1]), /离榜首最远/);
+  assert.deepEqual(
+    findAll(groups()[0], (n) => n.props?.role === 'option').map((n) => n.props['data-challenge-id']),
+    ['r1', 'r2', 'r3', 'r4', 'r5'],
+  );
+  assert.deepEqual(
+    findAll(groups()[1], (n) => n.props?.role === 'option').map((n) => n.props['data-challenge-id']),
+    ['g0', 'g2', 'g1'],
+  );
+  assert.deepEqual(
+    findAll(groups()[1], (n) => n.props?.['data-gap'] === 'true').map(text),
+    ['差 60', '差 45', '差 30'],
+  );
+
+  // Keyboard navigation crosses seamlessly from group 1 into group 2 and flies to the chosen star on Enter.
+  for (let i = 0; i < 5; i += 1) press('ArrowDown');
+  assert.equal(options()[5].props['data-challenge-id'], 'g0');
+  assert.equal(options()[5].props['aria-selected'], true);
+  assert.equal(input().props['aria-activedescendant'], options()[5].props.id);
+  press('Enter');
+  assert.equal(input().props['aria-expanded'], false);
+  assert.equal(rail().props['data-rail-mode'], 'star');
+  assert.equal(text(f.find(rail(), (n) => n.props?.className === 'pg-sf-detail-title')), '外部高差');
+  assert.ok(zoom() >= 1.45);
+
+  // Inside an active nebula, quick suggestions scope to that nebula only (g0 outside nebula drops, g4 enters).
+  f.find(tree, (n) => n.props?.['data-nebula'] === 'bohr-product').props.onClick();
+  update();
+  assert.equal(rail().props['data-rail-mode'], 'nebula');
+  input().props.onClick();
+  update();
+  assert.deepEqual(
+    findAll(groups()[1], (n) => n.props?.role === 'option').map((n) => n.props['data-challenge-id']),
+    ['g2', 'g1', 'g4'],
+  );
+
+  // Mouse click selects and closes cleanly.
+  options()[5].props.onClick();
+  update();
+  assert.equal(input().props['aria-expanded'], false);
+  assert.equal(rail().props['data-rail-mode'], 'star');
+  assert.equal(text(f.find(rail(), (n) => n.props?.className === 'pg-sf-detail-title')), '可冲刺二');
+
+  // Escape, blur, and outside pointerdown all dismiss the empty-query dropdown cleanly.
+  input().props.onFocus();
+  update();
+  assert.equal(input().props['aria-expanded'], true);
+  press('Escape');
+  assert.equal(input().props['aria-expanded'], false);
+
+  input().props.onClick();
+  update();
+  assert.equal(input().props['aria-expanded'], true);
+  input().props.onBlur();
+  update();
+  assert.equal(input().props['aria-expanded'], false);
+
+  input().props.onFocus();
+  update();
+  assert.equal(input().props['aria-expanded'], true);
+  for (const fn of [...(docListeners.get('pointerdown') ?? [])]) fn({ target: {} });
+  update();
+  assert.equal(input().props['aria-expanded'], false);
+
+  // When only <=5 lit stars exist (nothing outside Group 1), the empty Farthest section is omitted.
+  const compact = await starfieldFixture(t, {
+    attempts: [
+      { id: 1, challengeId: 'only-1', challengeTitleZh: '唯一题', score: 40, createdAt: '2026-12-20T00:00:00Z', scoringState: { scoreIsFinal: true } },
+    ],
+    sota: { 'only-1': 90 },
+  });
+  let compactTree = compact.renderStarfield();
+  compact.find(compactTree, (n) => n.props?.role === 'combobox').props.onFocus();
+  compactTree = compact.renderStarfield();
+  assert.deepEqual(
+    findAll(compactTree, (n) => n.props?.['data-suggestion-group']).map((g) => g.props['data-suggestion-group']),
+    ['recent'],
+  );
+});
+
+test('[css] focus-ring rules avoid double rings and ancestor specificity overrides', () => {
+  assert.match(starfieldCss, /\.pg-star-search-field:focus-within\{[^}]*border-color:var\(--pg-accent\)/);
+  assert.match(
+    starfieldCss,
+    /\.pg-starfield-page \.pg-star-search-field input:focus,\.pg-starfield-page \.pg-star-search-field input:focus-visible\{outline:none;box-shadow:none\}/,
+  );
+  assert.match(starfieldCss, /\.pg-starfield-rail \.pg-sf-search-bar :is\(input,select\):focus-visible\{outline:2px solid var\(--pg-accent\);outline-offset:1px\}/);
+  assert.match(challengeDetailCss, /\.pg-detail-more-menu \.pg-detail-more-item:focus-visible\{outline:2px solid var\(--pg-accent\);outline-offset:-2px\}/);
+  assert.equal(collaborationMapCss.match(/\.pg-collaboration-telemetry:focus-visible/g)?.length, 1);
+  assert.doesNotMatch(controllerPanelCss, /\.pg-controller-inspector :is\(h2,summary\):focus-visible/);
+  assert.match(controllerPanelCss, /\.pg-controller-inspector h2:focus-visible/);
+});
+
+test('[starfield] lit stars prefill the native controller draft and unlit stars keep direct handoff and standalone tasks', async (t) => {
   const dispatchCalls = [];
   const requestedTasks = [];
+  const drafts = [];
+  const opened = [];
+  const binding = { sessionId: 'ctrl-star', ctx: {} };
+  let focused = 0;
+  const attempts = [
+    { id: 701, challengeId: 'star-ch-1', challengeTitle: 'Star Challenge', baseUrl: railBase,
+      score: 85, scoringState: { scoreIsFinal: true }, createdAt: '2026-12-20T08:00:00Z' },
+    { id: 703, challengeId: 'star-ch-1', challengeTitle: 'Star Challenge', baseUrl: railBase,
+      score: 0, scoringState: { scoreIsFinal: true }, createdAt: '2026-12-21T08:00:00Z' },
+  ];
   const f = await clientFixture(t, {
+    sessions: { binding: (id) => id === binding.sessionId ? binding : undefined,
+      list: { getSnapshot: () => ({ byId: { 'ctrl-star': { retainedBy: { mainView: 1 } } } }) } },
+    get: () => ({ input: {
+      for: () => ({ state: { getSnapshot: () => ({ phase: 'plain', draft: 'My notes', occurrences: [], attachmentIds: [] }) },
+        focus: () => { focused++; } }),
+      requestDraftInitialization(target, options) { drafts.push([target, options]); return 'applied'; },
+    } }),
     connection: {
       rpc: {
         call: async (_route, method, { args: { input } }) => {
@@ -412,15 +1021,19 @@ test('[A1] ControllerPanel -> PlaygroundWorkbench -> SubmitPage -> StarfieldView
             dispatchCalls.push(input);
             return { ok: true, value: { kind: 'accepted', sessionId: input.sessionId } };
           }
-          if (input?.action === 'challenge') return { ok: true, value: { id: 'star-ch-1', title: 'Star Challenge', content: 'Body', contentGated: false } };
-          if (input?.action === 'atlas_schedules') return { ok: true, value: { ok: true, memberships: {} } };
+          if (input?.action === 'challenge') return { ok: true, value: { ok: true, id: input.challengeId, title: 'Star Challenge', content: 'Body', contentGated: false } };
+          if (input?.action === 'atlas_schedules') return { ok: true, value: { ok: true, memberships: {
+            'bohr-product': { competitionId: 'bohr-product', periods: [{ slug: '2026-12', challengeIds: ['star-ch-1', 'unlit-1'] }] },
+          } } };
+          if (input?.action === 'catalog') return { ok: true, value: { ok: true, currentPeriodIds: ['star-ch-1', 'unlit-1'],
+            challenges: { total: 2, items: [{ id: 'unlit-1', title: 'Unlit Star' }] } } };
           if (input?.action === 'my_attempts') return {
             ok: true,
             value: {
               ok: true,
               baseUrl: railBase,
-              items: [{ id: 701, challengeId: 'star-ch-1', challengeTitle: 'Star Challenge', baseUrl: railBase, score: 85, scoringState: { scoreIsFinal: true } }],
-              attemptEvidence: [{ id: 701, challengeId: 'star-ch-1', challengeTitle: 'Star Challenge', baseUrl: railBase, score: 85, scoringState: { scoreIsFinal: true } }],
+              items: attempts,
+              attemptEvidence: attempts,
             },
           };
           if (input?.action === 'challenge_leaderboard') return { ok: true, value: { ok: true, sota: { score: 95 } } };
@@ -433,18 +1046,20 @@ test('[A1] ControllerPanel -> PlaygroundWorkbench -> SubmitPage -> StarfieldView
   const library = f.registrations.get('playground.library');
   const baseInjected = main.definition.inject();
   let libraryProps;
+  let sessionProps;
   const controllerProps = {
     ...baseInjected,
-    controllerSelection: { view: 'submissions', workspaceId: 'ws-star', sessionId: 'ctrl-star' },
+    controllerSelection: Object.assign(baseInjected.controllerSelection, { view: 'submissions', workspaceId: 'ws-star', sessionId: 'ctrl-star' }),
     useControllerTarget: (fn) => fn(null),
     useWorkspaces: (fn) => fn({ phase: 'ready', items: [{ workspaceId: 'ws-star', title: 'Star WS', path: '/ws/star', sessionIds: ['ctrl-star'] }], archivedSessionIds: [] }),
     useSessions: (fn) => fn({ ids: ['ctrl-star'], byId: { 'ctrl-star': { id: 'ctrl-star', workspaceId: 'ws-star', blank: false } }, projectionsBySession: {} }),
     inspectController: async () => ({ kind: 'existing', sessionId: 'ctrl-star', archived: false, blank: false, controllers: [{ sessionId: 'ctrl-star', index: 1, archived: false, blank: false }] }),
-    openControllerChat: async () => {},
+    openControllerChat: async (id) => { opened.push(id); },
     controllerTasks: async () => ({ kind: 'ready', rows: [] }),
     requestTask: (req) => requestedTasks.push(req),
     renderSlot: (name, data) => {
       if (name === 'playground.library' && data.section === 'submissions') libraryProps = data;
+      if (name === 'playground.controller.session') sessionProps = data;
       return null;
     },
   };
@@ -469,18 +1084,19 @@ test('[A1] ControllerPanel -> PlaygroundWorkbench -> SubmitPage -> StarfieldView
   assert.equal(wbTree.props.handoff, libraryProps.handoff, 'PlaygroundWorkbench forwards handoff to SubmitPage');
   assert.equal(wbTree.props.requestTask, libraryProps.requestTask, 'PlaygroundWorkbench forwards requestTask to SubmitPage');
 
-  // Verify 2-arg handoff.start({ id, title }, { direct: true }) triggers direct dispatch without treating options as notice
   const mounted = renderWithEffects(f, wbTree, (node) =>
-    f.expand(f.render(node.type, { ...node.props, active: true }), ['StarfieldView'], 'drawer-starfield'));
+    f.expand(f.render(node.type, { ...node.props, active: true }), ['StarfieldView', 'StarfieldInspectorRail'], 'drawer-starfield'));
   t.after(() => mounted.unmount());
   let page = mounted.update();
   f.find(page, (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
   mounted.update();
   await settle();
+  mounted.update();
+  await settle();
   page = mounted.update();
-  const rail = f.find(page, (n) => n.type?.name === 'StarfieldInspectorRail');
+  const statement = () => f.find(mounted.update(), (n) => n.type === 'button' && text(n) === '查看题面');
   const openDrawer = () => {
-    rail.props.onOpenStatement({ id: 'star-ch-1', title: 'Star Challenge' });
+    statement().props.onClick();
     const drawer = f.find(mounted.update(), (n) => n.type?.name === 'ChallengeDetailDrawer');
     return f.expand(drawer, ['ChallengeDetailDrawer', 'DispatchChallengeButton'], 'star-drawer');
   };
@@ -488,11 +1104,45 @@ test('[A1] ControllerPanel -> PlaygroundWorkbench -> SubmitPage -> StarfieldView
     f.find(openDrawer(), (n) => n.props?.className === 'pg-button pg-detail-more-trigger').props.onClick();
     return f.find(openDrawer(), (n) => n.props?.role === 'menuitem' && text(n).includes(label));
   };
-  const primary = f.find(openDrawer(), (n) => n.type === 'button' && n.props?.className?.includes('pg-primary'));
-  await primary.props.onClick();
-  await settle();
+  const primary = () => f.find(openDrawer(), (n) => n.type === 'button' && n.props?.className?.includes('pg-primary'));
+  f.find(page, (n) => n.props?.['data-challenge-id'] === 'star-ch-1').props.onClick();
+  const revisit = primary();
+  assert.match(text(revisit), /继续交给主控.*预填/);
+  assert.match(revisit.props.title, /不会自动发送.*Star WS/s);
+  opened.length = 0;
+  await revisit.props.onClick();
+  root = f.render(main.Component, controllerProps);
+  assert.equal(f.find(root, (n) => n.type?.name === 'ControllerHandoffDialog'), undefined);
+  assert.deepEqual(opened, ['ctrl-star']);
+  assert.equal(baseInjected.controllerSelection.view, 'controller');
+  const content = f.registrations.get('playground.controller.content');
+  await f.mount({ type: content.Component, props: { ...sessionProps, ...content.definition.inject('ctrl-star'),
+    sessionId: 'ctrl-star', phase: 'active', renderFactorySlot: () => null } });
+  assert.equal(drafts.length, 1);
+  const [[target, { prompt, whenDraftExists }]] = drafts;
+  assert.equal(target, binding);
+  assert.equal(whenDraftExists, 'append');
+  assert.equal(focused, 1);
+  assert.match(prompt, /Star Challenge.*star-ch-1.*最佳得分 85.*SOTA 95.*提交 2 次.*最近提交 #703/s);
+  assert.deepEqual(dispatchCalls, []);
+  assert.deepEqual(requestedTasks, []);
+  f.render(main.Component, controllerProps);
+  assert.equal(sessionProps.pendingDraft, null);
+
+  menuItem('在其他工作区预填').props.onClick();
+  root = f.render(main.Component, controllerProps);
+  const picker = f.find(root, (n) => n.type?.name === 'ControllerHandoffDialog');
+  assert.equal(picker.props.state.context.revisit.latestAttemptId, 703);
+  picker.props.close();
+
+  f.find(page, (n) => n.props?.['data-unlit'] === 'unlit-1').props.onClick();
+  await f.find(mounted.update(), (n) => n.type === 'button' && text(n).includes('交给主控点亮')).props.onClick();
   assert.equal(dispatchCalls.length, 1);
-  assert.equal(dispatchCalls[0].challengeId, 'star-ch-1');
+  const unlit = primary();
+  assert.equal(text(unlit), '交给 Star WS 主控');
+  await unlit.props.onClick();
+  assert.deepEqual(dispatchCalls.map((call) => call.challengeId), ['unlit-1', 'unlit-1']);
+  assert.equal(drafts.length, 1);
   assert.equal(dispatchCalls[0].workspaceId, 'ws-star');
   assert.equal(dispatchCalls[0].notice, undefined, '2nd arg options must never be misinterpreted as a notice');
 
@@ -501,11 +1151,45 @@ test('[A1] ControllerPanel -> PlaygroundWorkbench -> SubmitPage -> StarfieldView
   root = f.render(main.Component, controllerProps);
   const dialog = f.find(root, (n) => n.type?.name === 'ControllerHandoffDialog');
   assert.ok(dialog, '{ openDialog: true } opens ControllerHandoffDialog');
-  assert.equal(dialog.props.state.challenge.id, 'star-ch-1');
+  assert.equal(dialog.props.state.challenge.id, 'unlit-1');
+  assert.equal(dialog.props.state.context.revisit, undefined);
 
   // Verify requestTask works end-to-end
   menuItem('新建独立对话').props.onClick();
-  assert.deepEqual(requestedTasks, [{ id: 'star-ch-1', title: 'Star Challenge', mode: 'participate' }]);
+  assert.deepEqual(requestedTasks, [{ id: 'unlit-1', title: 'Unlit Star', mode: 'participate' }]);
+});
+
+test('[starfield] a workspace task alone opens an English revisit drawer without claiming submission history', async (t) => {
+  focusDom(t);
+  const challenge = { id: 'local-only', title: 'Optics', titleZh: '光学', baseUrl: railBase };
+  const f = await submitFixture(t, {
+    account: null, platformBase: railBase,
+    browser: { localStorage: { getItem: (key) => key.endsWith('ui-language') ? 'en' : null } },
+    query: async ({ action }) => action === 'challenge'
+      ? { ...challenge, ok: true, contentGated: false, attempts: 120 }
+      : { ok: true, memberships: {} },
+  });
+  const requests = [];
+  const workspaceTasks = [{ childId: 'worker', challenge, state: 'running' }];
+  const mounted = renderWithEffects(f, f.page, (node) => f.expand(f.renderElement(node, {
+    workspaceTasks, handoff: { start: (payload) => requests.push(payload) },
+  }), ['StarfieldView', 'StarfieldInspectorRail']));
+  t.after(() => mounted.unmount());
+  f.find(mounted.update(), (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+  mounted.update();
+  await settle();
+  f.find(mounted.update(), (n) => n.props?.['data-challenge-id'] === challenge.id).props.onClick();
+  f.find(mounted.update(), (n) => n.props?.['data-action'] === 'open-statement').props.onClick();
+  const drawer = f.component(mounted.update(), 'ChallengeDetailDrawer');
+  const button = f.renderElement(f.component(await f.mount(drawer), 'DispatchChallengeButton'));
+  assert.equal(text(button), 'Continue in controller (prefill)');
+  assert.match(button.props.title, /without sending/);
+  assert.doesNotMatch(button.props.title, /[\u4e00-\u9fff]/);
+  assert.equal(button.props['aria-haspopup'], 'dialog');
+  button.props.onClick();
+  assert.deepEqual(requests, [{ id: challenge.id, title: 'Optics', revisit: {
+    localTaskCount: 1, bestScore: undefined, sota: undefined, submissionCount: undefined, latestAttemptId: undefined,
+  } }]);
 });
 
 test('[A6][B4][B5][B6] Starfield defaults rail width to 340px, resets selection/drawer on authScope change, revalidates expired SOTA per-challenge, and cleans drag state on blur/deactivate', async (t) => {
@@ -735,4 +1419,53 @@ test('[B4] continuously active Starfield refreshes expired SOTA scores automatic
   await advance(5);
   assert.equal(sotaCalls, 6, 'total failure schedules a five-minute retry');
   assert.equal(otherCalls, 6);
+});
+
+test('[starfield] Starfield views preserve significant precision for tiny fractional scores', async (t) => {
+  const f = await starfieldFixture(t, {
+    attempts: [
+      {
+        id: 901,
+        challengeId: 'tiny-frac-ch',
+        challengeTitle: 'Tiny Metric Challenge',
+        challengeTitleZh: '极小分值赛题',
+        score: 0.003,
+        scoringState: { scoreIsFinal: true },
+        createdAt: '2026-12-24T08:00:00Z',
+      },
+      {
+        id: 902,
+        challengeId: 'unit-frac-ch',
+        challengeTitle: 'Unit Metric Challenge',
+        challengeTitleZh: '小数分值赛题',
+        score: 0.85,
+        scoringState: { scoreIsFinal: true },
+        createdAt: '2026-12-23T08:00:00Z',
+      },
+    ],
+    sota: { 'tiny-frac-ch': 0.00425, 'unit-frac-ch': 0.87 },
+    periods: [{ slug: '1', labelZh: '第一期', challengeIds: ['tiny-frac-ch', 'unit-frac-ch'] }],
+  });
+  let tree = f.renderStarfield();
+  const listRow = f.find(tree, (n) => n.props?.['data-challenge-id'] === 'tiny-frac-ch' && n.props?.className === 'pg-sf-row');
+  assert.ok(listRow, 'renders rail list row for tiny-score challenge');
+  assert.match(text(listRow), /0\.003\s+\/\s+0\.00425/, 'list row preserves fractional precision instead of 0 / 0');
+  const barFill = f.find(listRow, (n) => n.props?.className === 'pg-sf-bar-fill');
+  assert.equal(barFill?.props?.style?.width, '71%');
+
+  const unitRow = f.find(tree, (n) => n.props?.['data-challenge-id'] === 'unit-frac-ch' && n.props?.className === 'pg-sf-row');
+  assert.match(text(unitRow), /0\.85\s+\/\s+0\.87/, 'sub-unit SOTA keeps two decimals instead of rounding 0.87 to 0.9');
+
+  const starGroup = f.find(tree, (n) => n.props?.['data-challenge-id'] === 'tiny-frac-ch' && n.props?.className === 'pg-star-group');
+  assert.match(starGroup?.props?.['aria-label'] ?? '', /0\.003 \/ 0\.00425/, 'canvas star label preserves fractional precision');
+
+  // Open detail card and check big score + SOTA gap + chart SOTA label + attempt row
+  listRow.props.onClick();
+  tree = f.renderStarfield();
+  const detailCard = f.find(tree, (n) => n.props?.className === 'pg-sf-detail-card');
+  assert.match(text(detailCard), /0\.003\s+\/\s+0\.00425/);
+  assert.match(text(detailCard), /0\.00125/);
+  assert.match(text(detailCard), /SOTA 0\.00425/);
+  const attemptRow = f.find(tree, (n) => n.props?.['data-attempt-id'] === '901');
+  assert.match(text(attemptRow), /0\.003/);
 });

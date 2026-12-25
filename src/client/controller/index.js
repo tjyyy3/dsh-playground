@@ -15,7 +15,7 @@ import { SettingsPage } from '../settings/page.js';
 import { ReleaseStatusPanel, ReleaseIndicator, ReleaseUpgradeNotice } from '../settings/releases.js';
 import { controllerMessage } from './messages.js';
 import { codexCss, ExternalCodexChats } from './codex-chats.js';
-import { ControllerHandoffDialog, noticeHandoffCopy } from './handoff.js';
+import { ControllerHandoffDialog, noticeHandoffCopy, revisitPrompt } from './handoff.js';
 import { ControllerStarterScope, resolveControllerStarterContext } from './starters.js';
 import { CompetitionNotices, CompetitionNoticeSetting, useCompetitionNoticeReader, useNoticeEnabled } from './competition-notices.js';
 import { controllerPanelCss } from './styles.js';
@@ -115,7 +115,7 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
     role: 'status',
     'data-revealed': revealedPending ? 'true' : undefined,
   },
-    h('strong', null, msg('分析指令已就绪', 'Analysis prompt ready')),
+    h('strong', null, pendingDraft.kind === 'revisit' ? msg('赛题提示词已就绪', 'Challenge prompt ready') : msg('分析指令已就绪', 'Analysis prompt ready')),
     h('span', { title: pendingDraft.prompt }, revealedPending
       ? pendingDraft.prompt
       : msg('输入框暂不可自动预填，可复制后粘贴发送给主控。', 'Could not prefill the composer. Copy and paste the prompt to the controller.')),
@@ -216,7 +216,7 @@ function ControllerPanel(props) {
   }, [hasWorkspaceWork, inspection, workspaceId]);
   const [dismissedDelegationNotices, setDismissedDelegationNotices] = React.useState(() => props.controllerSelection.dismissedDelegationNotices ?? []);
   const homeView = view === 'home';
-  const [homeSections, refreshHome, refreshingHome, homeRefreshDisabled] = useHomeSections(workbenchActive && homeView ? props.query : null);
+  const [homeSections, refreshHome, refreshingHome, homeRefreshDisabled, homeRevision] = useHomeSections(workbenchActive && homeView ? props.query : null);
   const homeRefreshLabelId = React.useId();
   const setView = (next, { followValidation = true } = {}) => {
     autoLandingRef.current.pending = false;
@@ -777,13 +777,16 @@ function ControllerPanel(props) {
       ...(dispatchState.coordination && { coordination: dispatchState.coordination, workspaceId, showDialog: true }) });
     setRetry(retry + 1);
   };
-  const openAfterDispatch = async (state) => {
+  const openHandoffChat = async (state) => {
     try {
       await openControllerChat(state.sessionId);
       selectController(state.sessionId);
       const challenge = { ...state.challenge, baseUrl: webRootOf(state.context?.webBase || configuredBase) };
       setStageSelection({ sessionId: state.sessionId, view: 'chat', challenge });
       setSelectedTask('');
+      if (state.context?.revisit) {
+        queueControllerDraft(state.sessionId, revisitPrompt(challenge, state.context.revisit), 'revisit');
+      }
       if (state.linked) {
         const value = await controllerChallengeTasks?.({ workspaceId: state.workspaceId, sessionId: state.sessionId, challengeId: state.challenge.id }).catch(() => undefined);
         if (value?.kind !== 'ready' || value.missingLinkedChildren || !value.linkedChildIds?.length || !state.childIds.every((id) => value.linkedChildIds.includes(id))) {
@@ -805,19 +808,22 @@ function ControllerPanel(props) {
       setDispatchState({ ...state, phase: 'accepted' });
     }
   };
-  const retryOpenAfterDispatch = async (state) => {
+  const retryOpenHandoff = async (state) => {
     if (dispatchControls.busy) return;
     dispatchControls.busy = true;
-    setDispatchState({ ...state, phase: 'opening' });
-    try { await openAfterDispatch(state); }
+    setDispatchState({ ...state, phase: 'opening', showDialog: true });
+    try { await openHandoffChat(state); }
     finally { dispatchControls.busy = false; }
   };
-  const sendChallenge = async (state, target, initialize = false) => {
+  const runHandoff = async (state, target, initialize = false) => {
     if (busy || dispatchControls.busy || !selectedWorkspace || target.workspaceId !== workspaceId) return;
     dispatchControls.busy = true;
     const initializing = initialize || state.initialize === true;
-    let attempt = { ...state, ...target, initialize: initializing, requestId: state.requestId || crypto.randomUUID(),
-      phase: initializing && !state.prepared ? 'initializing' : 'sending' };
+    const revisit = state.context?.revisit;
+    const phase = revisit ? 'opening' : 'sending';
+    let attempt = { ...state, ...target, initialize: initializing,
+      ...(!revisit && { requestId: state.requestId || crypto.randomUUID() }),
+      phase: initializing && !state.prepared ? 'initializing' : phase };
     setDispatchState(attempt);
     try {
       if (initializing && !state.prepared) {
@@ -827,9 +833,13 @@ function ControllerPanel(props) {
           setDispatchState({ ...attempt, phase: 'error', code: opened.code, message: opened.reason });
           return;
         }
-        attempt = { ...attempt, sessionId: opened.sessionId, prepared: true };
-        setInspection({ kind: 'incomplete', sessionId: opened.sessionId, codex: inspection?.codex });
-        setDispatchState({ ...attempt, phase: 'sending' });
+        attempt = { ...attempt, sessionId: opened.sessionId, prepared: true, phase };
+        setInspection({ kind: revisit ? 'existing' : 'incomplete', sessionId: opened.sessionId, codex: inspection?.codex });
+        setDispatchState(attempt);
+      }
+      if (revisit) {
+        await openHandoffChat(attempt);
+        return;
       }
       const notice = state.coordination?.notice;
       const result = await dispatchChallenge({ workspaceId: attempt.workspaceId, sessionId: attempt.sessionId,
@@ -837,7 +847,7 @@ function ControllerPanel(props) {
         ...(initializing && { initialize: true }),
         ...(notice && { notice: { scope: notice.scope, key: notice.key } }) });
       if ((result.kind === 'accepted' || result.kind === 'linked') && result.sessionId === attempt.sessionId) {
-        await openAfterDispatch({ ...attempt, linked: result.kind === 'linked', childIds: result.childIds, noticeKey: result.noticeKey });
+        await openHandoffChat({ ...attempt, linked: result.kind === 'linked', childIds: result.childIds, noticeKey: result.noticeKey });
       } else {
         setDispatchState({
           ...attempt,
@@ -857,26 +867,28 @@ function ControllerPanel(props) {
       dispatchControls.busy = false;
     }
   };
-  const startHandoff = (challenge, coordination, context, options = {}) => {
+  const startHandoff = ({ revisit, ...challenge }, coordination, context, options = {}) => {
     if (busy || dispatchControls.busy) return;
+    if (revisit || options.revisit) context = { ...context, revisit: revisit ?? options.revisit };
     if (coordination) {
       setDispatchState({ phase: 'guide', challenge, context, coordination, workspaceId: '', showDialog: true });
       return;
     }
-    if (dispatchState?.phase === 'accepted' && dispatchState.challenge.id === challenge.id && dispatchState.workspaceId === workspaceId) return retryOpenAfterDispatch(dispatchState);
-    if (options?.direct && directHandoffTarget && !options.openDialog) {
-      const sameError = dispatchState?.phase === 'error' && dispatchState.challenge.id === challenge.id && dispatchState.workspaceId === directHandoffTarget.workspaceId;
-      if (sameError) {
+    const sameTarget = dispatchState?.challenge.id === challenge.id && dispatchState.workspaceId === workspaceId
+      && Boolean(dispatchState.context?.revisit) === Boolean(context?.revisit);
+    if (sameTarget && dispatchState.phase === 'accepted') return retryOpenHandoff(dispatchState);
+    const retry = sameTarget && dispatchState.phase === 'error';
+    if ((options.direct || context?.revisit) && directHandoffTarget && !options.openDialog) {
+      if (retry) {
         setDispatchState({ ...dispatchState, showDialog: true });
         return;
       }
-      return sendChallenge(
-        { phase: 'sending', challenge, context, showDialog: false },
+      return runHandoff(
+        { challenge, context, showDialog: false },
         { workspaceId: directHandoffTarget.workspaceId, sessionId: directHandoffTarget.sessionId },
         false,
       );
     }
-    const retry = dispatchState?.phase === 'error' && dispatchState.challenge.id === challenge.id && dispatchState.workspaceId === workspaceId;
     if (!retry) setDispatchState({ phase: 'guide', challenge, context, showDialog: true });
     else if (!dispatchState.showDialog) setDispatchState({ ...dispatchState, showDialog: true });
   };
@@ -905,7 +917,7 @@ function ControllerPanel(props) {
     selectWorkspace(id);
   };
   const handoffBusy = ['sending', 'initializing', 'opening'].includes(dispatchState?.phase);
-  const showHandoffDialog = dispatchState && (dispatchState.phase !== 'sending' || dispatchState.showDialog);
+  const showHandoffDialog = dispatchState && (!handoffBusy || dispatchState.showDialog);
   let handoffMessage;
   let handoffAction;
   if (showHandoffDialog) {
@@ -913,9 +925,10 @@ function ControllerPanel(props) {
       handoffMessage = dispatchState.phase === 'initializing' ? msg('正在初始化主控对话…', 'Setting up controller chat…')
         : dispatchState.phase === 'sending' ? msg('正在交给主控…', 'Handing off to the controller…') : msg('正在打开主控对话…', 'Opening controller chat…');
     } else if (dispatchState.phase === 'accepted') {
-      handoffMessage = dispatchState.linked ? msg('此题已有主控任务，暂时无法打开对话。', 'This challenge already has controller work. Its chat could not be opened.')
+      handoffMessage = dispatchState.context?.revisit ? msg('无法打开主控对话，尚未预填。请重试。', 'Could not open the controller chat to prefill the prompt. Try again.')
+        : dispatchState.linked ? msg('此题已有主控任务，暂时无法打开对话。', 'This challenge already has controller work. Its chat could not be opened.')
         : msg('主控已接收请求，无法打开对话。', 'The controller received the request, but its chat could not be opened.');
-      if (dispatchState.workspaceId === workspaceId) handoffAction = { label: msg('打开主控对话', 'Open controller chat'), run: () => retryOpenAfterDispatch(dispatchState) };
+      if (dispatchState.workspaceId === workspaceId) handoffAction = { label: msg('打开主控对话', 'Open controller chat'), run: () => retryOpenHandoff(dispatchState) };
     } else if (!handoffWorkspace) {
       handoffMessage = workspaces.state === 'error' ? msg('无法读取 DSH 工作区，请重启 DSH 后重试。', 'Could not load DSH workspaces. Restart DSH and try again.')
         : workspaces.phase !== 'ready' ? msg('正在读取 DSH 工作区…', 'Loading DSH workspaces…')
@@ -936,14 +949,17 @@ function ControllerPanel(props) {
       const state = dispatchState.workspaceId && dispatchState.workspaceId !== workspaceId
         ? { challenge: dispatchState.challenge, context: dispatchState.context } : dispatchState;
       const sessionId = state.sessionId || selectedController || inspection.sessionId;
-      const copy = state.coordination ? noticeHandoffCopy(inspection, handoffWorkspace, state.coordination.notice) : {
+      const copy = state.context?.revisit ? {
+        label: selectedController ? msg('预填主控输入框', 'Prefill controller composer') : inspection.kind === 'incomplete' ? msg('初始化并预填', 'Initialize and prefill') : msg('创建主控并预填', 'Create controller and prefill'),
+        message: msg('打开主控对话后，请补充本轮目标再发送。', 'Add your goal for this round before sending the draft in the controller chat.'),
+      } : state.coordination ? noticeHandoffCopy(inspection, handoffWorkspace, state.coordination.notice) : {
         label: selectedController ? msg('确认交给主控', 'Confirm handoff') : inspection.kind === 'incomplete' ? msg('初始化并交接', 'Initialize and hand off') : msg('创建主控并交接', 'Create controller and hand off'),
         message: canInitialize ? msg('确认后，DSH 会直接把赛题交给所选工作区的主控，并完成初始化。', 'After confirmation, DSH will hand the challenge directly to the selected workspace controller and finish setting it up.')
           : msg(`工作区「${handoffWorkspace.title || workspaceId}」的主控 ${selectedController} 将协调此题。交接后可在主控对话中查看派发进度。`,
             `Controller ${selectedController} in workspace “${handoffWorkspace.title || workspaceId}” will coordinate this challenge. Follow its progress in the controller chat.`),
       };
       handoffMessage = dispatchState.phase === 'error' && state === dispatchState ? controllerMessage(dispatchState.message) : copy.message;
-      handoffAction = { label: copy.label, handoff: true, initializes: !selectedController, run: () => sendChallenge({ ...state, showDialog: true }, { workspaceId, sessionId }, !selectedController) };
+      handoffAction = { label: copy.label, handoff: true, initializes: !selectedController, run: () => runHandoff({ ...state, showDialog: true }, { workspaceId, sessionId }, !selectedController) };
     } else {
       handoffMessage = error || msg('正在核对工作区的主控对话…', 'Checking the workspace controller chat…');
       if (error) handoffAction = { label: msg('重新核对', 'Check again'), run: () => setRetry(retry + 1) };
@@ -1151,18 +1167,22 @@ function ControllerPanel(props) {
     selectTab('controller');
   };
   const PENDING_DRAFT_TTL_MS = 5 * 60_000;
-  const analyzeScoreInController = (prompt) => {
-    if (typeof prompt !== 'string' || !prompt.trim()) return;
+  const queueControllerDraft = (controllerId, prompt, kind) => {
     setPendingDraft({
       id: ++pendingDraftSeq.current,
       workspaceId,
-      controllerId: expectedId || '',
+      controllerId,
       account: taskAccount,
       platformBase: configuredBase,
       createdAt: Date.now(),
-      prompt: prompt.trim(),
+      prompt,
+      kind,
       fallback: false,
     });
+  };
+  const analyzeScoreInController = (prompt) => {
+    if (typeof prompt !== 'string' || !prompt.trim()) return;
+    queueControllerDraft(expectedId || '', prompt.trim(), 'analysis');
     setControllerStage('chat');
     setSelectedTask('');
     selectTab('controller');
@@ -1506,11 +1526,11 @@ function ControllerPanel(props) {
           h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, 'aria-hidden': true }, h('rect', { x: 3, y: 4, width: 18, height: 16, rx: 2 }), h('path', { d: 'M15 4v16' }))) : null)),
     h(ReleaseUpgradeNotice, { checks: props.releaseChecks }),
     h('div', { className: 'pg-controller-body', ref: (node) => { pane.body = node; } },
-      homeView ? h(HomePanel, { active: workbenchActive && homeView, sections: homeSections, renderFactorySlot, query: props.query, authStatus, account: accountId, workspace: selectedWorkspace,
-        inspection, controllerId: homeController, taskRows, controllerRows: progressRows, taskSessions: homeTaskSessions, webBase: configuredBase,
+      homeView ? h(HomePanel, { active: workbenchActive && homeView, sections: homeSections, revision: homeRevision, renderFactorySlot, query: props.query, authStatus, account: accountId, workspace: selectedWorkspace,
+        inspection, controllerId: homeController, taskRows: workspaceTasks, controllerRows: progressRows, taskSessions: homeTaskSessions, webBase: configuredBase,
         requestTask: props.requestTask,
         handoff: directHandoff,
-        actions: { browse, controller: showController, submissions: () => selectTab('submissions'),
+        actions: { browse, controller: showController, submissions: () => selectTab('submissions'), authoring: () => selectTab('author'),
           settings: openSettings, versions: showVersion, recheck: () => setRetry(retry + 1),
           focusWorkspace: () => workspacePicker.current?.focus() } }) : null,
        h('main', { className: 'pg-controller-chat', style: { display: view === 'controller' ? 'flex' : 'none' } },
@@ -1570,7 +1590,7 @@ function ControllerPanel(props) {
         controllerSelection: props.controllerSelection,
         handoff: directHandoff,
         requestTask: props.requestTask,
-        onHandoffChallenge: (challenge) => startHandoff(challenge, undefined, { webBase: configuredBase }),
+        onHandoffChallenge: (challenge) => directHandoff.start(challenge, { direct: true }),
         onOpenController: showController,
         onBrowseCatalog: browse } : { handoff, catalogDestination, controllerRows: progressRows }) })) : null),
       authoringView ? h(AuthoringPanel, { key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace), configuredBase]),

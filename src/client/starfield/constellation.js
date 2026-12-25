@@ -1,4 +1,4 @@
-import { HIGH_DENSITY_THRESHOLD, clamp, hashString } from './geometry.js';
+import { HIGH_DENSITY_THRESHOLD, hashString } from './geometry.js';
 
 // Vertices are ordered so the first five form a connected skeleton.
 // Subsequent points complete the figure, then add neighboring stars.
@@ -88,10 +88,10 @@ function mstThreads(prefix, members) {
 
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
 
-function periodLabelPair(period) {
+export function periodLabelPair(period) {
   const zh = period?.labelZh || String(period?.slug || '');
   const en = period?.labelEn
-    || (/^\d+$/.test(String(period?.slug || '')) ? `Period ${period.slug}` : zh);
+    || (/^\d+$/.test(String(period?.slug || '')) ? `Period ${period.slug}` : period?.slug || zh);
   return [zh, en];
 }
 
@@ -261,7 +261,7 @@ export function buildHighDensitySubClusters(nb, groupByKey, membership, fallback
   return { subClusters: finalized, starMetaByKey };
 }
 
-export function buildNebulaConnections(nb, members, starByKey, worldW, worldH) {
+export function buildNebulaConnections(nb, members, starByKey, localize) {
   let threads = nb.shape.tier === 4
     ? mstThreads(nb.id, members)
     : nb.shape.edges.map(([a, b], i) => ({
@@ -283,9 +283,6 @@ export function buildNebulaConnections(nb, members, starByKey, worldW, worldH) {
       const maxY = Math.max(...ys);
       const x = xs.reduce((sum, v) => sum + v, 0) / scStars.length;
       const y = ys.reduce((sum, v) => sum + v, 0) / scStars.length;
-      const [cdx, cdy] = sc.calloutDir ?? [0, -1];
-      const calloutX = clamp(x + cdx * 12, 110, worldW - 110);
-      const calloutY = clamp(cdy < 0 ? minY - 24 : maxY + 28, 56, worldH - 36);
       const tracks = sc.tracks.map((tr) => {
         const trStars = tr.memberKeys.map((k) => starByKey.get(k)).filter(Boolean);
         const trXs = trStars.map((s) => s.x);
@@ -305,11 +302,15 @@ export function buildNebulaConnections(nb, members, starByKey, worldW, worldH) {
           stars: trStars,
           cx,
           cy,
+          captionText: `${localize(...tr.labelPair)} · ${trStars.length}`,
           captionX: cx,
-          captionY: Math.max(46, trMinY - 22),
+          captionY: trMinY - 22,
           edges,
         };
       });
+      const metaPair = sc.multiTrack
+        ? [`${sc.litCount}/${sc.total} 题 · ${sc.tracks.length} 赛道`, `${sc.litCount}/${sc.total} · ${sc.tracks.length} tracks`]
+        : [`${sc.litCount}/${sc.total} 题`, `${sc.litCount}/${sc.total}`];
       return {
         ...sc,
         stars: scStars,
@@ -317,8 +318,8 @@ export function buildNebulaConnections(nb, members, starByKey, worldW, worldH) {
         x,
         y,
         bounds: { minX, maxX, minY, maxY },
-        calloutX,
-        calloutY,
+        calloutTitle: localize(...sc.labelPair),
+        calloutMeta: localize(...metaPair),
         tracks,
       };
     });

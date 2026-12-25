@@ -77,7 +77,9 @@ test('CatalogPanel shows skeleton cards on cross-competition cold switch, dimmed
 test('CatalogPanel bucket cache is bounded to 24 LRU entries and clears across account or platform changes', async (t) => {
   const pending = [];
   const f = await clientFixture(t, {
-    connection: { rpc: { call: (_route, _endpoint, payload) => new Promise((resolve) => pending.push({ input: payload.args.input, resolve })) } },
+    connection: { rpc: { call: (_route, _endpoint, payload) => payload.args.input?.action === 'my_attempts_summary'
+      ? Promise.resolve({ ok: true, value: { byId: {} } })
+      : new Promise((resolve) => pending.push({ input: payload.args.input, resolve })) } },
   });
   const baseProps = f.workbench('A').catalog;
   let currentProps = { ...baseProps.props, account: 'acct-a', webBase: 'https://prod.example' };
@@ -179,7 +181,9 @@ test('CatalogPanel bucket cache is bounded to 24 LRU entries and clears across a
   // Account switch whose new-account catalog load FAILS must clear old-account cards instead of leaving them under the error
   const failPending = [];
   const fFail = await clientFixture(t, {
-    connection: { rpc: { call: (_route, _endpoint, payload) => new Promise((resolve) => failPending.push({ input: payload.args.input, resolve })) } },
+    connection: { rpc: { call: (_route, _endpoint, payload) => payload.args.input?.action === 'my_attempts_summary'
+      ? Promise.resolve({ ok: true, value: { byId: {} } })
+      : new Promise((resolve) => failPending.push({ input: payload.args.input, resolve })) } },
   });
   const failBase = fFail.workbench('A').catalog;
   let failProps = { ...failBase.props, account: 'acct-old', webBase: 'https://prod.example' };
@@ -202,7 +206,9 @@ test('CatalogPanel isolates unknown-platform entries and reloads on external pla
   // 1. Unknown-platform entry must never match a newly resolved platform, and resolving '' -> known triggers reload
   const unknownPending = [];
   const f1 = await clientFixture(t, {
-    connection: { rpc: { call: (_route, _endpoint, payload) => new Promise((resolve) => unknownPending.push({ input: payload.args.input, resolve })) } },
+    connection: { rpc: { call: (_route, _endpoint, payload) => payload.args.input?.action === 'my_attempts_summary'
+      ? Promise.resolve({ ok: true, value: { byId: {} } })
+      : new Promise((resolve) => unknownPending.push({ input: payload.args.input, resolve })) } },
   });
   const base1 = f1.workbench('A').catalog;
   let props1 = { ...base1.props, account: 'acct-u', webBase: '' };
@@ -232,7 +238,9 @@ test('CatalogPanel isolates unknown-platform entries and reloads on external pla
   const ownPending = [];
   let reportedBase = '';
   const f2 = await clientFixture(t, {
-    connection: { rpc: { call: (_route, _endpoint, payload) => new Promise((resolve) => ownPending.push({ input: payload.args.input, resolve })) } },
+    connection: { rpc: { call: (_route, _endpoint, payload) => payload.args.input?.action === 'my_attempts_summary'
+      ? Promise.resolve({ ok: true, value: { byId: {} } })
+      : new Promise((resolve) => ownPending.push({ input: payload.args.input, resolve })) } },
   });
   const base2 = f2.workbench('A').catalog;
   let props2 = { ...base2.props, account: 'acct-own', webBase: '', onWebBase: (base) => { reportedBase = base; } };

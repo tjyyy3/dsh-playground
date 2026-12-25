@@ -7,7 +7,8 @@ import { locales } from '../shared/locale.js';
 import { challengeLifecycleState } from '../../../lib/task/evidence.js';
 import { ChallengeDetailDrawer, DispatchChallengeButton } from './detail.js';
 import { challengeLifecycleNotice } from './lifecycle.js';
-import { challengeProgress, progressSummary, samePlatform } from './progress.js';
+import { DeadlineRail, challengeTarget, scheduleTarget } from './deadlines.js';
+import { challengeProgress, progressSummary, revisitFromProgress } from './progress.js';
 import { useChallengeDetailProgress } from './detail-progress.js';
 import { catalogCss } from './styles.js';
 
@@ -210,7 +211,8 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
   const [detail, setDetail] = React.useState(null);
   const [catalogHistory, setCatalogHistory] = React.useState(null);
   // Give each opening its own identity, including consecutive openings of the same card.
-  const openDetail = (item) => setDetail({ ...item });
+  // A drawer opened from a deadline chip returns focus to that chip; one opened from a card to the card's button.
+  const openDetail = (item, trigger) => { latest.railTrigger = trigger ?? null; setDetail({ ...item }); };
   // null waits for an applied Other key; '' is a query for all disciplines.
   const discipline = disciplineChoice === OTHER_DISCIPLINE ? appliedOther : disciplineChoice;
   const otherPending = discipline === null;
@@ -466,20 +468,13 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
   const candidates = savedOnly ? savedChallenges : loaded;
   const challenges = openOnly ? candidates.filter((item) => item.status === 'open' && challengeLifecycleState(item) === 'open') : candidates;
   const total = exactList?.total;
-  const tracked = new Set(taskSessions.flatMap((session) => {
-    const state = session.projectionValues?.playgroundTask;
-    return state?.task && (state.receipt?.attemptId || state.attemptIds?.length)
-      && samePlatform(state.task.baseUrl, webBase) ? [String(state.task.challengeId)] : [];
-  }));
-  // One snapshot per loaded catalog result, shared by its tracked cards.
-  const trackedIds = JSON.stringify(exactLoaded.map(({ id }) => String(id)).filter((id) => tracked.has(id)));
   const signedIn = account != null && account !== '';
   React.useEffect(() => {
     if (!signedIn) {
       setCatalogHistory(null);
       return;
     }
-    if (!active || !webBase || trackedIds === '[]') return;
+    if (!active || !webBase) return;
     const abort = new AbortController();
     const read = async () => {
       const result = await Promise.resolve().then(() => query({ action: 'my_attempts_summary' }, abort.signal)).catch(() => undefined);
@@ -487,7 +482,7 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
     };
     void read();
     return () => abort.abort();
-  }, [active, account, webBase, query, exactList, trackedIds]);
+  }, [active, account, webBase, query]);
   const detailProgress = useChallengeDetailProgress({ detail, active, account, webBase, query, controllerRows, taskSessions });
   const matchesAccount = (snapshot) => snapshot && snapshot.account === account && snapshot.webBase === webBase && snapshot.query === query;
   const historyById = matchesAccount(catalogHistory) ? catalogHistory.byId : undefined;
@@ -505,6 +500,36 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
   const choosePeriod = (value) => {
     if (value === period) return;
     setPeriod(value); setGroup(''); load({ period: value, group: '' });
+  };
+  // 全部赛题 lists what ends or starts soon: the competitions and periods of the loaded schedule, and the deadlines
+  // of the loaded cards. Both are ordered by time and each entry shows its own countdown; a competition view
+  // already has its countdown in the info row.
+  const railNow = Date.now();
+  const deadlineEvents = [];
+  if (!season && !savedOnly) {
+    for (const item of competitions) {
+      const value = competitionValue(item);
+      const entries = competitionPeriods(item).map((entry) => ({ label: [competitionName(item), periodName(entry)].join(' · '), period: entry.slug, ...entry }));
+      for (const entry of entries.length ? entries : [{ label: competitionName(item), period: '', ...item }]) {
+        const target = scheduleTarget(entry, { now: railNow });
+        // The target's own `value` is the countdown; what the chip opens travels apart in `open`.
+        if (target) deadlineEvents.push({ ...target, open: { value, period: entry.period }, key: `${value}:${entry.period}`, label: entry.label });
+      }
+    }
+    deadlineEvents.sort((a, b) => a.at - b.at);
+  }
+  const deadlineChallenges = [];
+  if (!season && !savedOnly && !isPlaceholderData && !showSkeleton) {
+    for (const item of challenges) {
+      const target = challengeTarget(item, { now: railNow });
+      if (target) deadlineChallenges.push({ item, ...target });
+    }
+    deadlineChallenges.sort((a, b) => a.at - b.at);
+  }
+  // The chip that opened a competition view leaves the panel with it, so focus moves to the count line or heading.
+  const openDeadlineEvent = ({ value, period: nextPeriod }) => {
+    latest.refocus = [];
+    setSeason(value); setPeriod(nextPeriod); setGroup(''); load({ season: value, period: nextPeriod, group: '' });
   };
   // Fixed ids of the shown list that the Host could not read; the info row says the list is incomplete.
   const missing = !isPlaceholderData && exactList ? (exactList.missing || 0) : 0;
@@ -703,6 +728,7 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
       ) : null,
       !savedOnly && exactList && !isPlaceholderData && !showSkeleton && exactLoaded.length > 0 && !challenges.length ? h('p', { className: 'pg-note' }, `${msg('已加载的赛题中没有开放的题。', 'No open challenges among those loaded. ')}${canLoadMore ? msg('可以点“加载更多”继续查找。', 'Select “Load more” to keep looking.') : ''}`) : null,
       otherPending ? h('p', { className: 'pg-note pg-catalog-hint' }, msg('输入学科后按回车筛选', 'Enter a discipline and press Enter to filter')) : null,
+      h(DeadlineRail, { events: deadlineEvents, challenges: deadlineChallenges, onOpenEvent: openDeadlineEvent, onOpenChallenge: openDetail }),
       h('div', { className: 'pg-catalog-stats' },
         countLine ? h('p', { className: 'pg-note pg-catalog-count', tabIndex: -1, ref: (node) => { latest.count = node; } }, countLine) : null,
         h('span', { className: 'pg-catalog-stats-line', 'aria-hidden': true }),
@@ -726,7 +752,11 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
         }, challenges.map((item) => {
         const title = msg(item.titleZh || item.title, item.title || item.titleZh) || item.id;
         const id = String(item.id);
-        const progressLines = progressSummary(progressFor(item, tracked.has(id) ? historyById?.[id] : undefined), msg);
+        const history = historyById?.[id];
+        const progress = progressFor(item, history);
+        const progressLines = progressSummary(progress, msg);
+        const revisit = revisitFromProgress(progress, history, account, id);
+        const cardTarget = revisit ? { ...item, revisit } : item;
         const itemGroup = groupFor(item);
         const lifecycle = challengeLifecycleNotice(item, contestContext);
         const status = lifecycle && !lifecycle.keepOriginalBadge ? lifecycle.pillLabel : (item.status && (locales[currentLanguage()].states[item.status] || item.status));
@@ -734,7 +764,7 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
         const difficulty = Number.isFinite(item.difficulty) ? item.difficulty : undefined;
         const attempts = Number.isFinite(item.attempts) ? item.attempts : undefined;
         return h('article', { className: 'pg-card pg-challenge', key: item.id,
-          onClick: isPlaceholderData ? undefined : (event) => { if (!event.target.closest('button, a[href]') && !window.getSelection?.()?.toString()) openDetail(item); } },
+          onClick: isPlaceholderData ? undefined : (event) => { if (!event.target.closest('button, a[href]') && !window.getSelection?.()?.toString()) openDetail(cardTarget); } },
           h('div', { className: 'pg-head pg-challenge-head' },
             h('span', { className: 'pg-challenge-id' }, isPlaceholderData ? String(item.id) : (openWebButton(item.webUrl, title, { label: String(item.id) }) || item.id)),
             status ? h('span', { className: 'pg-badge', 'data-tone': badgeTone }, status) : null,
@@ -749,9 +779,9 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
           progressLines.length ? h('div', { className: 'pg-challenge-progress-group' },
             progressLines.map(({ text, tone }) => h('p', { key: tone, className: 'pg-challenge-progress', 'data-tone': tone }, text))) : null,
           h('div', { className: 'pg-actions' },
-            h('button', { type: 'button', className: 'pg-button pg-challenge-detail', disabled: isPlaceholderData, tabIndex: isPlaceholderData ? -1 : undefined, 'aria-haspopup': 'dialog', 'aria-label': msg(`查看详情：${title}`, `View details: ${title}`), onClick: isPlaceholderData ? undefined : () => openDetail(item),
+            h('button', { type: 'button', className: 'pg-button pg-challenge-detail', disabled: isPlaceholderData, tabIndex: isPlaceholderData ? -1 : undefined, 'aria-haspopup': 'dialog', 'aria-label': msg(`查看详情：${title}`, `View details: ${title}`), onClick: isPlaceholderData ? undefined : () => openDetail(cardTarget),
               ref: (node) => { if (node) latest.details.set(String(item.id), node); else latest.details.delete(String(item.id)); } }, msg('查看详情', 'View details')),
-            !isPlaceholderData && handoff ? h(DispatchChallengeButton, { challenge: item, handoff: catalogHandoff }) : null));
+            !isPlaceholderData && handoff ? h(DispatchChallengeButton, { challenge: cardTarget, handoff: catalogHandoff }) : null));
       })),
       // aria-disabled, not disabled, while a read runs: a disabled button would drop keyboard focus. loadMore
       // itself ignores a press while any read is running.
@@ -761,8 +791,7 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
     detail ? h(ChallengeDetailDrawer, { key: String(detail.id), challenge: detail, renderFactorySlot, query, handoff: catalogHandoff, requestTask, competition: infoName, group: groupFor(detail),
       contestStatus: contestContext?.contestStatus, contestEndAt: contestContext?.contestEndAt,
       progress: detailProgress, account, baseUrl: webBase, close: () => setDetail(null),
-      focusFallback: () => [latest.details.get(String(detail.id)), latest.heading] }) : null);
+      focusFallback: () => [latest.railTrigger, latest.details.get(String(detail.id)), latest.heading] }) : null);
 }
 
 export { CatalogPanel, competitionName, competitionStatusText, competitionValue, periodName, startingPeriod };
-
