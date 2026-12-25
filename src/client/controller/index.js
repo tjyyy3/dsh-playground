@@ -216,7 +216,7 @@ function ControllerPanel(props) {
   }, [hasWorkspaceWork, inspection, workspaceId]);
   const [dismissedDelegationNotices, setDismissedDelegationNotices] = React.useState(() => props.controllerSelection.dismissedDelegationNotices ?? []);
   const homeView = view === 'home';
-  const [homeSections, refreshHome, refreshingHome, homeRefreshDisabled] = useHomeSections(workbenchActive && homeView ? props.query : null);
+  const [homeSections, refreshHome, refreshingHome, homeRefreshDisabled, homeRevision] = useHomeSections(workbenchActive && homeView ? props.query : null);
   const homeRefreshLabelId = React.useId();
   const setView = (next, { followValidation = true } = {}) => {
     autoLandingRef.current.pending = false;
@@ -1524,11 +1524,11 @@ function ControllerPanel(props) {
           h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, 'aria-hidden': true }, h('rect', { x: 3, y: 4, width: 18, height: 16, rx: 2 }), h('path', { d: 'M15 4v16' }))) : null)),
     h(ReleaseUpgradeNotice, { checks: props.releaseChecks }),
     h('div', { className: 'pg-controller-body', ref: (node) => { pane.body = node; } },
-      homeView ? h(HomePanel, { active: workbenchActive && homeView, sections: homeSections, renderFactorySlot, query: props.query, authStatus, account: accountId, workspace: selectedWorkspace,
-        inspection, controllerId: homeController, taskRows, controllerRows: progressRows, taskSessions: homeTaskSessions, webBase: configuredBase,
+      homeView ? h(HomePanel, { active: workbenchActive && homeView, sections: homeSections, revision: homeRevision, renderFactorySlot, query: props.query, authStatus, account: accountId, workspace: selectedWorkspace,
+        inspection, controllerId: homeController, taskRows: workspaceTasks, controllerRows: progressRows, taskSessions: homeTaskSessions, webBase: configuredBase,
         requestTask: props.requestTask,
         handoff: directHandoff,
-        actions: { browse, controller: showController, submissions: () => selectTab('submissions'),
+        actions: { browse, controller: showController, submissions: () => selectTab('submissions'), authoring: () => selectTab('author'),
           settings: openSettings, versions: showVersion, recheck: () => setRetry(retry + 1),
           focusWorkspace: () => workspacePicker.current?.focus() } }) : null,
        h('main', { className: 'pg-controller-chat', style: { display: view === 'controller' ? 'flex' : 'none' } },
