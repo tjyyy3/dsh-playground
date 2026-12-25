@@ -19,8 +19,7 @@ function statusDotTone(tone) {
 export function OfficialProgressChart({ attempts, sota, scoreMax }) {
   usePluginLanguage();
   const frontier = computeProgressFrontier(attempts, { sota, scoreMax, width: 292, height: 124 });
-  const sotaLabel = Number.isFinite(sota)
-    ? `SOTA ${Math.abs(sota) < 0.01 ? Number(sota.toPrecision(3)) : formatNum(sota, 3)}` : null;
+  const sotaLabel = Number.isFinite(sota) ? `SOTA ${formatNum(sota, 3)}` : null;
   if (!frontier.points.length) {
     return h('div', { className: 'pg-sf-chart-box' },
       h('div', { className: 'pg-sf-chart-head' },

@@ -20,6 +20,14 @@ export function starSearchText(star, extra = []) {
 
 export function formatScore(value, digits = 2) {
   if (!Number.isFinite(value)) return '—';
-  const fixed = Number(value).toFixed(digits);
-  return digits > 0 ? fixed.replace(/\.?0+$/, '') : fixed;
+  const num = Number(value);
+  if (num === 0) return '0';
+  const abs = Math.abs(num);
+  const effectiveDigits = abs < 1 ? Math.max(digits, 2) : digits;
+  const threshold = effectiveDigits > 0 ? 10 ** -effectiveDigits : 1;
+  if (abs < Math.max(0.01, threshold)) {
+    return String(Number(num.toPrecision(3)));
+  }
+  const fixed = num.toFixed(effectiveDigits);
+  return effectiveDigits > 0 ? fixed.replace(/\.?0+$/, '') : fixed;
 }

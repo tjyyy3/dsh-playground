@@ -1122,3 +1122,52 @@ test('[B4] continuously active Starfield refreshes expired SOTA scores automatic
   assert.equal(sotaCalls, 6, 'total failure schedules a five-minute retry');
   assert.equal(otherCalls, 6);
 });
+
+test('[starfield] Starfield views preserve significant precision for tiny fractional scores', async (t) => {
+  const f = await starfieldFixture(t, {
+    attempts: [
+      {
+        id: 901,
+        challengeId: 'tiny-frac-ch',
+        challengeTitle: 'Tiny Metric Challenge',
+        challengeTitleZh: '极小分值赛题',
+        score: 0.003,
+        scoringState: { scoreIsFinal: true },
+        createdAt: '2026-12-24T08:00:00Z',
+      },
+      {
+        id: 902,
+        challengeId: 'unit-frac-ch',
+        challengeTitle: 'Unit Metric Challenge',
+        challengeTitleZh: '小数分值赛题',
+        score: 0.85,
+        scoringState: { scoreIsFinal: true },
+        createdAt: '2026-12-23T08:00:00Z',
+      },
+    ],
+    sota: { 'tiny-frac-ch': 0.00425, 'unit-frac-ch': 0.87 },
+    periods: [{ slug: '1', labelZh: '第一期', challengeIds: ['tiny-frac-ch', 'unit-frac-ch'] }],
+  });
+  let tree = f.renderStarfield();
+  const listRow = f.find(tree, (n) => n.props?.['data-challenge-id'] === 'tiny-frac-ch' && n.props?.className === 'pg-sf-row');
+  assert.ok(listRow, 'renders rail list row for tiny-score challenge');
+  assert.match(text(listRow), /0\.003\s+\/\s+0\.00425/, 'list row preserves fractional precision instead of 0 / 0');
+  const barFill = f.find(listRow, (n) => n.props?.className === 'pg-sf-bar-fill');
+  assert.equal(barFill?.props?.style?.width, '71%');
+
+  const unitRow = f.find(tree, (n) => n.props?.['data-challenge-id'] === 'unit-frac-ch' && n.props?.className === 'pg-sf-row');
+  assert.match(text(unitRow), /0\.85\s+\/\s+0\.87/, 'sub-unit SOTA keeps two decimals instead of rounding 0.87 to 0.9');
+
+  const starGroup = f.find(tree, (n) => n.props?.['data-challenge-id'] === 'tiny-frac-ch' && n.props?.className === 'pg-star-group');
+  assert.match(starGroup?.props?.['aria-label'] ?? '', /0\.003 \/ 0\.00425/, 'canvas star label preserves fractional precision');
+
+  // Open detail card and check big score + SOTA gap + chart SOTA label + attempt row
+  listRow.props.onClick();
+  tree = f.renderStarfield();
+  const detailCard = f.find(tree, (n) => n.props?.className === 'pg-sf-detail-card');
+  assert.match(text(detailCard), /0\.003\s+\/\s+0\.00425/);
+  assert.match(text(detailCard), /0\.00125/);
+  assert.match(text(detailCard), /SOTA 0\.00425/);
+  const attemptRow = f.find(tree, (n) => n.props?.['data-attempt-id'] === '901');
+  assert.match(text(attemptRow), /0\.003/);
+});

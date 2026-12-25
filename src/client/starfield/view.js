@@ -1461,9 +1461,9 @@ export function StarfieldView({
             const labelPlacement = resolvedLabels.get(star.key);
             const showLbl = Boolean(labelPlacement) && (isActive || isFocused || Boolean(activeNebulaId && inComp) || doneLabelAlpha > 0.04 || inDense);
             const scoreSub = Number.isFinite(bestScore) && Number.isFinite(sota)
-              ? `${bestScore.toFixed(1)} / ${sota.toFixed(1)}`
+              ? `${formatScore(bestScore, 1)} / ${formatScore(sota, 1)}`
               : Number.isFinite(bestScore)
-                ? msg(`最佳 ${Number(bestScore.toFixed(2))}`, `Best ${Number(bestScore.toFixed(2))}`)
+                ? msg(`最佳 ${formatScore(bestScore, 2)}`, `Best ${formatScore(bestScore, 2)}`)
                 : submissionCount > 0
                   ? msg(`${submissionCount} 次提交`, `${submissionCount} subs`)
                   : msg('本地探索中', 'Local work');
