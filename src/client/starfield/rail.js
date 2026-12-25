@@ -303,7 +303,7 @@ export function StarfieldInspectorRail({
       h('option', { value: 'recent' }, msg('最近提交', 'Recent')),
       h('option', { value: 'score-desc' }, msg('得分高→低', 'Score: high to low')),
       h('option', { value: 'score-asc' }, msg('得分低→高', 'Score: low to high')),
-      h('option', { value: 'gap-desc' }, msg('提分空间', 'SOTA gap')),
+      h('option', { value: 'gap-desc' }, msg('离榜首最远', 'Farthest from top')),
       h('option', { value: 'subs-desc' }, msg('提交最多', 'Most submissions')))) : null,
     h('div', { className: 'pg-sf-list' },
       filteredLit.map(({ star, metrics: m, title }) => {

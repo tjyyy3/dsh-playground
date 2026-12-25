@@ -18,6 +18,9 @@ import { constellationGeometry } from '../../src/client/starfield/constellation.
 import { nebulaCentersForCount } from '../../src/client/starfield/domains.js';
 import { computeProgressFrontier } from '../../src/client/starfield/progress-frontier.js';
 import { starfieldCss } from '../../src/client/starfield/styles.js';
+import { challengeDetailCss } from '../../src/client/catalog/styles.js';
+import { collaborationMapCss } from '../../src/client/controller/collaboration-map-styles.js';
+import { controllerPanelCss } from '../../src/client/controller/styles.js';
 import {
   clientFixture,
   deferred,
@@ -569,7 +572,7 @@ test('[starfield] rail sorts lit challenges by recency, best score, signed SOTA 
   assert.equal(rail().props['data-rail-mode'], 'all');
   assert.equal(sort().props.value, 'recent');
   assert.equal(sort().props['aria-label'], '赛题排序');
-  assert.deepEqual(findAll(sort(), (n) => n.type === 'option').map(text), ['最近提交', '得分高→低', '得分低→高', '提分空间', '提交最多']);
+  assert.deepEqual(findAll(sort(), (n) => n.type === 'option').map(text), ['最近提交', '得分高→低', '得分低→高', '离榜首最远', '提交最多']);
   const recent = ['a', 'c', 'b', 'd', 'f', 'e'];
   assert.deepEqual(rows(), recent, 'latest non-first attempt wins, missing times fall back to counts and titles');
   for (const [mode, expected] of [
@@ -627,6 +630,161 @@ test('[starfield] period filter, text search and sort work together in a dense n
   assert.deepEqual(findAll(tree, (n) => n.props?.className === 'pg-sf-row').map((n) => n.props['data-challenge-id']),
     ['item-4', 'item-2', 'item-0']);
   assert.equal(f.find(tree, (n) => n.props?.role === 'option'), undefined, 'dense layouts suppress unlit catalog entries');
+});
+
+test('[starfield] zero-input quick suggestions group recent and farthest-from-top lit stars with scope, keyboard and dismissal support', async (t) => {
+  const docListeners = new Map();
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    visibilityState: 'visible',
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) { docListeners.get(type)?.delete(fn); },
+  };
+  t.after(() => {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+  });
+
+  const attempts = [
+    ['r1', '最近一', 80, '2026-12-25T10:00:00Z'],
+    ['r2', '最近二', 75, '2026-12-24T10:00:00Z'],
+    ['r3', '最近三', 70, '2026-12-23T10:00:00Z'],
+    ['r4', '最近四', 65, '2026-12-22T10:00:00Z'],
+    ['r5', '最近五', 60, '2026-12-21T10:00:00Z'],
+    ['g1', '可冲刺一', 50, '2026-12-10T10:00:00Z'],
+    ['g2', '可冲刺二', 45, '2026-12-09T10:00:00Z'],
+    ['g3', '已领先', 95, '2026-12-08T10:00:00Z'],
+    ['g4', '可冲刺四', 70, '2026-12-07T10:00:00Z'],
+    ['g0', '外部高差', 30, '2026-12-06T10:00:00Z'],
+  ].map(([challengeId, challengeTitleZh, score, createdAt], i) => ({
+    id: i + 1, challengeId, challengeTitleZh, score, createdAt, scoringState: { scoreIsFinal: true },
+  }));
+  const f = await starfieldFixture(t, {
+    attempts,
+    sota: { r1: 99, r2: 95, r3: 90, r4: 85, r5: 80, g1: 80, g2: 90, g3: 90, g4: 85, g0: 90 },
+    periods: [{ slug: '3', labelZh: '第三期', challengeIds: ['r1', 'r2', 'r3', 'r4', 'r5', 'g1', 'g2', 'g3', 'g4', 'unlit-9'] }],
+    catalog: [{ id: 'unlit-9', title: 'Unlit Nine', titleZh: '未做九' }],
+  });
+  globalThis.window.matchMedia = () => ({ matches: true });
+  let tree = f.renderStarfield();
+  const update = () => { tree = f.renderStarfield(); };
+  const input = () => f.find(f.find(tree, (n) => n.props?.['data-starfield']), (n) => n.props?.role === 'combobox');
+  const groups = () => findAll(tree, (n) => n.props?.['data-suggestion-group']);
+  const options = () => findAll(tree, (n) => n.props?.role === 'option');
+  const rail = () => f.find(tree, (n) => n.props?.['data-rail-mode']);
+  const zoom = () => Number.parseFloat(text(f.find(tree, (n) => n.props?.['data-zoom-readout'])));
+  const press = (key) => {
+    const event = { key, preventDefault: t.mock.fn(), stopPropagation: t.mock.fn() };
+    input().props.onKeyDown(event);
+    assert.equal(event.preventDefault.mock.callCount(), 1);
+    assert.equal(event.stopPropagation.mock.callCount(), 1);
+    update();
+  };
+
+  assert.equal(input().props['aria-expanded'], false);
+  assert.equal(options().length, 0);
+
+  // Focusing empty input opens both Recent (5) and Farthest from top (3, deduplicated, positive gap only).
+  input().props.onFocus();
+  update();
+  assert.equal(input().props['aria-expanded'], true);
+  assert.equal(f.find(tree, (n) => n.props?.role === 'listbox').props['aria-label'], '快速跳转建议');
+  assert.deepEqual(groups().map((g) => g.props['data-suggestion-group']), ['recent', 'farthest']);
+  assert.match(text(groups()[0]), /最近做过/);
+  assert.match(text(groups()[1]), /离榜首最远/);
+  assert.deepEqual(
+    findAll(groups()[0], (n) => n.props?.role === 'option').map((n) => n.props['data-challenge-id']),
+    ['r1', 'r2', 'r3', 'r4', 'r5'],
+  );
+  assert.deepEqual(
+    findAll(groups()[1], (n) => n.props?.role === 'option').map((n) => n.props['data-challenge-id']),
+    ['g0', 'g2', 'g1'],
+  );
+  assert.deepEqual(
+    findAll(groups()[1], (n) => n.props?.['data-gap'] === 'true').map(text),
+    ['差 60', '差 45', '差 30'],
+  );
+
+  // Keyboard navigation crosses seamlessly from group 1 into group 2 and flies to the chosen star on Enter.
+  for (let i = 0; i < 5; i += 1) press('ArrowDown');
+  assert.equal(options()[5].props['data-challenge-id'], 'g0');
+  assert.equal(options()[5].props['aria-selected'], true);
+  assert.equal(input().props['aria-activedescendant'], options()[5].props.id);
+  press('Enter');
+  assert.equal(input().props['aria-expanded'], false);
+  assert.equal(rail().props['data-rail-mode'], 'star');
+  assert.equal(text(f.find(rail(), (n) => n.props?.className === 'pg-sf-detail-title')), '外部高差');
+  assert.ok(zoom() >= 1.45);
+
+  // Inside an active nebula, quick suggestions scope to that nebula only (g0 outside nebula drops, g4 enters).
+  f.find(tree, (n) => n.props?.['data-nebula'] === 'bohr-product').props.onClick();
+  update();
+  assert.equal(rail().props['data-rail-mode'], 'nebula');
+  input().props.onClick();
+  update();
+  assert.deepEqual(
+    findAll(groups()[1], (n) => n.props?.role === 'option').map((n) => n.props['data-challenge-id']),
+    ['g2', 'g1', 'g4'],
+  );
+
+  // Mouse click selects and closes cleanly.
+  options()[5].props.onClick();
+  update();
+  assert.equal(input().props['aria-expanded'], false);
+  assert.equal(rail().props['data-rail-mode'], 'star');
+  assert.equal(text(f.find(rail(), (n) => n.props?.className === 'pg-sf-detail-title')), '可冲刺二');
+
+  // Escape, blur, and outside pointerdown all dismiss the empty-query dropdown cleanly.
+  input().props.onFocus();
+  update();
+  assert.equal(input().props['aria-expanded'], true);
+  press('Escape');
+  assert.equal(input().props['aria-expanded'], false);
+
+  input().props.onClick();
+  update();
+  assert.equal(input().props['aria-expanded'], true);
+  input().props.onBlur();
+  update();
+  assert.equal(input().props['aria-expanded'], false);
+
+  input().props.onFocus();
+  update();
+  assert.equal(input().props['aria-expanded'], true);
+  for (const fn of [...(docListeners.get('pointerdown') ?? [])]) fn({ target: {} });
+  update();
+  assert.equal(input().props['aria-expanded'], false);
+
+  // When only <=5 lit stars exist (nothing outside Group 1), the empty Farthest section is omitted.
+  const compact = await starfieldFixture(t, {
+    attempts: [
+      { id: 1, challengeId: 'only-1', challengeTitleZh: '唯一题', score: 40, createdAt: '2026-12-20T00:00:00Z', scoringState: { scoreIsFinal: true } },
+    ],
+    sota: { 'only-1': 90 },
+  });
+  let compactTree = compact.renderStarfield();
+  compact.find(compactTree, (n) => n.props?.role === 'combobox').props.onFocus();
+  compactTree = compact.renderStarfield();
+  assert.deepEqual(
+    findAll(compactTree, (n) => n.props?.['data-suggestion-group']).map((g) => g.props['data-suggestion-group']),
+    ['recent'],
+  );
+});
+
+test('[css] focus-ring rules avoid double rings and ancestor specificity overrides', () => {
+  assert.match(starfieldCss, /\.pg-star-search-field:focus-within\{[^}]*border-color:var\(--pg-accent\)/);
+  assert.match(
+    starfieldCss,
+    /\.pg-starfield-page \.pg-star-search-field input:focus,\.pg-starfield-page \.pg-star-search-field input:focus-visible\{outline:none;box-shadow:none\}/,
+  );
+  assert.match(starfieldCss, /\.pg-starfield-rail \.pg-sf-search-bar :is\(input,select\):focus-visible\{outline:2px solid var\(--pg-accent\);outline-offset:1px\}/);
+  assert.match(challengeDetailCss, /\.pg-detail-more-menu \.pg-detail-more-item:focus-visible\{outline:2px solid var\(--pg-accent\);outline-offset:-2px\}/);
+  assert.equal(collaborationMapCss.match(/\.pg-collaboration-telemetry:focus-visible/g)?.length, 1);
+  assert.doesNotMatch(controllerPanelCss, /\.pg-controller-inspector :is\(h2,summary\):focus-visible/);
+  assert.match(controllerPanelCss, /\.pg-controller-inspector h2:focus-visible/);
 });
 
 test('[A1] ControllerPanel -> PlaygroundWorkbench -> SubmitPage -> StarfieldView forwards 2-arg handoff and requestTask to ChallengeDetailDrawer', async (t) => {

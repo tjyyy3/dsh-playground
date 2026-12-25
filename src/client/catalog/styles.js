@@ -191,7 +191,7 @@ const challengeDetailCss = `
   .pg-detail-more-sep{height:1px;margin:3px 6px;background:var(--pg-line)}
   .pg-detail-more-item{box-sizing:border-box;display:grid;gap:2px;width:100%;padding:9px 11px;border:0;border-radius:var(--pg-r6);background:transparent;color:var(--pg-text);font:inherit;text-align:start;cursor:pointer}
   .pg-detail-more-item:hover:not(:disabled){background:var(--pg-hover)}
-  .pg-detail-more-item:focus-visible{outline:2px solid var(--pg-accent);outline-offset:-2px}
+  .pg-detail-more-menu .pg-detail-more-item:focus-visible{outline:2px solid var(--pg-accent);outline-offset:-2px}
   .pg-detail-more-item:disabled{color:var(--pg-label);cursor:default}
   .pg-detail-more-item-title{font-size:13px;font-weight:500;line-height:1.4;color:inherit}
   .pg-detail-more-item-desc{font-size:11.5px;line-height:1.45;color:var(--pg-muted)}
