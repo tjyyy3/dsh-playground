@@ -26,7 +26,7 @@ upload submissions and does not run a mandatory precheck.
 
 ## Try a workspace controller
 
-Open **Playground** and select a registered workspace. Open or create its controller to use the native DSH conversation alongside its delegated tasks. The task pane shows results received by that conversation. Use **赛题** for challenges, **提交** for task submissions, and **设置** for authentication and plugin preferences.
+Open **Playground** and select a registered workspace. Open, create, or switch among its workspace controllers from the top-bar switcher to use the native DSH conversation alongside its delegated tasks. Newly created controller drafts send no welcome message so DSH model and preset pickers remain unlocked until the first user prompt is sent. The **Collaboration map** renders controller subagents, direct controller work, and standalone workspace chats on one canvas with cursor-anchored wheel zoom, drag pan, a floating bottom-right reset pill, and structured `depends_on` / `reviews` DAG edges. The task pane shows results received by that conversation. Use **赛题** for challenges, **提交** for task submissions, submission history, and **参赛星海** (Starfield), **出题工坊** (Authoring Studio) for Harbor task creation, and **设置** for authentication and plugin preferences.
 
 The task pane groups children by their recorded API base URL and challenge id. The controller is instructed to call `playground_controller_link_task` after each accepted delegation with the returned `child_id` and the handoff's or selected challenge's `challenge_id`. The helper uses the current Client API base URL, reads the platform challenge, and verifies direct-child ownership before recording the canonical id and title. The projection retains the newest 100 associations in insertion order. It preserves the first association unless the user explicitly requests a correction that supplies the currently stored challenge id as `supersedes`. The projection applies a correction only while that predecessor still matches. Multiple children keep their own results and conversations. Legacy children and tasks whose linking call was omitted remain under **未关联赛题**, and maintenance tasks keep their separate group. Expanding groups, browsing results, and **刷新任务** only read existing state.
 
@@ -74,8 +74,7 @@ Legacy check-card records can remain in history. They are historical directory
 information, not evidence that the current material passed validation. They
 cannot submit or provide a material selection for the new request.
 
-Author mode supports local preparation only. The **切回参赛** action preserves
-receipts. Task creation always requires an explicitly named registered workspace.
+Authoring Studio supports embedded AI-guided drafting, local Harbor preflight/packaging, and explicit user-confirmed upload via the official Playground CLI (separate from competition submission handoff, which stays Agent-dispatched). The **切回参赛** action preserves receipts. Task creation always requires an explicitly named registered workspace.
 
 ## Global workbench and chat visualization
 
@@ -137,12 +136,12 @@ The contest stays **进行中** after its periods have ended because it has no e
 Changing the period reads page 1 again with the search and filters.
 
 **刷新目录** checks the official site for the published schedules of
-`玻尔AI产品周赛`, `大科学装置专项赛`, and `科学骑士大师赛 · 北大专区`. The Host reads
+`玻尔AI产品周赛`, `大科学装置专项赛`, `科学骑士大师赛 · 北大专区`, and `未来产业专项赛`, and also discovers newly published contests listed on the website's `overview` page (preserving Disk SWR fallback and marking stale schedules without failing the catalog). The Host reads
 the published script as data with an anonymous request. Later pages use the last
 validated periods. When a schedule cannot be read, the row reports it and keeps the
 last successful schedule for that competition, or its bundled schedule on a cold
 read. If the website withdraws the selected period, the selector switches to
-**全部期** and keeps the other filters.
+**全部期** and keeps the other filters. A compact deadline rail above the challenge list highlights upcoming competition deadlines.
 `大科学装置专项赛` shows each announced period. Its cards become available when
 the website's scheduled start is reached. A period with a date still pending
 shows zero cards. The PKU Zone lists the website's units by track and round and
@@ -414,11 +413,7 @@ A failed read shows a fixed message and **重试**, never the raw error.
 **交给主控** in the drawer closes it and starts the same handoff as the card.
 **在网页中打开** opens the same page as the card's button.
 
-The right column lists only
-Playground task conversations, with a short session id, workspace and task
-state. Ordinary exploration chats do not appear in this selector unless they are
-bound to a challenge with `playground_bind_task`. The split can
-be adjusted between 35% and 65%, and narrow windows fall back to one column.
+The **参赛任务** subview lists workspace challenge tasks with a short session id, workspace, and task state. `playground_task` accounts directly by `(workspace, challenge_id)` across controllers and registered workspace chats without requiring manual binding (`playground_bind_task` is retained as a deprecated compatibility no-op). The **参赛星海** (**Starfield**) subview merges account-wide submissions and local workspace tasks (with a toggle for the current workspace only), attributes challenges to live competition schedules via Host `atlas_schedules`, and provides 3-tier semantic zoom (Domain / Period / Constellation), adaptive zoom up to `5.5x` with non-overlapping nebula separation, quick-search with zero-input suggestions, 5-mode rail sorting, grouped competition+period filtering, no-SOTA score-scale ring fallback, significant-digit precision for small fractional scores, Official Progress Frontier charts, and inline clickable submission history opening the Scorecard. The Home tab also renders a 26-week Playground-themed adaptive contribution heatmap.
 
 Evaluation can take several minutes, so the task list keeps itself current while
 the workbench is open and the page is visible. If a task's latest submission has
@@ -796,19 +791,11 @@ These controls cover retained plugin CLI calls, not commands the Agent launches
 through other tools. Actual DSH shutdown and real official CLI descendant
 behavior remain unverified.
 
-## Prepare a Harbor task locally
+## Prepare and upload a Harbor task (Authoring Studio Beta)
 
-Open **Author**, select a registered workspace, and create a draft for one
-Harbor task directory. Select **Run preflight** to check a local copy of the
-directory with the installed Playground CLI. The workbench displays warnings
-and errors with their paths and repair hints. If the check finds no errors, it
-also displays the verified ZIP digest, file counts by visibility, and source
-directory and time. Use **Package again** after editing the source.
+Open **出题工坊** (**Authoring Studio**), select a registered workspace, and either collaborate in the embedded native DSH authoring chat (which shares the starter dock and hover preview components with Controller) or expand the resizable **题目检查器** (**Task inspector**) rail to inspect an existing Harbor task directory. Select **Run preflight** to validate a local copy of the directory with the installed Playground CLI. The inspector displays warnings and errors with paths and repair hints; when preflight passes with no errors, it shows the verified ZIP digest, file counts by visibility, source directory, and timestamp. Use **Package again** after editing the source.
 
-This path was tested with Playground CLI 0.1.58 and requires no account. Drafts live for
-the current workbench session. Directory snapshots use before-and-after file
-identity and content checks. Git commit snapshots and publishing are outside
-this preview flow.
+When you are signed in and explicitly confirm upload, the inspector invokes the official Playground CLI `upload-package --idempotency-key` flow (verified with Playground CLI `0.1.61`), backed by a persisted local Upload Journal, per-package pre-claim lock, HTTPS-only remote endpoint guard, cancel/retry binding, and structured upload receipt cards. Preflight and local packaging require no account. Directory snapshots use before-and-after file identity and content checks.
 
 ## Submitting from the conversation
 
@@ -955,6 +942,10 @@ Expanding the section reads up to 500 recent chats for the current Codex account
 ### Update checks and channel caching
 
 Opening the controller or returning to its window checks the configured `releaseChannel` (`stable` by default, or `beta` for prereleases). Completed checks cache for 24 hours per client and channel; npm `dist-tags` metadata checks cache for 3 minutes, temporary failures retry sooner, and rate-limited GitHub checks wait for the reset window. Checks read package metadata and response headers only and never send Playground credentials. Local development links skip background checks.
+
+### Read-path Disk SWR and singleflight caching
+
+Host read paths (catalog lists, challenge details, competition schedules, personal submission history, and SOTA snapshots) use an account- and platform-isolated Disk SWR / Stale-If-Error cache paired with in-memory Singleflight request coalescing. Cold starts hydrate from cached snapshots immediately while refreshing in the background; disk cache cleanup validates owned cache envelopes before removing any `.json` file.
 
 ### Credential drift diagnostics
 
