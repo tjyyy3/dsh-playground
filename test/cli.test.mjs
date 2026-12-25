@@ -441,6 +441,55 @@ test('a failed CLI keeps its output streams for classification but hides them fr
   assert.doesNotMatch(JSON.stringify(error), /stub-stdout|stub-stderr/);
 });
 
+test('upload plans preserve chunked Unicode stdout at maxOutput and reject one extra character', async () => {
+  const limit = 64 * 1024;
+  const command = await fakeCli(join(root, 'streams', 'plan.mjs'), `
+const output = JSON.stringify('测试'.repeat(${limit / 2 - 1}));
+for (let i = 0; i < output.length; i += 1024) process.stdout.write(output.slice(i, i + 1024));
+process.stderr.write('d'.repeat(${limit}));
+if (process.argv.includes('extra-stdout')) process.stdout.write(' ');
+if (process.argv.includes('extra-stderr')) process.stderr.write(' ');
+if (process.argv.includes('fail')) {
+  process.stdout.write('discarded');
+  process.stderr.write('discarded');
+  process.exitCode = 1;
+}
+`);
+  const cli = createPlaygroundCli({ command });
+  const options = { packagePath: join(root, 'plan.zip'), visibility: 'private' };
+  const expected = '测试'.repeat(limit / 2 - 1);
+  assert.equal(await cli.taskUploadPlan(options), expected);
+  for (const idempotencyKey of ['extra-stdout', 'extra-stderr']) {
+    await assert.rejects(cli.taskUploadPlan({ ...options, idempotencyKey }), { code: 'cli_output_truncated' });
+  }
+  await assert.rejects(cli.taskUploadPlan({ ...options, idempotencyKey: 'fail' }), {
+    code: 'cli_error', stdout: JSON.stringify(expected), stderr: 'd'.repeat(limit),
+  });
+});
+
+test('large stderr is drained on success and bounded on failure without splitting Unicode diagnostics', async () => {
+  const command = await fakeCli(join(root, 'streams', 'noisy.mjs'), `
+process.stderr.write('error: ');
+for (let i = 0; i < 128; i++) process.stderr.write('诊'.repeat(8192));
+console.log('{"ok":true}');
+if (process.argv.includes('fail')) process.exitCode = 1;
+`);
+  const cli = createPlaygroundCli({ command, launchWindowsJob: uncontained });
+  const result = await cli.taskUploadPackage({
+    packagePath: join(root, 'noisy.zip'), visibility: 'private', endpoint: 'https://worker.invalid/task-packages',
+    idempotencyKey: 'noisy', token: 'synthetic',
+  });
+  assert.deepEqual(result, { ok: true });
+  await assert.rejects(cli.authLogin('fail', 'synthetic'), (error) => {
+    assert.equal(error.code, 'cli_error');
+    assert.ok(Buffer.byteLength(error.stderr) <= 256 * 1024);
+    assert.ok(error.stderr.startsWith('error: 诊'));
+    assert.ok(error.stderr.endsWith('\n[stderr truncated]'));
+    assert.ok(!error.stderr.includes('\uFFFD'));
+    return true;
+  });
+});
+
 test('Windows: the current directory is never searched for the CLI or node', { skip: process.platform !== 'win32' }, async () => {
   const cwd = join(root, 'planted 工作区');
   const marker = join(markers, 'planted.txt');
