@@ -1,7 +1,7 @@
 import { DAY_MS } from '../../../lib/submission/activity.js';
 import { beijingDate } from '../../../lib/submission/policy.js';
 
-export const HEATMAP_WEEKS = 20;
+export const HEATMAP_WEEKS = 26;
 
 function parseUtcDay(iso) {
   const [y, m, d] = iso.split('-').map(Number);

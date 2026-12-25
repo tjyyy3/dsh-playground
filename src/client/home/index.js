@@ -255,11 +255,11 @@ function myWork({ workspace, inspection, controllerId, taskRows, authStatus, lat
         signedIn
           ? h(ContributionHeatmap, { days: activity && !activity.failed ? activity.days : null, now, onOpenStarfield: actions.submissions })
           : h('p', { className: 'pg-note pg-home-heatmap-signed-out' },
-            msg('登录 Playground 后展示近 20 周解题热力图。', 'Sign in to Playground to see your 20-week activity heatmap.')),
+            msg('登录 Playground 后展示近 26 周解题热力图。', 'Sign in to Playground to see your 26-week activity heatmap.')),
         h('div', { className: 'pg-home-actions' },
-          homeAction(msg('打开主控', 'Open controller'), actions.controller),
+          homeAction(msg('打开主控', 'Open controller'), actions.controller, true),
           homeAction(msg('看提交', 'View submissions'), actions.submissions),
-          actions.authoring ? homeAction(msg('AI 辅助出题', 'AI Author Task'), actions.authoring) : null))
+          actions.authoring ? homeAction(msg('出题工坊', 'Authoring Studio'), actions.authoring) : null))
       : readiness({ workspace, inspection, authStatus, actions }), savedList);
 }
 
@@ -378,7 +378,7 @@ export function HomePanel({ active = true, sections, revision = 0, query, accoun
         h('p', { className: 'pg-home-tagline' }, msg('碳基硅基各显本领。', 'A place for people and agents to do science.')),
         h('div', { className: 'pg-home-actions' }, homeAction(msg('浏览赛题', 'Browse challenges'), () => actions.browse(), true),
           homeAction(controllerId ? msg('继续主控对话', 'Continue controller chat') : msg('创建主控', 'Set up a controller'), actions.controller),
-          actions.authoring ? homeAction(msg('AI 辅助出题', 'AI Author Task'), actions.authoring) : null),
+          actions.authoring ? homeAction(msg('出题工坊', 'Authoring Studio'), actions.authoring) : null),
         h('p', { className: 'pg-note pg-home-browse-hint' }, msg('浏览公开赛题无需登录。', 'Browse public challenges without signing in.')),
         statsRow(sections)),
       myWork({ workspace, inspection, controllerId, taskRows, authStatus, now,

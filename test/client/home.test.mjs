@@ -876,5 +876,5 @@ test('[home-heatmap] HomePanel preserves original layout and renders GitHub heat
   assert.ok(page.f.find(heatmapTree, (n) => n.type === 'svg' && n.props.className === 'pg-home-heatmap-svg'));
   assert.match(text(tree), /已点亮赛题 1.*累计提交 2/);
   assert.match(text(heatmapTree), /少.*多/);
-  assert.match(text(tree), /AI 辅助出题/);
+  assert.match(text(tree), /出题工坊/);
 });
