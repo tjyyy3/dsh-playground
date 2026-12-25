@@ -12,6 +12,7 @@ import {
   localizedFixture,
   releaseReply,
   settle,
+  starfieldFixture,
   text,
   withReceipt,
 } from './harness.mjs';
@@ -469,6 +470,47 @@ test('CatalogPanel and ChallengeDetailDrawer render cleanly in English with zero
   const directCopy = assertNoUnintendedCjk(directTree, { label: 'ChallengeDetailDrawer (direct handoff)' });
   for (const phrase of ['Hand off to DSH-Test controller #2', 'Hand off to another workspace…', 'Choose or add another workspace controller', 'New standalone chat']) {
     assert.ok(directCopy.includes(phrase), `missing direct ChallengeDetailDrawer phrase: ${phrase}`);
+  }
+});
+
+test('Starfield search suggestions, detail views and rail sorting render in English with zero CJK leaks', async (t) => {
+  const f = await starfieldFixture(t, {
+    browser: englishBrowser(),
+    attempts: [
+      { id: 1, challengeId: 'lit', challengeTitle: 'Spectra', challengeTitleZh: '光谱', score: 0, createdAt: '2026-12-25T00:00:00Z', scoringState: { scoreIsFinal: true } },
+      { id: 2, challengeId: 'local', challengeTitle: 'Forecast', challengeTitleZh: '预测', createdAt: '2026-12-24T00:00:00Z' },
+      { id: 3, challengeId: 'recent-3', challengeTitle: 'Optics', challengeTitleZh: '光学', score: 80, createdAt: '2026-12-23T00:00:00Z', scoringState: { scoreIsFinal: true } },
+      { id: 4, challengeId: 'recent-4', challengeTitle: 'Catalysis', challengeTitleZh: '催化', score: 75, createdAt: '2026-12-22T00:00:00Z', scoringState: { scoreIsFinal: true } },
+      { id: 5, challengeId: 'recent-5', challengeTitle: 'Polymer', challengeTitleZh: '高分子', score: 70, createdAt: '2026-12-21T00:00:00Z', scoringState: { scoreIsFinal: true } },
+      { id: 6, challengeId: 'gap-1', challengeTitle: 'Lattice', challengeTitleZh: '晶格', score: 25, createdAt: '2026-12-10T00:00:00Z', scoringState: { scoreIsFinal: true } },
+    ],
+    periods: [{ slug: '2026-12', labelZh: '2026-12期', challengeIds: ['lit', 'local', 'recent-3', 'recent-4', 'recent-5', 'gap-1', 'new'] }],
+    catalog: [{ id: 'new', title: 'Structure', titleZh: '结构' }],
+    sota: { lit: 90, 'gap-1': 85 },
+  });
+  let tree = f.renderStarfield();
+  f.find(tree, (n) => n.props?.role === 'combobox').props.onFocus();
+  tree = f.renderStarfield();
+  const quickCopy = assertNoUnintendedCjk(tree, { label: 'Starfield quick suggestions' });
+  for (const label of ['Quick suggestions', 'Recently attempted', 'Farthest from top', '-60', '1 subs']) {
+    assert.ok(quickCopy.includes(label), label);
+  }
+  const search = (value) => {
+    f.find(tree, (n) => n.props?.role === 'combobox').props.onChange({ target: { value } });
+    tree = f.renderStarfield();
+    return assertNoUnintendedCjk(tree, { label: 'Starfield search' });
+  };
+  const labels = search('玻尔');
+  for (const label of ['Find a challenge', 'Clear search', 'Matching challenges', 'Spectra', '0 / 90', 'Structure', 'Unlit',
+    'Sort challenges', 'Recent', 'Score: high to low', 'Score: low to high', 'Farthest from top', 'Most submissions']) {
+    assert.ok(labels.includes(label), label);
+  }
+  assert.match(search('no match'), /No matching challenges/);
+  for (const [query, heading] of [['光谱', 'Challenge details'], ['结构', 'Unlit challenge']]) {
+    search(query);
+    f.find(tree, (n) => n.props?.role === 'option').props.onClick();
+    tree = f.renderStarfield();
+    assert.ok(assertNoUnintendedCjk(tree, { label: heading }).includes(heading));
   }
 });
 

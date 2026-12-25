@@ -88,10 +88,10 @@ function mstThreads(prefix, members) {
 
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
 
-function periodLabelPair(period) {
+export function periodLabelPair(period) {
   const zh = period?.labelZh || String(period?.slug || '');
   const en = period?.labelEn
-    || (/^\d+$/.test(String(period?.slug || '')) ? `Period ${period.slug}` : zh);
+    || (/^\d+$/.test(String(period?.slug || '')) ? `Period ${period.slug}` : period?.slug || zh);
   return [zh, en];
 }
 

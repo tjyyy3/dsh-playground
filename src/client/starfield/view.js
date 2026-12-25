@@ -26,7 +26,10 @@ import {
   smoothstep,
 } from './layout.js';
 import { starfieldLabelAlphas } from './geometry.js';
-import { challengeDisplayTitle, formatScore, nebulaDisplayName } from './format.js';
+import { periodLabelPair } from './constellation.js';
+import { builtInPeriodsForCompetition } from './domains.js';
+import { challengeDisplayTitle, formatScore, nebulaDisplayName, starSearchText } from './format.js';
+import { attemptTimestampMs } from './progress-frontier.js';
 import { StarfieldInspectorRail } from './rail.js';
 import { starfieldCss } from './styles.js';
 
@@ -232,9 +235,9 @@ function starTitle(star, dense) {
 
 function starScoreText({ bestScore, sota, submissionCount }) {
   return Number.isFinite(bestScore) && Number.isFinite(sota)
-    ? `${bestScore.toFixed(1)} / ${sota.toFixed(1)}`
+    ? `${formatScore(bestScore, 1)} / ${formatScore(sota, 1)}`
     : Number.isFinite(bestScore)
-      ? msg(`最佳 ${Number(bestScore.toFixed(2))}`, `Best ${Number(bestScore.toFixed(2))}`)
+      ? msg(`最佳 ${formatScore(bestScore, 2)}`, `Best ${formatScore(bestScore, 2)}`)
       : submissionCount > 0
         ? msg(`${submissionCount} 次提交`, `${submissionCount} subs`)
         : msg('本地探索中', 'Local work');
@@ -251,6 +254,234 @@ const BG_DUST = Array.from({ length: 78 }, (_, index) => ({
   r: index % 9 === 0 ? 1.35 : index % 3 === 0 ? 0.9 : 0.6,
   delay: `${((index % 11) * 0.32).toFixed(2)}s`,
 }));
+
+function buildSearchIndex(layout, catalogs) {
+  const byId = new Map(layout.nebulae.map((nb) => [nb.id, nb]));
+  return layout.stars.map((star) => {
+    const { id } = star.group.challenge;
+    const series = star.nebulae.map((key) => byId.get(key));
+    // Sparse nebulae have no subclusters, and account evidence lacks catalog tags.
+    const periods = series.flatMap((nb) => {
+      const items = nb.membership?.periods?.length ? nb.membership.periods : builtInPeriodsForCompetition(nb.id);
+      return items.filter((p) => p.challengeIds?.includes(id) || p.groups?.some((g) => g.challengeIds?.includes(id)));
+    });
+    const preview = series.flatMap((nb) => catalogs?.get(nb.id)?.items ?? []).find((item) => item.id === id);
+    const text = starSearchText(star, [
+      preview?.title, preview?.titleZh, preview?.discipline, ...(preview?.tags ?? []),
+      ...series.flatMap((nb) => [nb.id, nb.nameZh, nb.nameEn, ...(nb.labelPair ?? [])]),
+      ...periods.flatMap((p) => [p.slug, ...periodLabelPair(p)]),
+    ]);
+    const period = periods.length ? periodLabelPair(periods.at(-1)) : star.subClusterLabelPair;
+    const context = [series.map(nebulaDisplayName).join(' ∩ '), period && msg(...period)].filter(Boolean).join(' · ');
+    return { star, text, context };
+  }).sort((a, b) => Number(Boolean(a.star.group.unlit)) - Number(Boolean(b.star.group.unlit)));
+}
+
+function buildQuickSuggestionGroups(index, layout, selectedNebulaId, metricsOf, language) {
+  const activeNebula = selectedNebulaId ? layout.nebulae.find((nb) => nb.id === selectedNebulaId) : null;
+  const scopedKeys = activeNebula ? new Set(activeNebula.members.map((star) => star.key)) : null;
+  const candidates = index
+    .filter((entry) => !entry.star.group.unlit && (!scopedKeys || scopedKeys.has(entry.star.key)))
+    .map((entry) => {
+      const metrics = metricsOf(entry.star.group);
+      const latestTs = metrics.attempts.reduce((latest, item) => Math.max(latest, attemptTimestampMs(item) ?? -Infinity), -Infinity);
+      const gap = Number.isFinite(metrics.bestScore) && Number.isFinite(metrics.sota)
+        ? metrics.sota - metrics.bestScore
+        : -Infinity;
+      const title = challengeDisplayTitle(entry.star.group.challenge);
+      return { ...entry, metrics, latestTs, gap, title };
+    });
+
+  const recentItems = [...candidates]
+    .sort((a, b) => {
+      if (a.latestTs !== b.latestTs) return b.latestTs - a.latestTs;
+      const fallback = b.metrics.submissionCount - a.metrics.submissionCount || a.title.localeCompare(b.title, language);
+      if (fallback) return fallback;
+      return a.star.group.challenge.id.localeCompare(b.star.group.challenge.id) || a.star.key.localeCompare(b.star.key);
+    })
+    .slice(0, 5);
+  const recentKeys = new Set(recentItems.map((item) => item.star.key));
+
+  const farthestItems = candidates
+    .filter((item) => item.gap > 0 && !recentKeys.has(item.star.key))
+    .sort((a, b) => {
+      if (a.gap !== b.gap) return b.gap - a.gap;
+      return a.star.group.challenge.id.localeCompare(b.star.group.challenge.id) || a.star.key.localeCompare(b.star.key);
+    })
+    .slice(0, 3);
+
+  const groups = [];
+  let flatIndex = 0;
+  if (recentItems.length) {
+    groups.push({
+      id: 'recent',
+      label: msg('最近做过', 'Recently attempted'),
+      items: recentItems.map((item) => ({ ...item, kind: 'recent', flatIndex: flatIndex++ })),
+    });
+  }
+  if (farthestItems.length) {
+    groups.push({
+      id: 'farthest',
+      label: msg('离榜首最远', 'Farthest from top'),
+      items: farthestItems.map((item) => ({ ...item, kind: 'farthest', flatIndex: flatIndex++ })),
+    });
+  }
+  return groups;
+}
+
+function StarfieldQuickSearch({ layout, catalogs, selectedNebulaId, metricsOf, onSelect }) {
+  const language = usePluginLanguage();
+  const listId = React.useId();
+  const rootRef = React.useRef(null);
+  const inputRef = React.useRef(null);
+  const optionRef = React.useRef(null);
+  const [query, setQuery] = React.useState('');
+  const [open, setOpen] = React.useState(false);
+  const [cursor, setCursor] = React.useState(0);
+  const needle = query.trim().toLowerCase();
+  const index = React.useMemo(() => buildSearchIndex(layout, catalogs), [layout, catalogs, language]);
+  const matches = React.useMemo(() => needle ? index.filter((entry) => entry.text.includes(needle)).slice(0, 8) : [], [needle, index]);
+  const quickGroups = React.useMemo(
+    () => (needle ? [] : buildQuickSuggestionGroups(index, layout, selectedNebulaId, metricsOf, language)),
+    [needle, index, layout, selectedNebulaId, metricsOf, language],
+  );
+  const flatOptions = React.useMemo(
+    () => (needle ? matches : quickGroups.flatMap((group) => group.items)),
+    [needle, matches, quickGroups],
+  );
+  const expanded = open && (Boolean(needle) || flatOptions.length > 0);
+  const active = flatOptions.length ? clamp(cursor, 0, flatOptions.length - 1) : -1;
+
+  React.useEffect(() => {
+    setCursor(0);
+  }, [selectedNebulaId]);
+
+  React.useLayoutEffect(() => {
+    if (expanded) optionRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [expanded, active, needle]);
+
+  React.useEffect(() => {
+    if (!expanded) return undefined;
+    const doc = rootRef.current?.ownerDocument ?? globalThis.document;
+    if (typeof doc?.addEventListener !== 'function') return undefined;
+    const onPointerDown = (event) => {
+      if (!rootRef.current?.contains?.(event.target)) setOpen(false);
+    };
+    doc.addEventListener('pointerdown', onPointerDown, true);
+    return () => doc.removeEventListener('pointerdown', onPointerDown, true);
+  }, [expanded]);
+
+  const changeQuery = (value) => {
+    setQuery(value);
+    setOpen(true);
+    setCursor(0);
+  };
+  const openDropdown = () => {
+    setOpen((wasOpen) => {
+      if (!wasOpen) setCursor(0);
+      return true;
+    });
+  };
+  const handleBlur = (event) => {
+    if (!event?.relatedTarget || !rootRef.current?.contains?.(event.relatedTarget)) setOpen(false);
+  };
+  const pick = (star) => {
+    setOpen(false);
+    onSelect(star);
+  };
+  const onKeyDown = (event) => {
+    if (event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Escape' && (query || expanded)) {
+      if (query) setQuery('');
+      setOpen(false);
+      setCursor(0);
+    } else if (event.key === 'Enter' && expanded && active >= 0 && flatOptions[active]) {
+      pick(flatOptions[active].star);
+    } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && flatOptions.length) {
+      const delta = event.key === 'ArrowDown' ? 1 : -1;
+      setCursor(expanded ? (active + delta + flatOptions.length) % flatOptions.length : delta > 0 ? 0 : flatOptions.length - 1);
+      setOpen(true);
+    } else return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
+  const renderOption = ({ star, context, kind, gap, metrics }, i) => {
+    const resolvedMetrics = metrics ?? metricsOf(star.group);
+    const { bestScore, sota, submissionCount } = resolvedMetrics;
+    const title = challengeDisplayTitle(star.group.challenge);
+    const isGapBadge = kind === 'farthest' && Number.isFinite(gap) && gap > 0;
+    const scoreText = star.group.unlit
+      ? msg('未做', 'Unlit')
+      : isGapBadge
+        ? msg(`差 ${formatScore(gap)}`, `-${formatScore(gap)}`)
+        : Number.isFinite(bestScore) || Number.isFinite(sota)
+          ? `${formatScore(bestScore)} / ${formatScore(sota)}`
+          : submissionCount > 0
+            ? msg(`${submissionCount} 次提交`, `${submissionCount} subs`)
+            : msg('本地', 'Local');
+    return h('div', {
+      key: `${kind ?? 'match'}-${star.key}`,
+      id: `${listId}-${i}`,
+      role: 'option',
+      'aria-selected': i === active,
+      'data-challenge-id': star.group.challenge.id,
+      ref: i === active ? optionRef : null,
+      onMouseDown: (event) => event.preventDefault(),
+      onClick: () => pick(star),
+    },
+    h('span', { className: 'pg-star-search-title', title }, title),
+    context ? h('span', { className: 'pg-star-search-context', title: context }, context) : null,
+    h('span', {
+      className: 'pg-star-search-score',
+      'data-unlit': star.group.unlit || undefined,
+      'data-gap': isGapBadge ? 'true' : undefined,
+      title: isGapBadge ? `${formatScore(bestScore)} / ${formatScore(sota)}` : undefined,
+    }, scoreText));
+  };
+
+  return h('div', { ref: rootRef, className: 'pg-star-search' },
+    h('div', { className: 'pg-star-search-field' },
+      h('input', {
+        ref: inputRef, type: 'search', role: 'combobox', autoComplete: 'off', value: query,
+        placeholder: msg('搜索并定位赛题…', 'Find a challenge…'),
+        'aria-label': msg('搜索并定位赛题', 'Find a challenge'),
+        'aria-autocomplete': 'list', 'aria-expanded': expanded,
+        'aria-controls': expanded ? listId : undefined,
+        'aria-activedescendant': expanded && active >= 0 ? `${listId}-${active}` : undefined,
+        onChange: (event) => changeQuery(event.target.value),
+        onClick: openDropdown,
+        onFocus: openDropdown,
+        onBlur: handleBlur,
+        onKeyDown,
+      }),
+      query ? h('button', {
+        type: 'button', 'aria-label': msg('清空搜索', 'Clear search'),
+        onBlur: handleBlur,
+        onClick: () => { changeQuery(''); inputRef.current?.focus(); },
+      }, '×') : null),
+    expanded ? h('div', {
+      id: listId,
+      role: 'listbox',
+      className: 'pg-star-search-results',
+      'aria-label': needle ? msg('匹配的赛题', 'Matching challenges') : msg('快速跳转建议', 'Quick suggestions'),
+      onMouseDown: (event) => event.preventDefault(),
+    },
+    needle
+      ? [
+          ...matches.map((entry, i) => renderOption(entry, i)),
+          !matches.length ? h('div', { key: 'empty', role: 'status' }, msg('没有匹配的赛题。', 'No matching challenges.')) : null,
+        ]
+      : quickGroups.map((group) => h('div', {
+          key: group.id,
+          role: 'group',
+          className: 'pg-star-search-group',
+          'data-suggestion-group': group.id,
+          'aria-labelledby': `${listId}-group-${group.id}`,
+        },
+        h('div', { id: `${listId}-group-${group.id}`, className: 'pg-star-search-group-label', role: 'presentation' }, group.label),
+        group.items.map((item) => renderOption(item, item.flatIndex))))) : null);
+}
 
 export function StarfieldView({
   active = true,
@@ -845,8 +1076,8 @@ export function StarfieldView({
     ?? layout.nebulae.find((nb) => nb.highDensity)
     ?? null;
   const activeContextNebula = (selectedNebula ? nebulaById.get(selectedNebula) : null)
-    ?? primaryDenseNebula
     ?? (focusedStar?.nebulae?.[0] ? nebulaById.get(focusedStar.nebulae[0]) : null)
+    ?? primaryDenseNebula
     ?? layout.nebulae[0]
     ?? null;
   const activeSubCluster = primaryDenseNebula?.subClusters?.find((sc) => sc.id === activeSubClusterId)
@@ -905,10 +1136,12 @@ export function StarfieldView({
   const selectStar = (star, { zoom = false } = {}) => {
     if (!star) return;
     setFocusedKey(star.key);
-    if (star.subClusterKey) setActiveSubClusterId(star.subClusterKey);
-    setRailMode(star.group?.unlit ? 'unlit' : 'challenge');
+    if (selectedNebula && !star.nebulae.includes(selectedNebula)) setSelectedNebula(null);
+    setActiveSubClusterId(star.subClusterKey ?? null);
+    setRailMode(star.group.unlit ? 'unlit' : 'star');
     if (zoom) animateCamera(star.x, star.y, Math.max(cameraRef.current.zoom, 1.48), 420);
   };
+  const flyToStar = (star) => selectStar(star, { zoom: true });
 
   const toggleNebula = (nebulaId) => {
     setActiveSubClusterId(null);
@@ -1067,6 +1300,7 @@ export function StarfieldView({
 
       initializing ? h('div', { className: 'pg-starfield-loading', 'data-starfield-loading': 'true' },
         h('strong', null, msg('正在整理星海…', 'Gathering your starfield…'))) : entries.length ? h('div', { className: 'pg-starfield-stage', 'data-starfield': 'true', 'data-semantic-level': semLevel },
+        h(StarfieldQuickSearch, { key: `${authScope}:${scopeMode}`, layout, catalogs: competitionCatalogs, selectedNebulaId: selectedNebula, metricsOf, onSelect: flyToStar }),
         h('svg', {
           ref: svgRef,
           className: 'pg-star-svg',
@@ -1229,6 +1463,7 @@ export function StarfieldView({
               return h('g', {
                 key: star.key, transform: `translate(${star.x} ${star.y})`, className: 'pg-atlas-dim',
                 'data-unlit': star.group.challenge.id, 'data-star': star.key, 'data-challenge-key': star.key,
+                'data-focused': isFocused ? 'true' : undefined,
                 role: 'button', tabIndex: 0, 'aria-label': title, 'aria-pressed': isFocused, opacity: finalOp,
                 onMouseEnter: () => setHoveredStarKey(star.key),
                 onMouseLeave: () => setHoveredStarKey((prev) => (prev === star.key ? null : prev)),
@@ -1263,7 +1498,7 @@ export function StarfieldView({
               key: star.key, className: 'pg-star-group', 'data-star': star.key, 'data-challenge-key': star.key,
               'data-challenge-id': star.group.challenge.id, 'data-status': star.status,
               'data-overlap': isOverlap ? 'true' : undefined, 'data-focused': isFocused ? 'true' : undefined,
-              role: 'button', tabIndex: 0, 'aria-pressed': isFocused && railMode === 'challenge',
+              role: 'button', tabIndex: 0, 'aria-pressed': isFocused && railMode === 'star',
               'aria-label': `${fullTitle} · ${starScoreText(metrics)}`, style: { opacity: finalOp.toFixed(2) },
               onMouseEnter: () => setHoveredStarKey(star.key),
               onMouseLeave: () => setHoveredStarKey((prev) => (prev === star.key ? null : prev)),
@@ -1297,8 +1532,8 @@ export function StarfieldView({
               }) : null,
               h('path', { transform: `translate(${star.x} ${star.y})`, fill: toneColor,
                 d: `M0 -${coreH} Q${coreQ} -${coreQ} ${coreW} 0 Q${coreQ} ${coreQ} 0 ${coreH} Q-${coreQ} ${coreQ} -${coreW} 0 Q-${coreQ} -${coreQ} 0 -${coreH}` }),
-              isOverlap ? h('circle', { cx: star.x.toFixed(1), cy: star.y.toFixed(1), r: isActive ? 15.5 : 13, fill: 'none', stroke: 'var(--pg-star-text)', strokeOpacity: (0.34 * ringAlpha).toFixed(2), strokeWidth: 0.9 }) : null,
-              h('circle', { 'data-sel-ring': star.key, cx: star.x.toFixed(1), cy: star.y.toFixed(1), r: 18.5, fill: 'none', stroke: toneColor, strokeWidth: 1.6, className: 'pg-star-fade', style: { opacity: isFocused && railMode === 'challenge' && ringAlpha > 0.4 ? 1 : 0 } })),
+              isOverlap && ringAlpha > 0.04 ? h('circle', { cx: star.x.toFixed(1), cy: star.y.toFixed(1), r: isActive ? 15.5 : 13, fill: 'none', stroke: 'var(--pg-star-text)', strokeOpacity: (0.34 * ringAlpha).toFixed(2), strokeWidth: 0.9 }) : null,
+              h('circle', { 'data-sel-ring': star.key, cx: star.x.toFixed(1), cy: star.y.toFixed(1), r: 18.5, fill: 'none', stroke: toneColor, strokeWidth: 1.6, className: 'pg-star-fade', style: { opacity: isFocused && railMode === 'star' && ringAlpha > 0.4 ? 1 : 0 } })),
             labelPlacement ? h('text', {
               x: labelPlacement.x.toFixed(1), y: labelPlacement.y.toFixed(1), textAnchor: 'middle',
               fontSize: labelPlacement.fontSize, fontWeight: 700, className: 'pg-star-label pg-star-fade',
@@ -1373,10 +1608,10 @@ export function StarfieldView({
         focusedStarKey: focusedKey,
         metricsOf,
         showUnlit,
-        onSelectChallenge: (star) => selectStar(star, { zoom: true }),
+        onSelectChallenge: flyToStar,
         onSelectNebula: (id) => { setSelectedNebula(id); setRailMode('nebula'); },
         onResetScope: () => {
-          if (railMode === 'challenge' && selectedNebula) {
+          if ((railMode === 'star' || railMode === 'unlit') && selectedNebula) {
             setFocusedKey(null);
             setRailMode('nebula');
           } else {
