@@ -171,11 +171,6 @@ test('all localized slot and panel roots subscribe to language changes via usePl
       const slot = f.registrations.get('playground.authoring.content');
       return () => f.render(slot.Component, { sessionId: 'a1', expectedId: 'a2' });
     }, '正在加载出题对话', 'Loading authoring chat'],
-    ['AuthoringStarterDock (conversation.input.dock slot)', (f) => {
-      const slot = f.registrations.get('playground.authoring.starters');
-      return () => f.render(slot.Component, { sessionId: 'a1', session: { blank: true },
-        useProjection: (key) => key === 'playgroundAuthoring' ? { sessionId: 'a1' } : null });
-    }, '基于一篇论文出题', 'Author from a paper'],
     ['TaskStartOverlay (shell.overlay slot)', (f) => {
       const slot = f.registrations.get('playground.task-start');
       const actions = slot.definition.inject();
@@ -258,7 +253,7 @@ test('all localized slot and panel roots subscribe to language changes via usePl
       const authorEl = f.find(f.render(main.Component, props), (n) => n.type?.name === 'AuthoringPanel');
       f.unmount(main.Component);
       return () => f.render(authorEl.type, authorEl.props);
-    }, '开启 AI 出题对话', 'Start AI authoring chat'],
+    }, '开启出题对话', 'Start authoring chat'],
     ['AuthoringSwitcher', (f) => {
       const main = f.registrations.get('main');
       const tree = f.render(main.Component, { ...main.definition.inject(), controllerSelection: { view: 'author' },
@@ -538,20 +533,27 @@ test('SettingsPage renders cleanly in English with only intentional language-pic
   }
 });
 
-test('AuthoringStarterDock has English labels, editable prompts and feedback without CJK leaks', async (t) => {
+test('Authoring shared StarterDock and StarterPreview have English labels, editable prompts and feedback without CJK leaks', async (t) => {
   const f = await clientFixture(t, {}, englishBrowser());
-  const { Component } = f.registrations.get('playground.authoring.starters');
+  const content = f.registrations.get('playground.authoring.content');
+  const dock = f.registrations.get('playground.controller.starters').Component;
+  const preview = f.registrations.get('playground.controller.starter-preview').Component;
   const prompts = [];
-  const render = () => f.render(Component, {
-    sessionId: 'author', session: { blank: true },
-    useProjection: (key) => key === 'playgroundAuthoring' ? { sessionId: 'author' } : null,
+  const scopeEl = f.render(content.Component, {
+    sessionId: 'author', expectedId: 'author', startersEnabled: true,
+    renderFactorySlot: () => null,
     initializeDraft(_id, prompt) { prompts.push(prompt); return 'blocked'; },
   });
-  const buttons = findAll(render(), (node) => node.type === 'button');
+  const provider = () => f.render(scopeEl.type, scopeEl.props);
+  const renderDock = () => f.renderScoped(provider(), dock, { sessionId: 'author', input: {} });
+  const renderPreview = () => f.renderScoped(provider(), preview, { sessionId: 'author' });
+  const buttons = findAll(renderDock(), (node) => node.type === 'button' && node.props.className === 'pg-starter-button');
   assert.deepEqual(buttons.map(text), ['Author from a paper', 'Turn code or experiment into a task', 'Design a new task from an idea']);
+  buttons[0].props.onPointerEnter({ pointerType: 'mouse' });
+  assertNoUnintendedCjk(renderPreview(), { label: 'Authoring StarterPreview' });
   for (const button of buttons) button.props.onClick();
   assert.deepEqual(prompts, buttons.map((button) => button.props['aria-description']));
-  assert.match(assertNoUnintendedCjk(render(), { label: 'AuthoringStarterDock' }), /composer is unavailable/);
+  assert.match(assertNoUnintendedCjk(renderDock(), { label: 'Authoring StarterDock' }), /composer is temporarily unavailable/);
 });
 
 test('AuthoringPanel renders cleanly in English with zero unintended CJK leaks', async (t) => {
@@ -591,9 +593,10 @@ test('AuthoringPanel renders cleanly in English with zero unintended CJK leaks',
   const render = () => f.render(view().type, view().props);
 
   const empty = assertNoUnintendedCjk(render(), { label: 'AuthoringPanel empty' });
-  assert.match(empty, /Start AI authoring chat/);
+  assert.match(empty, /Authoring Studio/);
+  assert.match(empty, /Start authoring chat/);
   assert.match(empty, /Inspect an existing Harbor directory/);
-  await buttonLabeled(f, render(), '✦ Start AI authoring chat').props.onClick();
+  await buttonLabeled(f, render(), '✦ Start authoring chat').props.onClick();
   const loading = assertNoUnintendedCjk(render(), { label: 'Authoring chat loading' });
   assert.match(loading, /Loading authoring chat/);
   const embedded = f.find(render(), (node) => node.props?.name === 'playground.authoring.session');
@@ -614,8 +617,10 @@ test('AuthoringPanel renders cleanly in English with zero unintended CJK leaks',
   const panelTree = expandComponents(f, render());
   const copy = assertNoUnintendedCjk(panelTree, { label: 'AuthoringPanel' });
   for (const phrase of [
+    'Authoring Studio',
     'Local preflight and package previews do not write to the platform.',
-    'Inspect & Upload', 'Ask AI to fix findings',
+    'Hide inspector', 'Inspect & upload', 'Ask AI to fix findings',
+    'Pick & preflight', 'Review & fix', 'Package & upload',
     'Metadata', 'File preflight', 'Package preview', 'Warning',
     'Snapshot source', 'Agent-visible', 'Hidden grading', 'Package again', 'Fixture task',
   ]) {

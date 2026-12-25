@@ -8,8 +8,49 @@ import { authoringChats, useAuthoringConversation } from './session.js';
 import { UploadPanel } from './upload.js';
 import { authoringCss } from './styles.js';
 
+const RAIL_WIDTH_STORAGE_KEY = 'playground.authoring.railWidth.v1';
+const RAIL_WIDTH_DEFAULT = 380;
+const RAIL_WIDTH_MIN = 300;
+const RAIL_WIDTH_MAX = 580;
+
 const emptyDrafts = () => ({ items: [], selected: null });
 const labels = () => [msg('元数据', 'Metadata'), msg('文件预检', 'File preflight'), msg('打包预览', 'Package preview')];
+const workflowSteps = () => [
+  msg('选目录并预检', 'Pick & preflight'),
+  msg('核对元数据与修复', 'Review & fix'),
+  msg('打包预览与上传', 'Package & upload'),
+];
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function readRailWidth() {
+  try {
+    const raw = globalThis.window?.localStorage?.getItem(RAIL_WIDTH_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    const saved = parsed != null && parsed !== '' ? Number(parsed) : NaN;
+    return Number.isFinite(saved) ? clamp(saved, RAIL_WIDTH_MIN, RAIL_WIDTH_MAX) : RAIL_WIDTH_DEFAULT;
+  } catch {
+    return RAIL_WIDTH_DEFAULT;
+  }
+}
+
+function writeRailWidth(value) {
+  try {
+    globalThis.window?.localStorage?.setItem(RAIL_WIDTH_STORAGE_KEY, JSON.stringify(value));
+  } catch {
+    // Ignore restricted storage or quota errors.
+  }
+}
+
+function dirBasename(directory) {
+  if (!directory || typeof directory !== 'string') return '';
+  const trimmed = directory.replace(/[\\/]+$/, '');
+  if (!trimmed) return directory;
+  const parts = trimmed.split(/[\\/]/).filter(Boolean);
+  return parts.at(-1) || trimmed;
+}
 
 function message(error) {
   return {
@@ -69,16 +110,18 @@ function Preview({ result, prepare, enabled }) {
       archive ? h('span', { className: 'pg-author-mono' }, `ZIP · ${archive.sizeBytes.toLocaleString()} B`) : null,
       archive ? button(msg('重新打包', 'Package again'), prepare, !enabled) : null),
     archive ? h(React.Fragment, null,
-      h('dl', { className: 'pg-author-facts' },
-        h('dt', null, msg('快照来源', 'Snapshot source')), h('dd', null, h('code', null, result.source)),
-        h('dt', null, msg('快照时间', 'Snapshot time')), h('dd', null, h('time', { dateTime: result.snapshotAt }, new Date(result.snapshotAt).toLocaleString())),
-        h('dt', null, 'SHA-256'), h('dd', null, h('code', { title: archive.sha256 }, `${archive.sha256.slice(0, 12)}…${archive.sha256.slice(-4)}`))),
       h('dl', { className: 'pg-author-counts' }, [
         [msg('Agent 可见', 'Agent-visible'), archive.counts.agent],
         [msg('运行时', 'Runtime'), archive.counts.runtime],
         [msg('隐藏评测', 'Hidden grading'), archive.counts.hidden],
         ...(archive.counts.unknown ? [[msg('未分类', 'Unclassified'), archive.counts.unknown]] : []),
-      ].map(([label, count]) => h('div', { key: label }, h('dt', null, label), h('dd', null, count)))))
+      ].map(([label, count]) => h('div', { key: label }, h('dt', null, label), h('dd', null, count)))),
+      h('details', { className: 'pg-author-tech-details' },
+        h('summary', null, msg('技术详情（快照与校验和）', 'Technical details (snapshot & checksum)')),
+        h('dl', { className: 'pg-author-facts' },
+          h('dt', null, msg('快照来源', 'Snapshot source')), h('dd', null, h('code', null, result.source)),
+          h('dt', null, msg('快照时间', 'Snapshot time')), h('dd', null, h('time', { dateTime: result.snapshotAt }, new Date(result.snapshotAt).toLocaleString())),
+          h('dt', null, 'SHA-256'), h('dd', null, h('code', { title: archive.sha256 }, `${archive.sha256.slice(0, 12)}…${archive.sha256.slice(-4)}`)))))
       : h('p', { className: 'pg-author-note' }, msg('预检通过后生成打包预览。', 'A package preview appears after preflight passes.')));
 }
 
@@ -109,12 +152,71 @@ export function AuthoringPanel(props) {
   const [narrow, setNarrow] = React.useState(() => window.matchMedia?.('(max-width: 800px)').matches ?? false);
   const [inspector, setInspector] = React.useState(null);
   const showInspector = inspector ?? !narrow;
+  const [railWidth, setRailWidth] = React.useState(readRailWidth);
+  const railWidthRef = React.useRef(railWidth);
+  railWidthRef.current = railWidth;
+  const [resizingRail, setResizingRail] = React.useState(false);
+  const resizeRailRef = React.useRef({ dragging: false, startX: 0, startW: RAIL_WIDTH_DEFAULT });
+
+  const maxRailWidth = React.useCallback(() => {
+    const hostW = panel.current?.getBoundingClientRect?.().width;
+    if (!hostW) return RAIL_WIDTH_MAX;
+    return clamp(Math.floor(hostW * 0.56), RAIL_WIDTH_MIN, RAIL_WIDTH_MAX);
+  }, []);
+
+  const commitRailWidth = React.useCallback((nextWidth) => {
+    const clamped = Math.round(clamp(nextWidth, RAIL_WIDTH_MIN, maxRailWidth()));
+    railWidthRef.current = clamped;
+    setRailWidth(clamped);
+    writeRailWidth(clamped);
+  }, [maxRailWidth]);
+
   React.useLayoutEffect(() => {
     if (!panel.current || !globalThis.ResizeObserver) return;
     const observer = new ResizeObserver(([entry]) => setNarrow(entry.contentRect.width <= 800));
     observer.observe(panel.current);
     return () => observer.disconnect();
   }, []);
+
+  React.useEffect(() => {
+    const resetRailDrag = () => {
+      resizeRailRef.current.dragging = false;
+      setResizingRail(false);
+    };
+    const host = panel.current;
+    const win = host?.ownerDocument?.defaultView ?? globalThis.window;
+    if (typeof win?.addEventListener !== 'function') {
+      resetRailDrag();
+      return undefined;
+    }
+    const onMove = (event) => {
+      if (!resizeRailRef.current.dragging) return;
+      const delta = resizeRailRef.current.startX - event.clientX;
+      const next = Math.round(clamp(resizeRailRef.current.startW + delta, RAIL_WIDTH_MIN, maxRailWidth()));
+      railWidthRef.current = next;
+      setRailWidth(next);
+    };
+    const onUp = () => {
+      if (!resizeRailRef.current.dragging) return;
+      resizeRailRef.current.dragging = false;
+      setResizingRail(false);
+      writeRailWidth(railWidthRef.current);
+    };
+    win.addEventListener('pointermove', onMove);
+    win.addEventListener('pointerup', onUp);
+    win.addEventListener('pointercancel', onUp);
+    win.addEventListener('blur', onUp);
+    host?.addEventListener?.('lostpointercapture', onUp);
+    return () => {
+      win.removeEventListener('pointermove', onMove);
+      win.removeEventListener('pointerup', onUp);
+      win.removeEventListener('pointercancel', onUp);
+      win.removeEventListener('blur', onUp);
+      host?.removeEventListener?.('lostpointercapture', onUp);
+      resetRailDrag();
+    };
+  }, [maxRailWidth]);
+
   const [session] = React.useState(() => {
     const drafts = memory?.workspaces;
     if (!workspaceId || !drafts) return emptyDrafts();
@@ -269,7 +371,7 @@ export function AuthoringPanel(props) {
     }
   }
 
-  const step = result?.archive ? 2 : state === 'busy' || report ? 1 : 0;
+  const step = result?.archive ? 2 : report ? 1 : 0;
   const metadata = report?.metadata;
   const facts = metadata ? [
     [msg('题目标题', 'Task title'), metadata.title],
@@ -280,35 +382,126 @@ export function AuthoringPanel(props) {
     [msg('评测主张', 'Grading claims'), metadata.claims],
   ].filter(([, value]) => value != null && value !== '') : [];
   const work = labels();
+  const steps = workflowSteps();
   const starting = draft?.chatPending === 'start';
   const cannotStart = !workspaceId || !authoring || picking || starting;
   const cannotPick = !workspaceId || !pickAuthorDirectory || picking || Boolean(draft?.chatPending);
-  const inspectLabel = msg('核验与发布', 'Inspect & Upload');
+  const inspectLabel = msg('核验与发布', 'Inspect & upload');
+  const toggleLabel = showInspector ? msg('收起核验栏', 'Hide inspector') : msg('展开核验栏', 'Inspect & upload');
+  const errorCount = report?.summary?.errors ?? 0;
+  const warningCount = report?.summary?.warnings ?? 0;
+  const issueCount = report?.findings?.length ?? (errorCount + warningCount);
+  const dirName = dirBasename(draft?.directory);
+  const stageLabel = result?.archive
+    ? msg('已打包待上传', 'Packaged · ready to upload')
+    : state === 'busy'
+      ? msg('预检中…', 'Checking…')
+      : report
+        ? issueCount > 0
+          ? msg(`预检有 ${issueCount} 项待修`, issueCount === 1 ? '1 issue to fix' : `${issueCount} issues to fix`)
+          : msg('预检通过', 'Preflight passed')
+        : msg('未预检', 'Not checked');
+  const indicatorTone = errorCount > 0 ? 'error'
+    : (warningCount > 0 || issueCount > 0) ? 'warning'
+      : result?.archive ? 'ready' : '';
 
-  return h('main', { ref: panel, className: 'pg-author', 'aria-label': msg('出题工作台', 'Task authoring workbench') },
+  return h('main', {
+    ref: panel,
+    className: 'pg-author',
+    'data-resizing-rail': resizingRail ? 'true' : undefined,
+    'aria-label': msg('出题工坊', 'Authoring Studio'),
+  },
     h('style', null, authoringCss),
     h('header', { className: 'pg-controller-chat-head pg-author-header' },
       h(AuthoringSwitcher, { chats, activeId, busy: cannotStart, onSelect: switchChat, onCreate: () => chat('start') }),
-      !workspaceId ? h('span', { className: 'pg-author-notice', role: 'status' },
-        msg('请先在顶栏选择已注册的工作区。', 'Choose a registered workspace in the top bar.')) : null,
-      button(inspectLabel, () => setInspector(!showInspector), false, {
-        className: 'pg-button pg-author-toggle', 'aria-expanded': showInspector, 'aria-controls': railId,
-      })),
+      !workspaceId
+        ? h('span', { className: 'pg-author-notice', role: 'status' },
+          msg('请先在顶栏选择已注册的工作区。', 'Choose a registered workspace in the top bar.'))
+        : h('button', {
+          type: 'button',
+          className: 'pg-author-status-pill',
+          'data-tone': indicatorTone || undefined,
+          disabled: cannotPick && !draft?.directory,
+          title: draft?.directory || msg('选择题目目录并打开核验栏', 'Choose a task directory and open the inspector'),
+          onClick: () => {
+            setInspector(true);
+            if (!draft?.directory) return chooseDirectory();
+          },
+        },
+          h('span', { className: 'pg-author-status-dir' }, dirName || msg('未选题目目录', 'No task directory')),
+          h('span', { className: 'pg-author-status-sep', 'aria-hidden': true }, '·'),
+          h('span', { className: 'pg-author-status-stage' }, stageLabel)),
+      h('button', {
+        type: 'button',
+        className: 'pg-button pg-author-toggle',
+        'aria-expanded': showInspector,
+        'aria-controls': railId,
+        onClick: () => setInspector(!showInspector),
+      },
+        indicatorTone ? h('span', { className: 'pg-author-toggle-dot', 'data-tone': indicatorTone, 'aria-hidden': true }) : null,
+        toggleLabel)),
     error ? h('p', { className: 'pg-author-error', role: 'alert' }, message(error)) : null,
     h('div', { className: 'pg-author-body' },
-      h('section', { className: 'pg-controller-chat pg-author-chat', 'aria-label': msg('AI 辅助出题', 'AI authoring'),
+      h('section', { className: 'pg-controller-chat pg-author-chat', 'aria-label': msg('出题对话', 'Authoring chat'),
         hidden: narrow && showInspector },
         conversation || h('div', { className: 'pg-author-empty' },
-          h('h1', null, msg('AI 辅助出题', 'AI-assisted authoring')),
+          h('h1', null, msg('出题工坊', 'Authoring Studio')),
           h('p', null, msg('从论文、代码或想法开始，和 AI 一起设计可验证的 Harbor 题目。',
             'Start with a paper, code or an idea and design a verifiable Harbor task with AI.')),
-          button(starting ? msg('正在创建对话…', 'Creating chat…') : msg('✦ 开启 AI 出题对话', '✦ Start AI authoring chat'),
+          button(starting ? msg('正在创建对话…', 'Creating chat…') : msg('✦ 开启出题对话', '✦ Start authoring chat'),
             () => chat('start'), cannotStart || Boolean(draft?.chatPending), { className: 'pg-button pg-primary' }),
           button(msg('核验已有的 Harbor 目录', 'Inspect an existing Harbor directory'), () => {
             setInspector(true);
             if (!draft?.directory) return chooseDirectory();
           }, cannotPick, { className: 'pg-button pg-author-local' }))),
-      h('aside', { id: railId, className: 'pg-author-rail', 'aria-label': inspectLabel, hidden: !showInspector },
+      showInspector && !narrow ? h('div', {
+        className: 'pg-author-splitter',
+        role: 'separator',
+        'aria-orientation': 'vertical',
+        'aria-label': msg('调节对话区与核验栏宽度', 'Resize chat and inspector width'),
+        'aria-valuemin': RAIL_WIDTH_MIN,
+        'aria-valuemax': RAIL_WIDTH_MAX,
+        'aria-valuenow': railWidth,
+        'data-dragging': resizingRail ? 'true' : undefined,
+        tabIndex: 0,
+        title: msg('左右拖动调节宽度，双击复位', 'Drag to resize, double-click to reset'),
+        onPointerDown: (event) => {
+          if (event.button && event.button !== 0) return;
+          event.preventDefault();
+          try { event.currentTarget?.setPointerCapture?.(event.pointerId); } catch {}
+          resizeRailRef.current = { dragging: true, startX: event.clientX, startW: railWidthRef.current };
+          setResizingRail(true);
+        },
+        onLostPointerCapture: () => {
+          if (!resizeRailRef.current.dragging) return;
+          resizeRailRef.current.dragging = false;
+          setResizingRail(false);
+          writeRailWidth(railWidthRef.current);
+        },
+        onDoubleClick: () => commitRailWidth(RAIL_WIDTH_DEFAULT),
+        onKeyDown: (event) => {
+          if (event.key === 'ArrowLeft') { event.preventDefault(); commitRailWidth(railWidthRef.current + 24); }
+          else if (event.key === 'ArrowRight') { event.preventDefault(); commitRailWidth(railWidthRef.current - 24); }
+          else if (event.key === 'Home') { event.preventDefault(); commitRailWidth(RAIL_WIDTH_MIN); }
+          else if (event.key === 'End') { event.preventDefault(); commitRailWidth(maxRailWidth()); }
+        },
+      }) : null,
+      h('aside', {
+        id: railId,
+        className: 'pg-author-rail',
+        style: narrow ? undefined : { width: `${railWidth}px` },
+        'aria-label': inspectLabel,
+        hidden: !showInspector,
+      },
+        h('p', { className: 'pg-author-intro' },
+          msg('左侧与 AI 对话生成 Harbor 题目文件，右侧选目录做本地预检与确认上传。',
+            'Chat with AI on the left to build Harbor task files; pick the folder here to run local preflight and confirm upload.')),
+        h('ol', { className: 'pg-author-steps', 'aria-label': msg('出题流程', 'Authoring workflow') },
+          steps.map((label, index) => h('li', {
+            key: index,
+            'aria-current': index === step ? 'step' : undefined,
+            'data-done': index < step ? 'true' : undefined,
+          }, h('span', { 'aria-hidden': true }, `0${index + 1}`), label))),
         h('div', { className: 'pg-author-directory' },
           h('div', { className: 'pg-author-actions' },
             button(draft?.directory ? msg('更换题目目录', 'Change task directory') : msg('选择题目目录', 'Choose task directory'),
@@ -321,17 +514,14 @@ export function AuthoringPanel(props) {
               'Choose a single Harbor task directory in this workspace. Check for instruction.md, task.toml, environment/, and tests/test.sh.')),
             h('code', null, 'playground task guide')),
           h('p', null, msg('本地预检和打包预览不会写入平台。', 'Local preflight and package previews do not write to the platform.'))),
-        h('ol', { className: 'pg-author-steps', 'aria-label': msg('出题流程', 'Authoring workflow') },
-          work.map((label, index) => h('li', { key: index, 'aria-current': index === step ? 'step' : undefined },
-            h('span', { 'aria-hidden': true }, `0${index + 1}`), label))),
         state === 'verifying' ? h('p', { className: 'pg-author-mono', role: 'status' }, msg('正在核验打包预览…', 'Verifying the package preview…')) : null,
+        h(Preflight, { report, state, prepare, enabled: canPrepare, fix: () => chat('fixPreflight'), fixing: draft?.chatPending === 'fixPreflight' }),
         h('section', { className: 'pg-author-card', 'aria-label': work[0] },
           h('header', null, h('h2', null, work[0])),
           facts.length ? h('dl', { className: 'pg-author-facts' }, facts.map(([name, value]) =>
             h(React.Fragment, { key: name }, h('dt', null, name), h('dd', null, value))))
             : h('p', { className: 'pg-author-note' }, report ? msg('预检未返回题目信息。', 'Preflight returned no task details.')
               : msg('运行预检后显示题目信息。', 'Run preflight to see task details.'))),
-        h(Preflight, { report, state, prepare, enabled: canPrepare, fix: () => chat('fixPreflight'), fixing: draft?.chatPending === 'fixPreflight' }),
         h(Preview, { result, prepare, enabled: canPrepare }),
         h(UploadPanel, {
           key: JSON.stringify([draft?.id, draft?.directory, result?.snapshotAt, accountVerified, uploadAccount]),

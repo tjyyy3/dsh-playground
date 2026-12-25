@@ -6,9 +6,8 @@ import { createDiagnostics } from './settings/diagnostics.js';
 import { createReleaseChecks } from './settings/release-checks.js';
 import { locales } from './shared/locale.js';
 import { ControllerPanel, ControllerSession, ControllerSessionContent, TRAJECTORY_VIEW_ID } from './controller/index.js';
-import { ControllerStarterDock, ControllerStarterPreview } from './controller/starters.js';
+import { StarterDock, StarterPreview } from './shared/starters.js';
 import { AuthoringSession, AuthoringSessionContent } from './authoring/session.js';
-import { AuthoringStarterDock } from './authoring/starters.js';
 import { PlaygroundWorkbench } from './workbench.js';
 import { TaskStartOverlay } from './tasks/start.js';
 import { PlaygroundToolCard } from './cards/tool.js';
@@ -56,6 +55,48 @@ const plugin = {
       if (!binding || binding.sessionId !== sessionId || ctx.sessions.binding(sessionId) !== binding) return false;
       const retained = ctx.sessions.list.getSnapshot().byId[sessionId]?.retainedBy;
       return retained?.mainView > 0 || authoring && retained?.playgroundAuthoring > 0;
+    }
+    function createDraftInitializer(sessionId, { authoring = false } = {}) {
+      const binding = ctx.sessions?.binding?.(sessionId);
+      return function initializeDraft(expectedId, prompt) {
+        if (expectedId !== sessionId
+          || (!authoring && controllerSelection.sessionId !== sessionId)
+          || !activeComposer(binding, sessionId, authoring)) return 'stale';
+        const input = ctx.get?.('conversation')?.input;
+        if (typeof input?.requestDraftInitialization !== 'function') return 'blocked';
+        try {
+          const composer = input.for?.(binding.ctx);
+          const before = composer?.state?.getSnapshot?.();
+          const starter = appliedStarters.get(binding);
+          const currentStarter = starter && (before?.phase === 'plain' || before?.phase === 'claimed')
+            && before.draft === starter.text && before.draftRev === starter.draftRev ? starter : null;
+          const repeated = currentStarter?.prompt === prompt;
+          const replaceStarter = before?.phase === 'plain' && currentStarter?.onlyPreset;
+          const hasText = before && (before.draft !== '' || before.occurrences?.length > 0);
+          const whenDraftExists = replaceStarter ? 'replace'
+            : hasText || before?.attachmentIds?.length > 0 ? 'append' : 'keep';
+          const result = repeated ? 'applied' : input.requestDraftInitialization(binding, { prompt, whenDraftExists });
+          if (result !== 'applied') return result;
+
+          const appended = whenDraftExists === 'append' && hasText;
+          const after = composer?.state?.getSnapshot?.();
+          if (!repeated) {
+            if (after?.phase === 'plain' || after?.phase === 'claimed') {
+              appliedStarters.set(binding, { prompt, text: after.draft, draftRev: after.draftRev,
+                onlyPreset: after.phase === 'plain' && !appended && after.draft === prompt && (after.occurrences?.length ?? 0) === 0 });
+            } else {
+              appliedStarters.delete(binding);
+            }
+          }
+          // Focus is best effort after the draft has already been applied.
+          try { composer?.focus?.(); } catch {}
+          if (repeated) return currentStarter.onlyPreset ? 'unchanged' : 'unchanged-with-copy';
+          if (replaceStarter) return 'replaced';
+          return appended ? 'appended' : 'applied';
+        } catch {
+          return 'blocked';
+        }
+      };
     }
     ctx.effect(() => () => { for (const release of controllerDrafts.values()) release(); });
     function retainControllerDraft(sessionId) {
@@ -260,78 +301,26 @@ const plugin = {
       return typeof store === 'object' ? store : undefined;
     }
     ctx.slots.inject('conversation.view', () => ctx.slots.inject('playground.authoring.content', () =>
-      ctx.slots.register({ name: 'playground.authoring.content', store: conversationStore() }, AuthoringSessionContent)));
-    ctx.slots.inject('conversation.view', () => ctx.slots.inject('playground.controller.content', () => {
-      return ctx.slots.register({ name: 'playground.controller.content', store: conversationStore(),
-        inject: (sessionId) => {
-          const binding = ctx.sessions?.binding?.(sessionId);
-          return {
-            hooks: { controllerTrajectory },
-            initializeDraft(expectedId, prompt) {
-              if (expectedId !== sessionId || controllerSelection.sessionId !== sessionId || !activeComposer(binding, sessionId)) return 'stale';
-              const input = ctx.get?.('conversation')?.input;
-              if (typeof input?.requestDraftInitialization !== 'function') return 'blocked';
-              try {
-                const composer = input.for?.(binding.ctx);
-                const before = composer?.state?.getSnapshot?.();
-                const starter = appliedStarters.get(binding);
-                const currentStarter = starter && (before?.phase === 'plain' || before?.phase === 'claimed')
-                  && before.draft === starter.text && before.draftRev === starter.draftRev ? starter : null;
-                const repeated = currentStarter?.prompt === prompt;
-                const replaceStarter = before?.phase === 'plain' && currentStarter?.onlyPreset;
-                const hasText = before && (before.draft !== '' || before.occurrences.length > 0);
-                const whenDraftExists = replaceStarter ? 'replace'
-                  : hasText || before?.attachmentIds.length > 0 ? 'append' : 'keep';
-                const result = repeated ? 'applied' : input.requestDraftInitialization(binding, { prompt, whenDraftExists });
-                if (result !== 'applied') return result;
-
-                const appended = whenDraftExists === 'append' && hasText;
-                const after = composer?.state?.getSnapshot?.();
-                if (!repeated) {
-                  if (after?.phase === 'plain' || after?.phase === 'claimed') {
-                    appliedStarters.set(binding, { prompt, text: after.draft, draftRev: after.draftRev,
-                      onlyPreset: after.phase === 'plain' && !appended && after.draft === prompt && after.occurrences.length === 0 });
-                  } else {
-                    appliedStarters.delete(binding);
-                  }
-                }
-                // Focus is best effort after the draft has already been applied.
-                try { composer?.focus?.(); } catch {}
-                if (repeated) return currentStarter.onlyPreset ? 'unchanged' : 'unchanged-with-copy';
-                if (replaceStarter) return 'replaced';
-                return appended ? 'appended' : 'applied';
-              } catch {
-                return 'blocked';
-              }
-            },
-          };
-        } }, ControllerSessionContent);
-    }));
+      ctx.slots.register({
+        name: 'playground.authoring.content',
+        store: conversationStore(),
+        inject: (sessionId) => ({ initializeDraft: createDraftInitializer(sessionId, { authoring: true }) }),
+      }, AuthoringSessionContent)));
+    ctx.slots.inject('conversation.view', () => ctx.slots.inject('playground.controller.content', () =>
+      ctx.slots.register({
+        name: 'playground.controller.content',
+        store: conversationStore(),
+        inject: (sessionId) => ({
+          hooks: { controllerTrajectory },
+          initializeDraft: createDraftInitializer(sessionId),
+        }),
+      }, ControllerSessionContent)));
     ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
       name: 'conversation.input.dock', id: 'playground.controller.starters',
-    }, ControllerStarterDock));
-    ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
-      name: 'conversation.input.dock', id: 'playground.authoring.starters',
-      inject: (sessionId) => {
-        const binding = ctx.sessions.binding?.(sessionId);
-        return {
-          initializeDraft(expectedId, prompt) {
-            if (expectedId !== sessionId || !activeComposer(binding, sessionId, true)) return 'stale';
-            const input = ctx.get?.('conversation')?.input;
-            try {
-              const result = input?.requestDraftInitialization?.(binding, { prompt, whenDraftExists: 'append' });
-              if (result === 'applied') {
-                try { input.for?.(binding.ctx)?.focus?.(); } catch { /* The draft was applied. */ }
-              }
-              return result;
-            } catch { return 'blocked'; }
-          },
-        };
-      },
-    }, AuthoringStarterDock));
+    }, StarterDock));
     ctx.slots.inject('conversation.input.overlay', () => ctx.slots.register({
       name: 'conversation.input.overlay', id: 'playground.controller.starter-preview',
-    }, ControllerStarterPreview));
+    }, StarterPreview));
     ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
       name: 'sidebar.panellist', id: 'playground', order: 20, label: () => 'Playground', locale: 'playground',
     }, PlaygroundIcon));

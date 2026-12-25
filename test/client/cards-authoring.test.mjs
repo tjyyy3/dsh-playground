@@ -361,7 +361,7 @@ test('[authoring-ai] starts inside Author, retains the native chat and routes bo
   const panel = () => f.find(top(), (n) => n.type?.name === 'AuthoringPanel');
   const render = () => f.render(panel().type, panel().props);
   const click = (label) => buttonLabeled(f, render(), label).props.onClick();
-  const start = '✦ 开启 AI 出题对话';
+  const start = '✦ 开启出题对话';
   assert.equal(buttonLabeled(f, render(), start).props.disabled, true);
   assert.match(text(render()), /请选择|请先在顶栏选择已注册的工作区/);
   f.find(top(), (n) => n.type === 'select' && n.props['aria-label'] === '工作区').props.onChange({ target: { value: 'lab' } });
@@ -390,8 +390,13 @@ test('[authoring-ai] starts inside Author, retains the native chat and routes bo
   assert.equal(session({ playgroundAuthoring: author }, 'controller').props.role, 'status');
   const content = session({ playgroundAuthoring: author });
   assert.equal(content.props.name, 'playground.authoring.content');
-  const factory = f.render(contentSlot.Component, { ...content.props.data, sessionId: 'author',
+  assert.equal(content.props.data.startersEnabled, true);
+  assert.equal(session({ playgroundAuthoring: author }, 'author').props.data.expectedId, 'author');
+  const wrapped = f.render(contentSlot.Component, { ...content.props.data, sessionId: 'author',
     renderFactorySlot: (name, data, { slots }) => ({ name, data, view: slots.views(native.props) }) });
+  assert.equal(wrapped.type?.name, 'StarterScope');
+  assert.equal(wrapped.props.enabled, true);
+  const [factory] = [wrapped.props.children].flat();
   assert.equal(factory.name, 'conversation.content');
   assert.deepEqual(factory.data, { variant: 'embedded', phase: 'active', hero: false });
   assert.deepEqual(factory.view.props, { name: 'conversation.session', data: { view: 'chat' } });
@@ -475,8 +480,11 @@ test('[authoring-ai] discovers workspace chats after reload, switches native ref
   assert.deepEqual(calls, []);
   const rail = () => f.find(render(), (node) => node.type === 'aside');
   assert.equal(rail().props.hidden, true);
-  buttonLabeled(f, render(), '核验与发布').props.onClick();
+  assert.equal(f.find(render(), (node) => node.props?.className === 'pg-author-splitter'), undefined);
+  buttonLabeled(f, render(), '展开核验栏').props.onClick();
   assert.equal(rail().props.hidden, false);
+  assert.ok(buttonLabeled(f, render(), '收起核验栏'));
+  assert.equal(f.find(render(), (node) => node.props?.className === 'pg-author-splitter'), undefined);
   assert.ok(f.find(rail(), (node) => node.type?.name === 'UploadPanel'));
   await buttonLabeled(f, rail(), '选择题目目录').props.onClick();
   await buttonLabeled(f, rail(), '开始预检').props.onClick();
@@ -508,7 +516,7 @@ test('[authoring-ai] discovers workspace chats after reload, switches native ref
   workspace.sessionIds = workspace.sessionIds.filter((id) => id !== 'one');
   native.sessions.ids = native.sessions.ids.filter((id) => id !== 'one');
   render();
-  assert.ok(buttonLabeled(f, render(), '✦ 开启 AI 出题对话'));
+  assert.ok(buttonLabeled(f, render(), '✦ 开启出题对话'));
   assert.deepEqual(native.released, ['one', 'two', 'new', 'two', 'one']);
   f.unmount(panel().type);
   assert.equal(native.released.length, native.retained.length);
@@ -544,52 +552,185 @@ test('[authoring-ai] a failed native open releases the reference and retry retai
   assert.deepEqual(native.released, ['saved', 'saved']);
 });
 
-test('[authoring-ai] starter chips only append editable text to a retained blank authoring chat', async (t) => {
+test('[authoring-ai] shared StarterScope, StarterDock and StarterPreview drive blank authoring chats with replace/append/preview', async (t) => {
   const sessionId = 'author';
   const binding = { sessionId, ctx: {} };
-  let current = binding, draft = 'My draft', focused = 0;
+  let current = binding, focused = 0;
+  let snapshot = { draft: '', draftRev: 0, phase: 'plain', attachmentIds: [], occurrences: [] };
   const requests = [];
   const f = await clientFixture(t, {
     sessions: { binding: () => current, list: { getSnapshot: () => ({ byId: { author: { retainedBy: { playgroundAuthoring: 1 } } } }) } },
     get: () => ({ input: {
       requestDraftInitialization(target, options) {
         requests.push({ target, ...options });
-        draft += '\n' + options.prompt;
+        const nextDraft = options.whenDraftExists === 'append' && snapshot.draft
+          ? snapshot.draft + '\n\n' + options.prompt
+          : options.prompt;
+        snapshot = { ...snapshot, draft: nextDraft, draftRev: snapshot.draftRev + 1 };
         return 'applied';
       },
-      for: () => ({ focus() { focused++; } }),
+      for: () => ({ state: { getSnapshot: () => snapshot }, focus() { focused++; } }),
     } }),
   });
-  const slot = f.registrations.get('playground.authoring.starters');
-  assert.equal(slot.definition.name, 'conversation.input.dock');
-  const injected = slot.definition.inject(sessionId);
+  // No duplicate authoring-specific dock slot is registered.
+  assert.equal(f.registrations.get('playground.authoring.starters'), undefined);
+  const dockSlot = f.registrations.get('playground.controller.starters');
+  const previewSlot = f.registrations.get('playground.controller.starter-preview');
+  const sessionSlot = f.registrations.get('playground.authoring.session');
+  const contentSlot = f.registrations.get('playground.authoring.content');
+  assert.equal(dockSlot.definition.name, 'conversation.input.dock');
+  assert.equal(previewSlot.definition.name, 'conversation.input.overlay');
   const marker = { sessionId, workspaceId: 'lab', draftId: crypto.randomUUID() };
-  const render = (values, session = { blank: true }) => f.render(slot.Component,
-    { ...injected, sessionId, session, useProjection: (key) => values[key] });
-  const author = { playgroundAuthoring: marker };
-  for (const values of [{}, { playgroundAuthoring: { ...marker, sessionId: 'other' } },
-    { ...author, playgroundController: {} }, { ...author, playgroundTask: { task: {} } }]) {
-    assert.equal(render(values), null);
-  }
-  assert.equal(render(author, { blank: false }), null);
-  assert.equal(render(author, { blank: true, running: true }), null);
-  assert.equal(render(author, { blank: true, promptAttempted: true }), null);
-  const chips = findAll(render(author), (n) => n.type === 'button');
-  assert.deepEqual(chips.map(text), ['基于一篇论文出题', '把现有实验/代码改成评测题', '从想法直接设计新题']);
+  const checkSession = (sessionState) => f.render(sessionSlot.Component, {
+    sessionId, expectedId: sessionId, workspaceId: 'lab', draftId: marker.draftId,
+    useSession: (select) => select({ openState: 'open', ...sessionState }),
+    useConversation: (select) => select({}),
+    useProjection: (key) => key === 'playgroundAuthoring' ? marker : null,
+    renderSlot: (name, data) => ({ type: 'slot', props: { name, data } }),
+  });
+  assert.equal(checkSession({ blank: false }).props.data.startersEnabled, false);
+  assert.equal(checkSession({ blank: true, running: true }).props.data.startersEnabled, false);
+  assert.equal(checkSession({ blank: true, promptAttempted: true }).props.data.startersEnabled, false);
+  const readyContent = checkSession({ blank: true });
+  assert.equal(readyContent.props.data.startersEnabled, true);
+
+  const injected = contentSlot.definition.inject(sessionId);
+  const scopeFor = (startersEnabled) => {
+    const scopeEl = f.render(contentSlot.Component, {
+      ...injected, ...readyContent.props.data, startersEnabled, sessionId,
+      renderFactorySlot: () => null,
+    });
+    return () => f.render(scopeEl.type, scopeEl.props);
+  };
+  const disabledProvider = scopeFor(false);
+  assert.equal(f.renderScoped(disabledProvider(), dockSlot.Component, { sessionId }), null);
+  assert.equal(f.renderScoped(disabledProvider(), previewSlot.Component, { sessionId }), null);
+
+  const provider = scopeFor(true);
+  const renderDock = () => f.renderScoped(provider(), dockSlot.Component, { sessionId, input: {} });
+  const renderPreview = () => f.renderScoped(provider(), previewSlot.Component, { sessionId });
+  const chips = () => findAll(renderDock(), (n) => n.type === 'button' && n.props.className === 'pg-starter-button');
+  assert.deepEqual(chips().map(text), ['基于一篇论文出题', '把现有实验/代码改成评测题', '从想法直接设计新题']);
   assert.deepEqual(requests, []);
-  for (const chip of chips) chip.props.onClick();
-  assert.equal(requests.length, 3);
+
+  // Pointer hover shows ghost preview in composer overlay without initializing draft.
+  chips()[0].props.onPointerEnter({ pointerType: 'mouse' });
+  const visible = f.find(renderPreview(), (node) => node.props?.['data-visible'] === true);
+  assert.match(text(visible), /Harbor/);
+  assert.deepEqual(requests, []);
+  chips()[0].props.onPointerLeave();
+  assert.equal(f.find(renderPreview(), (node) => node.props?.['data-visible'] === true), undefined);
+
+  // Clicking first starter applies, second replaces untouched preset, third appends after personal edit.
+  chips()[0].props.onClick();
+  assert.equal(requests.at(-1).whenDraftExists, 'keep');
+  assert.equal(requests.at(-1).target, binding);
+  chips()[1].props.onClick();
+  assert.equal(requests.at(-1).whenDraftExists, 'replace');
+  snapshot = { ...snapshot, draft: 'My own note', draftRev: snapshot.draftRev + 1 };
+  chips()[2].props.onClick();
+  assert.equal(requests.at(-1).whenDraftExists, 'append');
   assert.equal(focused, 3);
-  assert.equal(draft, ['My draft', ...requests.map(({ prompt }) => prompt)].join('\n'));
-  for (const { target, prompt, whenDraftExists } of requests) {
-    assert.equal(target, binding);
-    assert.equal(whenDraftExists, 'append');
-    assert.match(prompt, /Harbor/);
-  }
+  assert.match(snapshot.draft, /^My own note\n\n.*Harbor/);
+  assert.ok(buttonLabeled(f, renderDock(), '复制建议'));
+
+  // Stale binding rejects initialization and exposes status + copy fallback.
   current = { ...binding };
-  chips[0].props.onClick();
+  chips()[0].props.onClick();
   assert.equal(requests.length, 3);
-  assert.match(text(render(author)), /暂时无法预填/);
+  assert.match(text(renderDock()), /出题对话已切换/);
+  assert.ok(buttonLabeled(f, renderDock(), '复制建议'));
+});
+
+test('[authoring-ui] resizable split rail persists width, resets on double-click, and header pill + rail steps track workflow state', async (t) => {
+  const storage = new Map();
+  const listeners = new Map();
+  const browser = {
+    localStorage: {
+      getItem: (key) => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+    },
+    addEventListener: (type, fn) => listeners.set(type, fn),
+    removeEventListener: (type) => listeners.delete(type),
+  };
+  let pickCount = 0;
+  let prepareResult = authoringReviewFailure;
+  const f = await clientFixture(t, {
+    uiWorkspace: { pickDirectory: async () => { pickCount++; return '/workspace/harbor-demo'; } },
+    connection: { rpc: { call: async () => ({ ok: true, value: prepareResult }) } },
+  }, browser);
+  const main = f.registrations.get('main');
+  const injected = main.definition.inject();
+  injected.authoringMemory.workspaceId = 'work';
+  const props = {
+    ...injected,
+    controllerSelection: { view: 'author', workspaceId: 'work' },
+    useControllerTarget: (select) => select(null),
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'work', title: 'Workspace' }] }),
+    renderSlot: () => null,
+  };
+  const view = () => f.find(f.render(main.Component, props), (node) => node.type?.name === 'AuthoringPanel');
+  const render = () => f.render(view().type, view().props);
+  await f.mount(view());
+
+  // Brand name, 3-segment header pill, explicit toggle label, onboarding hint, and default rail width.
+  const initial = render();
+  assert.match(text(initial), /出题工坊/);
+  assert.match(text(initial), /左侧与 AI 对话生成 Harbor 题目文件/);
+  const pill = () => f.find(render(), (node) => node.props?.className === 'pg-author-status-pill');
+  assert.match(text(pill()), /未选题目目录.*未预检/);
+  assert.ok(buttonLabeled(f, initial, '收起核验栏'));
+  const rail = () => f.find(render(), (node) => node.type === 'aside');
+  assert.equal(rail().props.style.width, '380px');
+  const splitter = () => f.find(render(), (node) => node.props?.className === 'pg-author-splitter');
+  assert.equal(splitter().props['aria-valuenow'], 380);
+
+  // Dragging splitter updates width, toggles resizing attribute, and persists to localStorage.
+  splitter().props.onPointerDown({ button: 0, clientX: 600, pointerId: 1, preventDefault() {} });
+  assert.equal(render().props['data-resizing-rail'], 'true');
+  listeners.get('pointermove')({ clientX: 520 });
+  assert.equal(rail().props.style.width, '460px');
+  listeners.get('pointerup')();
+  assert.equal(render().props['data-resizing-rail'], undefined);
+  assert.equal(storage.get('playground.authoring.railWidth.v1'), '460');
+
+  // Keyboard resize and double-click reset to 380.
+  splitter().props.onKeyDown({ key: 'ArrowLeft', preventDefault() {} });
+  assert.equal(rail().props.style.width, '484px');
+  splitter().props.onDoubleClick();
+  assert.equal(rail().props.style.width, '380px');
+  assert.equal(storage.get('playground.authoring.railWidth.v1'), '380');
+
+  // Hiding inspector removes splitter and updates toggle text; clicking status pill with no dir opens rail + picker.
+  buttonLabeled(f, render(), '收起核验栏').props.onClick();
+  assert.equal(rail().props.hidden, true);
+  assert.equal(splitter(), undefined);
+  assert.ok(buttonLabeled(f, render(), '展开核验栏'));
+  await pill().props.onClick();
+  assert.equal(pickCount, 1);
+  assert.equal(rail().props.hidden, false);
+  assert.match(text(pill()), /harbor-demo.*未预检/);
+
+  // Preflight failure shows issue count in pill and error dot on toggle; ready package shows packaged stage + collapsed tech details.
+  await buttonLabeled(f, render(), '开始预检').props.onClick();
+  assert.match(text(pill()), /harbor-demo.*预检有 1 项待修/);
+  assert.equal(f.find(render(), (node) => node.props?.className === 'pg-author-toggle-dot').props['data-tone'], 'error');
+
+  prepareResult = {
+    status: 'ready', source: '/workspace/harbor-demo', snapshotAt: '2026-11-29T01:00:00Z',
+    preflight: { summary: { errors: 0, warnings: 0 }, metadata: { title: 'Demo' }, findings: [] },
+    archive: { sizeBytes: 2048, sha256: 'f'.repeat(64), counts: { agent: 1, runtime: 1, hidden: 1, unknown: 0 } },
+  };
+  await buttonLabeled(f, f.expand(render(), ['Preflight']), '重新预检').props.onClick();
+  assert.match(text(pill()), /harbor-demo.*已打包待上传/);
+  assert.equal(f.find(render(), (node) => node.props?.className === 'pg-author-toggle-dot').props['data-tone'], 'ready');
+  const preview = f.render(f.find(render(), (node) => node.type?.name === 'Preview').type, f.find(render(), (node) => node.type?.name === 'Preview').props);
+  const details = f.find(preview, (node) => node.type === 'details' && node.props?.className === 'pg-author-tech-details');
+  assert.ok(details);
+  assert.equal(details.props.open, undefined);
+  assert.match(text(details), /ffffffffffff/);
+  f.unmount(view().type);
 });
 
 test('[authoring-local] renders the selected draft, CLI findings and trusted preview', async (t) => {
