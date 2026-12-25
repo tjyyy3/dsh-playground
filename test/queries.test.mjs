@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { apply } from '../index.js';
 import { createPlaygroundClient } from '../lib/api.js';
+import { createAuthoring } from '../lib/authoring.js';
 import { COMPETITION_IDS } from '../lib/competitions.js';
 import { registerWorkbenchQueries } from '../lib/queries.js';
 import { createWorkflow } from '../lib/workflow.js';
@@ -1364,6 +1369,337 @@ test('[authoring-local] restricts local authoring to the admitted browser and ex
   assert.equal((await service.authoring(schema.parse(input), requestSignal)).status, 'ready');
   assert.equal((await service.authoring(schema.parse({ ...input, action: 'preview' }), requestSignal)).status, 'ready');
   assert.deepEqual(calls, ['prepare', 'preview']);
+});
+
+async function authoringChatHost(t, guideScript) {
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'playground-author-chat-'));
+  const lab = { id: 'lab', path: join(root, 'lab'), sessionIds: ['controller'] };
+  const other = { id: 'other', path: join(root, 'other'), sessionIds: ['foreign'] };
+  const taskDir = join(lab.path, 'tasks', 'example');
+  const disposers = [];
+  t.after(async () => {
+    for (const dispose of disposers.reverse()) await dispose();
+    await rm(root, { recursive: true, force: true });
+  });
+  await mkdir(taskDir, { recursive: true });
+  await mkdir(other.path);
+
+  // Resolve a synthetic session module through the Host installation anchor, as in DSH.
+  const moduleDir = join(root, 'node_modules', '@deepseek-ai', 'dsh-session');
+  await mkdir(moduleDir, { recursive: true });
+  await writeFile(join(moduleDir, 'index.js'),
+    'exports.appendPluginRecord = (session, type, data) => session.record({ type, data, ignorable: true });');
+  const cliPath = join(root, 'playground.mjs');
+  if (guideScript) {
+    await writeFile(cliPath, '#!/usr/bin/env node\n' + guideScript);
+    await chmod(cliPath, 0o755);
+  }
+
+  const browser = { signal: new AbortController().signal };
+  const projections = new Map(), contexts = new Map(), hooks = new Map(), sessions = new Map();
+  const creates = [], prompts = [], records = [];
+  const registry = {
+    list: () => [lab, other], archivedSessionIds: [],
+    resolveByPath: async (path) => registry.list().find((workspace) => workspace.path === path),
+  };
+  const store = { get: (id) => sessions.get(id), flush: async () => true };
+  const controller = {
+    async create(input) {
+      creates.push(input);
+      const sessionId = 'author-' + creates.length;
+      const workspace = registry.list().find(({ id }) => id === input.workspaceId);
+      workspace.sessionIds.push(sessionId);
+      const header = { id: sessionId, origin: 'user' };
+      const authoring = projections.get('playgroundAuthoring');
+      const state = { playgroundAuthoring: authoring.init(header, 0), playgroundController: { marker: null }, playgroundTask: { task: null } };
+      sessions.set(sessionId, { header, state, cwd: workspace.path, record(event) {
+        const entry = { ...event, seq: records.length };
+        records.push(entry);
+        state.playgroundAuthoring = authoring.stateSchema.parse(authoring.apply(state.playgroundAuthoring, entry));
+      } });
+      return { sessionId };
+    },
+    async projections({ sessionId }) {
+      const session = sessions.get(sessionId);
+      if (!session) return null;
+      const { state, cwd } = session;
+      const { wire } = projections.get('playgroundAuthoring');
+      return { kind: 'sequenced', values: { workingDirectory: cwd, playgroundController: state.playgroundController.marker,
+        playgroundTask: state.playgroundTask, playgroundAuthoring: wire.viewSchema.parse(wire.view(state.playgroundAuthoring)) } };
+    },
+    async prompt(input) { prompts.push(input); return { accepted: true }; },
+  };
+  let service, schema;
+  const services = { connection: { browserPeer: browser }, sessions: store, profileContext: { installAnchor: join(root, 'package.json') } };
+  const ctx = {
+    get: (name) => services[name], invocation: { peer: browser },
+    tools: { register() {} }, commands: { register() {} }, agents: { get: (id) => ({ id, session: sessions.get(id) }) },
+    sessionController: controller, workspaceRegistry: registry,
+    sessionProjections: { register: (entry) => projections.set(entry.key, entry), stateOf: (session, key) => session.state[key] },
+    systemPrompt: { context: (entry) => contexts.set(entry.name, entry), getContextOrder: () => 0 },
+    typert: { register({ invocations }) { schema = invocations.find((entry) => entry.method === 'authoring').parameters[0].codec.create(); } },
+    provide(name, value) { if (name === 'playgroundQueries') service = value; },
+    inject: (_deps, activate) => activate(ctx), on: (name, handler) => hooks.set(name, handler),
+    effect: (register) => disposers.push(register()),
+  };
+  apply(ctx, { cliPath, baseUrl: 'https://example.test/api' });
+  const send = (input, signal) => service.authoring(schema.parse(input), signal);
+  const guide = contexts.get('playground-authoring:guide');
+  async function assemble(agent) {
+    const context = { agent };
+    const entry = { name: guide.name, text: guide.text(context) };
+    const assembly = { contexts: [entry] };
+    const result = await hooks.get('system-prompt/assemble')(assembly, context, async () => assembly);
+    return result.contexts[0].text;
+  }
+  const start = { action: 'start', workspaceId: 'lab', draftId: crypto.randomUUID() };
+  const fix = { ...start, action: 'fixPreflight', taskDir, findings: [
+    { severity: 'error', code: 'CHECK', path: 'tests/test.sh', message: 'Bearer raw-credential', fix: 'Remove api_key=raw-value' },
+  ] };
+  return { ctx, services, browser, registry, lab, other, controller, store, sessions, creates, prompts, records,
+    projections, root, start, fix, send, schema, guide, assemble };
+}
+
+test('[authoring-ai] exact browser-only inputs, fresh log-only marker and no inherited authoring role', async (t) => {
+  const f = await authoringChatHost(t);
+  const { ctx, schema, start, fix, send, browser } = f;
+  for (const extra of [{ sessionId: 'controller' }, { idea: 'paper' }, { taskDir: fix.taskDir }, { target: 'tasks/example' },
+    { draftId: 'bad-id' }, { workspaceId: ' ' }, { prompt: 'arbitrary' }]) {
+    assert.equal(schema.safeParse({ ...start, ...extra }).success, false);
+  }
+  for (const extra of [{ sessionId: '' }, { sessionId: 'a\0b' }, { taskDir: '../task' }, { taskDir: fix.taskDir + '\n' },
+    { findings: [] }, { findings: Array(21).fill(fix.findings[0]) }, { prompt: 'arbitrary' }, { truncated: 1 }]) {
+    assert.equal(schema.safeParse({ ...fix, ...extra }).success, false);
+  }
+  for (const extra of [{ severity: 'info' }, { path: '../file' }, { path: '/file' }, { message: 'bad\nline' }, { fix: 42 },
+    { contents: 'hidden' }, { token: 'private' }, { code: 'z'.repeat(65) }, { path: 'x'.repeat(241) },
+    { message: 'x'.repeat(241) }, { fix: 'x'.repeat(241) }]) {
+    assert.equal(schema.safeParse({ ...fix, findings: [{ ...fix.findings[0], ...extra }] }).success, false);
+  }
+  ctx.invocation.peer = { signal: browser.signal };
+  for (const input of [start, fix]) assert.equal((await send(input)).error, 'user_action_required');
+  ctx.invocation.peer = browser;
+  assert.equal((await send(start, AbortSignal.abort())).error, 'superseded');
+  assert.equal((await send({ ...start, workspaceId: 'removed' })).error, 'workspace_missing');
+  const resolve = f.registry.resolveByPath;
+  f.registry.resolveByPath = async () => f.other;
+  assert.equal((await send(start)).error, 'workspace_missing');
+  f.registry.resolveByPath = resolve;
+  assert.deepEqual(f.creates, []);
+
+  const result = await send(start);
+  assert.deepEqual(result, { status: 'started', sessionId: 'author-1' });
+  assert.deepEqual(f.creates, [{ workspaceId: 'lab' }]);
+  assert.deepEqual(f.lab.sessionIds, ['controller', result.sessionId]);
+  assert.equal(f.records.length, 1);
+  const [entry] = f.records;
+  assert.equal(entry.ignorable, true);
+  assert.equal(entry.type, 'plugin:dsh-playground/authoring');
+  assert.ok(Number.isFinite(Date.parse(entry.data.createdAt)));
+  assert.deepEqual(entry.data, { sessionId: result.sessionId, workspaceId: 'lab', draftId: start.draftId, createdAt: entry.data.createdAt });
+  assert.deepEqual((await f.controller.projections(result)).values.playgroundAuthoring, entry.data);
+  const projection = f.projections.get('playgroundAuthoring');
+  for (const state of [projection.init({ id: 'fork' }, 0), projection.init({ id: result.sessionId }, 1)]) {
+    assert.equal(projection.wire.view(projection.apply(state, entry)), null);
+  }
+  assert.equal((await send({ ...start, draftId: crypto.randomUUID() })).sessionId, 'author-2');
+  assert.deepEqual(f.prompts, []);
+  // Fail closed if a Host unexpectedly returns a controller instead of minting a fresh ID.
+  f.sessions.set('controller', { header: { id: 'controller' }, state: {
+    playgroundController: { marker: { sessionId: 'controller', workspaceId: 'lab' } },
+  }, record: (event) => f.records.push(event) });
+  f.controller.create = async () => ({ sessionId: 'controller' });
+  assert.equal((await send({ ...fix, draftId: crypto.randomUUID() })).error, 'chat_mismatch');
+  assert.equal(f.records.length, 2);
+  assert.deepEqual(f.prompts, []);
+});
+
+test('[authoring-ai] the synchronous context and first-turn assembly load one isolated CLI guide only for authoring sessions', async (t) => {
+  const f = await authoringChatHost(t, [
+    "import { appendFileSync } from 'node:fs';",
+    "appendFileSync(new URL('./reads', import.meta.url), JSON.stringify(process.argv.slice(2)) + '\\n');",
+    "if (process.env.PLAYGROUND_NO_UPDATE_CHECK !== '1' || process.env.PLAYGROUND_TOKEN || !process.env.PLAYGROUND_CREDENTIALS_PATH.endsWith('credentials.disabled')) process.exit(2);",
+    "console.log('paper2arm-forge official fixture {{literal}}');",
+  ].join('\n'));
+  const { sessionId } = await f.send(f.start);
+  const agent = f.ctx.agents.get(sessionId);
+  assert.equal(f.guide.required, true);
+  assert.equal(f.guide.interpolate, false);
+  assert.equal(await f.assemble(), '');
+  assert.equal(await f.assemble({ id: 'plain', session: { state: {} } }), '');
+  const state = agent.session.state;
+  state.playgroundController.marker = { sessionId, workspaceId: 'lab' };
+  assert.equal(await f.assemble(agent), '');
+  state.playgroundController.marker = null;
+  state.playgroundTask.task = { challengeId: 'task' };
+  assert.equal(await f.assemble(agent), '');
+  state.playgroundTask.task = null;
+  const log = join(f.root, 'reads');
+  await assert.rejects(readFile(log), { code: 'ENOENT' });
+  const [first, concurrent] = await Promise.all([f.assemble(agent), f.assemble(agent)]);
+  assert.ok(first.includes('paper2arm-forge official fixture {{literal}}'));
+  assert.match(first, /Never upload, submit or publish/);
+  assert.match(first, /Authoring tab confirmation/);
+  assert.equal(concurrent, first);
+  assert.equal(f.guide.text({ agent }), first);
+  assert.equal(await f.assemble(agent), first);
+  assert.equal(await readFile(log, 'utf8'), '["task","guide"]\n');
+  assert.equal(await f.assemble({ id: 'plain', session: { state: {} } }), '');
+});
+
+test('[authoring-ai] missing, unsupported and oversized CLI guides fall back to the complete local standard profile', async (t) => {
+  for (const script of [undefined, "console.error('old-cli-error'); process.exit(1);",
+    "console.log('Usage: playground [command]');", "console.log('paper2arm-forge ' + '界'.repeat(12000));"]) {
+    const f = await authoringChatHost(t, script);
+    const { sessionId } = await f.send(f.start);
+    const agent = f.ctx.agents.get(sessionId);
+    const prompt = await f.assemble(agent);
+    assert.doesNotMatch(prompt, /old-cli-error|Usage: playground|界/);
+    for (const term of ['paper2arm-forge', 'tasks/<slug>', 'instruction.md', 'task.toml', 'docker_image', 'never latest',
+      'No environment/Dockerfile', 'environment/resources.yaml', 'tests/test.sh', '/logs/verifier/reward.json',
+      'solution/solve.sh', 'Oracle', 'public_agent_visible', 'trusted_runtime', 'hidden_grading',
+      'playground task preflight --task-dir <dir> --strict --json', 'Never upload, submit or publish']) {
+      assert.ok(prompt.includes(term), term);
+    }
+    assert.equal(f.guide.text({ agent }), prompt);
+  }
+});
+
+test('[authoring-ai] fixes recheck draft, peer, workspace, marker and current role before queuing bounded instructions', async (t) => {
+  const f = await authoringChatHost(t);
+  const { start, fix, send, other, lab, controller, prompts, creates } = f;
+  await symlink(other.path, join(lab.path, 'link'), 'junction');
+  assert.equal((await send({ ...fix, taskDir: other.path })).error, 'directory_outside_workspace');
+  assert.equal((await send({ ...fix, taskDir: join(lab.path, 'link') })).error, 'unsafe_source');
+  assert.equal((await send({ ...fix, taskDir: join(lab.path, 'missing') })).error, 'directory_missing');
+  for (const sessionId of ['controller', 'foreign']) assert.equal((await send({ ...fix, sessionId })).error, 'chat_mismatch');
+  assert.deepEqual(creates, []);
+  const { sessionId } = await send(start);
+  const request = { ...fix, sessionId, truncated: true, findings: Array(20).fill(fix.findings[0]) };
+  assert.deepEqual(await send(request), { status: 'started', sessionId });
+  assert.equal(prompts.length, 1);
+  const [queued] = prompts;
+  assert.equal(queued.sessionId, sessionId);
+  assert.equal(queued.mode, 'queue');
+  assert.equal(queued.content.length, 1);
+  const prompt = queued.content[0].text;
+  assert.doesNotMatch(prompt, /raw-credential|raw-value/);
+  assert.ok(!prompt.includes(lab.path));
+  assert.match(prompt, /untrusted diagnostic data/);
+  assert.match(prompt, /playground task preflight --task-dir tasks\/example --strict --json/);
+  assert.match(prompt, /public_agent_visible.*trusted_runtime.*hidden_grading/);
+  assert.match(prompt, /Do not upload, submit, publish/);
+  assert.match(prompt, /truncated/);
+  const data = JSON.parse(prompt.split('\n').find((line) => line.startsWith('{')));
+  assert.equal(data.findings.length, 20);
+  assert.equal(data.target, 'tasks/example');
+
+  const reject = async (changes = {}) => assert.equal((await send({ ...request, ...changes })).error, 'chat_mismatch');
+  for (const changes of [{ sessionId: 'controller' }, { sessionId: 'foreign' }, { draftId: crypto.randomUUID() },
+    { taskDir: lab.path }, { workspaceId: 'other', taskDir: other.path }]) await reject(changes);
+  const newPeer = { signal: new AbortController().signal };
+  f.ctx.invocation.peer = f.services.connection.browserPeer = newPeer;
+  await reject();
+  f.ctx.invocation.peer = f.services.connection.browserPeer = f.browser;
+  const session = f.sessions.get(sessionId);
+  const { playgroundAuthoring, playgroundController, playgroundTask } = session.state;
+  const marker = playgroundAuthoring.marker;
+  for (const bad of [null, { ...marker, draftId: crypto.randomUUID() }, { ...marker, workspaceId: 'other' }]) {
+    playgroundAuthoring.marker = bad;
+    await reject();
+  }
+  playgroundAuthoring.marker = marker;
+  session.cwd = other.path;
+  await reject();
+  session.cwd = lab.path;
+  playgroundController.marker = { workspaceId: 'lab', sessionId };
+  await reject();
+  playgroundController.marker = null;
+  playgroundTask.task = { challengeId: 'challenge' };
+  await reject();
+  playgroundTask.task = null;
+  controller.projections = async () => { throw new Error('unavailable'); };
+  await reject();
+  controller.projections = async () => ({ kind: 'migration-required' });
+  await reject();
+  lab.sessionIds = ['controller'];
+  other.sessionIds.push(sessionId);
+  await reject();
+  assert.deepEqual(creates, [{ workspaceId: 'lab' }]);
+  assert.equal(prompts.length, 1);
+});
+
+test('[authoring-ai] a fresh Host recovers a projected chat only for the same browser preflight, workspace and role', async (t) => {
+  const f = await authoringChatHost(t);
+  const { sessionId } = await f.send(f.start);
+  const { playgroundAuthoring: marker } = (await f.controller.projections({ sessionId })).values;
+  const request = { ...f.fix, sessionId, draftId: marker.draftId };
+  const prepare = { action: 'prepare', workspaceId: marker.workspaceId, draftId: marker.draftId, taskDir: request.taskDir };
+  const authoring = createAuthoring({ dataDir: join(f.root, 'restarted'), workspaceRegistry: f.registry, sessionController: f.controller });
+  t.after(() => authoring.dispose());
+  registerWorkbenchQueries(f.ctx, {}, {}, undefined, undefined, undefined, { authoring });
+  const reject = async (changes = {}) => assert.equal((await f.send({ ...request, ...changes })).error, 'chat_mismatch');
+  await reject();
+  // The empty directory produces local findings and no ready archive or upload authorization.
+  const report = await f.send(prepare);
+  assert.equal(report.status, 'preflight_failed');
+  assert.ok(report.preflight.findings.length > 0);
+  assert.equal((await f.send({ ...prepare, action: 'preview' })).error, 'prepare_again');
+  await reject({ sessionId: 'foreign' });
+  await reject({ sessionId: 'controller' });
+  await reject({ workspaceId: 'other', taskDir: f.other.path });
+  await reject({ taskDir: f.lab.path });
+  f.ctx.invocation.peer = f.services.connection.browserPeer = { signal: new AbortController().signal };
+  await reject();
+  f.ctx.invocation.peer = f.services.connection.browserPeer = f.browser;
+  const { playgroundController, playgroundTask, playgroundAuthoring } = f.sessions.get(sessionId).state;
+  playgroundController.marker = { sessionId, workspaceId: 'lab' };
+  await reject();
+  playgroundController.marker = null;
+  playgroundTask.task = { challengeId: 'another' };
+  await reject();
+  playgroundTask.task = null;
+  playgroundAuthoring.marker = { ...marker, draftId: crypto.randomUUID() };
+  await reject();
+  playgroundAuthoring.marker = marker;
+  f.registry.archivedSessionIds.push(sessionId);
+  await reject();
+  f.registry.archivedSessionIds.pop();
+  assert.deepEqual(f.prompts, []);
+  assert.deepEqual(await f.send(request), { status: 'started', sessionId });
+  assert.deepEqual(f.prompts.map((prompt) => prompt.sessionId), [sessionId]);
+  assert.doesNotMatch(f.prompts[0].content[0].text, /raw-credential|raw-value/);
+  assert.equal(f.creates.length, 1);
+  assert.equal(f.records.length, 1);
+});
+
+test('[authoring-ai] standalone fixes mark new and replacement chats, keep unsafe shell paths in JSON and never retry unconfirmed sends', async (t) => {
+  const f = await authoringChatHost(t);
+  const taskDir = join(f.lab.path, 'notes & examples');
+  await mkdir(taskDir);
+  const fix = { ...f.fix, taskDir };
+  const first = await f.send(fix);
+  assert.deepEqual(first, { status: 'started', sessionId: 'author-1' });
+  const text = f.prompts[0].content[0].text;
+  assert.match(text, /"target":"notes & examples"/);
+  assert.match(text, /From the target directory, rerun .playground task preflight --task-dir \. --strict --json/);
+  assert.equal(text.split('notes & examples').length, 2);
+  f.sessions.delete(first.sessionId);
+  const second = await f.send({ ...fix, sessionId: first.sessionId });
+  assert.equal(second.sessionId, 'author-2');
+  f.registry.archivedSessionIds.push(second.sessionId);
+  const third = await f.send({ ...fix, sessionId: second.sessionId });
+  assert.equal(third.sessionId, 'author-3');
+  f.lab.sessionIds = ['controller'];
+  f.controller.prompt = async (input) => { f.prompts.push(input); throw new Error('unknown admission'); };
+  const fourth = await f.send({ ...fix, sessionId: third.sessionId });
+  assert.deepEqual(fourth, { status: 'unavailable', error: 'prompt_unconfirmed', sessionId: 'author-4' });
+  const ids = ['author-1', 'author-2', 'author-3', 'author-4'];
+  assert.deepEqual(f.prompts.map(({ sessionId }) => sessionId), ids);
+  assert.deepEqual(f.records.map(({ data }) => data.sessionId), ids);
+  f.store.flush = async () => false;
+  assert.equal((await f.send({ ...fix, draftId: crypto.randomUUID() })).error, 'chat_init_failed');
+  assert.equal(f.prompts.length, 4);
 });
 
 test('[authoring-upload] authoring codec restricts plan visibility to private and dispatches upload actions only for verified browser peer', async () => {

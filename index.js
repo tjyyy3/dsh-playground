@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { controllerCommand, controllerProjection, controllerNoticesProjection, observedProjection, createController } from './lib/controller.js';
 import { createPlaygroundCli } from './lib/cli.js';
 import { createAuthoring } from './lib/authoring.js';
+import { authoringProjection, registerAuthoringGuide } from './lib/authoring-chat.js';
 import { createPlaygroundClient } from './lib/api.js';
 import { createReadCache, defaultReadCacheDir } from './lib/read-cache.js';
 import { normalizeSettings, createTokenResolver, pluginConfigTarget } from './lib/host/settings.js';
@@ -24,6 +25,7 @@ export const inject = ['tools'];
 export function apply(ctx, config) {
   const settings = normalizeSettings(config);
   const { allowControllerCodexChats } = settings;
+  const hostModule = (name) => import(pathToFileURL(createRequire(ctx.get('profileContext').installAnchor).resolve(name)).href);
   const pluginManager = () => {
     try {
       const manager = ctx.get?.('pluginManager');
@@ -36,8 +38,7 @@ export function apply(ctx, config) {
   const releaseQuery = createReleaseQuery({ channel: settings.releaseChannel, pluginManager, canInstall,
     async compatibility(metadata) {
       try {
-        const anchor = ctx.get('profileContext').installAnchor;
-        const boot = await import(pathToFileURL(createRequire(anchor).resolve('@deepseek-ai/dsh-app-boot')).href);
+        const boot = await hostModule('@deepseek-ai/dsh-app-boot');
         return boot.evaluatePluginCompatibility(metadata) === undefined;
       } catch { return undefined; }
     } });
@@ -75,6 +76,7 @@ export function apply(ctx, config) {
       scope.effect?.(() => () => { unsubscribeCredentials(); });
     }
     scope.sessionProjections.register(workflowProjection);
+    scope.sessionProjections.register(authoringProjection);
     scope.sessionProjections.register(controllerProjection);
     scope.sessionProjections.register(controllerNoticesProjection);
     scope.sessionProjections.register(observedProjection);
@@ -86,6 +88,11 @@ export function apply(ctx, config) {
       tokenStatus: resolveToken.inspect, isController: controller.owns });
     authoring = createAuthoring({
       workspaceRegistry: scope.workspaceRegistry,
+      sessionController: scope.sessionController,
+      async sessionApi() {
+        const { appendPluginRecord } = await hostModule('@deepseek-ai/dsh-session');
+        return { appendPluginRecord, sessions: scope.get('sessions'), sessionProjections: scope.sessionProjections };
+      },
       cli,
       uploadCli: cli,
       readClient: client,
@@ -108,6 +115,7 @@ export function apply(ctx, config) {
         authoring, cli, validation, readCache, allowControllerCodexChats, resolvePluginConfig: () => pluginConfigTarget(ctx),
       }));
     scope.inject(['systemPrompt'], (promptScope) => {
+      registerAuthoringGuide(promptScope, cli, controller);
       promptScope.systemPrompt.context({ name: 'playground-controller:current',
         order: promptScope.systemPrompt.getContextOrder('WORKING_DIRECTORY') + 1,
         required: true, interpolate: false, text: ({ agent }) => {

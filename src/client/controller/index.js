@@ -1303,7 +1303,9 @@ function ControllerPanel(props) {
       taskRailStatus = h('p', { role: 'status' }, controllerChecking);
     }
   }
-  const activeWorkspace = authoringView ? workspaces.items.find((item) => item.workspaceId === authorWorkspaceId) : selectedWorkspace;
+  const activeWorkspace = authoringView
+    ? workspaces.phase === 'ready' && workspaces.state !== 'error' && workspaces.items.find((item) => item.workspaceId === authorWorkspaceId)
+    : selectedWorkspace;
   const showTaskPane = view === 'controller' && railVisible;
   const hasExternalCodexChats = Boolean(workspaceId && expectedId && props.codexChats);
   const showExternalCodexChats = workbenchActive && showTaskPane;
@@ -1593,6 +1595,8 @@ function ControllerPanel(props) {
         onBrowseCatalog: browse } : { handoff, catalogDestination, controllerRows: progressRows }) })) : null),
       authoringView ? h(AuthoringPanel, { key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace), configuredBase]),
         workspaceId: activeWorkspace ? authorWorkspaceId : '', memory: props.authoringMemory,
+        sessions, workspace: activeWorkspace, archivedSessionIds: workspaces.archivedSessionIds,
+        SessionProvider: props.SessionProvider, renderSlot, retainAuthoringSession: props.retainAuthoringSession,
         authoring: props.authoring, pickAuthorDirectory: props.pickAuthorDirectory,
         accountVerified: authStatus === 'authenticated' && Boolean(uploadAccount), uploadAccount,
         accountIdentityMissing: authStatus === 'authenticated' && !uploadAccount }) : null,
