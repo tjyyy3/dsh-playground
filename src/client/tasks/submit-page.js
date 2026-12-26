@@ -8,7 +8,7 @@ import { h } from '../shared/react.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { css } from '../shared/styles.js';
 import { safeMessage } from '../shared/errors.js';
-import { copyCanvasAsPng, downloadCanvasAsPng } from '../shared/share-image.js';
+import { copyCanvasAsPng, downloadCanvasAsPng, stripMarkdownSyntax } from '../shared/share-image.js';
 import { webRootOf } from '../shared/web-address.js';
 import { attemptKey, clock, displayAttemptTime as displayTime, receiptAttemptId, submissionCountsLine, submissionLimitsOf, taskAttemptScope, taskBundleMissingIds, withHistoryAttempt, withLatestAttempt } from './attempts.js';
 import { evaluationDiagnosticsBlock, quotaBadge, scoringQueueBlock, subtypeBadge } from './attempt-diagnostics.js';
@@ -33,15 +33,7 @@ const rowKey = ({ id, challengeId, baseUrl }) => JSON.stringify([challengeId, id
 const button = (label, onClick, props) => h('button', { type: 'button', className: 'pg-button', onClick, ...props }, label);
 const historyContext = () => msg('当前账号 · 包括在终端或其他工具中完成的提交', 'Current account · Includes submissions made in the terminal and other tools');
 const description = () => msg('按时间从新到旧 · 包括在终端和其他工具中完成的提交', 'Newest first · Includes submissions made in the terminal and other tools');
-const summaryText = (value) => cleanDetail(value, { preserveLayout: true })
-  .replace(/^[ \t]{0,3}\[[^\]\r\n]+\]:[^\r\n]*$/gm, '')
-  .replace(/!?\[([^\]\r\n]*)\](?:\((?:[^\s()]|\([^\s()]*\))*(?:[ \t]+["'][^"'\r\n]*["'])?\)?|\[[^\]\r\n]*\])/g, '$1')
-  .replace(/^[ \t]*(?:>[ \t]*)+/gm, '')
-  .replace(/^[ \t]{0,3}(?:#{1,6}(?:[ \t]+|$)|[-+*][ \t]+|\d+[.)][ \t]+)/gm, '')
-  .replace(/[ \t]+#{1,6}[ \t]*$/gm, '')
-  .replace(/^[ \t]{0,3}(?:=+|-+)[ \t]*$/gm, '')
-  .replace(/`+|\*+|~{2,}/g, '')
-  .replace(/(?<![\p{L}\p{N}_])_+|_+(?![\p{L}\p{N}_])/gu, '').trim();
+const summaryText = (value) => stripMarkdownSyntax(cleanDetail(value, { preserveLayout: true }));
 
 const attemptChallengeTitle = (attempt) => msg(attempt?.challengeTitleZh || attempt?.challengeTitle, attempt?.challengeTitle || attempt?.challengeTitleZh) || attempt?.challengeId;
 
@@ -397,9 +389,8 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const [detail, setDetail] = React.useState({});
   const [leaderboard, setLeaderboard] = React.useState({});
   const [copyResult, setCopyResult] = React.useState({});
-  const copyTimer = React.useRef();
   const [shareResult, setShareResult] = React.useState({});
-  const shareTimer = React.useRef();
+  const exportTimer = React.useRef();
   const [preview, setPreview] = React.useState({});
   const [openedPreview, setOpenedPreview] = React.useState(null);
   const load = async (refresh = false) => {
@@ -436,7 +427,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   };
   React.useEffect(() => {
     void load();
-    return () => { scope.abort('detail'); scope.abort('preview'); clearTimeout(copyTimer.current); clearTimeout(shareTimer.current); };
+    return () => { scope.abort('detail'); scope.abort('preview'); scope.abort('export'); clearTimeout(exportTimer.current); };
   }, [scope]);
   const current = detail.scope === scope ? detail : {};
   const fresh = current.attempt && !olderDetail(attempt, current.attempt) ? current.attempt : undefined;
@@ -483,10 +474,9 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const currentShare = shareResult.scope === scope ? shareResult : {};
   const copy = async () => {
     if (!active || !Number.isFinite(finalScore)) return;
-    const read = scope.begin('copy');
+    const read = scope.begin('export');
     if (!read) return;
-    clearTimeout(copyTimer.current);
-    clearTimeout(shareTimer.current);
+    clearTimeout(exportTimer.current);
     const summary = resultSummary(value, topScore);
     setCopyResult({});
     setShareResult({});
@@ -494,7 +484,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       await globalThis.navigator.clipboard.writeText(summary);
       if (read.isCurrent()) {
         setCopyResult({ scope, copied: true });
-        copyTimer.current = setTimeout(() => { if (scope.isCurrent()) setCopyResult({}); }, 2500);
+        exportTimer.current = setTimeout(() => { if (scope.isCurrent()) setCopyResult({}); }, 2500);
       }
     } catch {
       if (read.isCurrent()) setCopyResult({ scope, value: summary });
@@ -504,14 +494,13 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const competitionName = value.competitionName || stateOf(row.session)?.task?.competitionName;
   const shareImage = async (mode) => {
     if (!active || !Number.isFinite(finalScore)) return;
-    const read = scope.begin('share');
+    const read = scope.begin('export');
     if (!read) return;
-    clearTimeout(shareTimer.current);
-    clearTimeout(copyTimer.current);
+    clearTimeout(exportTimer.current);
     setCopyResult({});
     setShareResult({ scope, busy: mode });
     const scheduleClear = (ms) => {
-      shareTimer.current = setTimeout(() => { if (scope.isCurrent()) setShareResult({}); }, ms);
+      exportTimer.current = setTimeout(() => { if (scope.isCurrent()) setShareResult({}); }, ms);
     };
     try {
       const { canvas } = renderScorecardShareCanvas({
@@ -526,8 +515,17 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
         if (outcome.ok) {
           setShareResult({ scope, kind: 'copied', tone: 'success', message: msg('已复制分享图', 'Share image copied') });
           scheduleClear(3000);
-        } else {
+        } else if (outcome.reason === 'clipboard_unsupported') {
           setShareResult({ scope, kind: 'fallback', tone: 'warning', message: msg('剪贴板不支持图片，请点下载 PNG', 'Clipboard does not support images. Click Download PNG.') });
+          scheduleClear(4500);
+        } else if (outcome.reason === 'clipboard_denied') {
+          setShareResult({ scope, kind: 'fallback', tone: 'warning', message: msg('剪贴板权限被拒绝，请允许写入或点下载 PNG', 'Clipboard permission was denied. Allow access or click Download PNG.') });
+          scheduleClear(4500);
+        } else if (outcome.reason === 'encode_failed') {
+          setShareResult({ scope, kind: 'error', tone: 'error', message: msg('分享图编码失败，请稍后重试。', 'Could not encode the share image. Please try again.') });
+          scheduleClear(4500);
+        } else {
+          setShareResult({ scope, kind: 'fallback', tone: 'warning', message: msg('图片写入剪贴板失败，请点下载 PNG', 'Could not write the image to the clipboard. Click Download PNG.') });
           scheduleClear(4500);
         }
       } else {
@@ -536,6 +534,9 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
         if (outcome.ok) {
           setShareResult({ scope, kind: 'downloaded', tone: 'success', message: msg('已保存 PNG', 'PNG saved') });
           scheduleClear(3000);
+        } else if (outcome.reason === 'encode_failed') {
+          setShareResult({ scope, kind: 'error', tone: 'error', message: msg('分享图编码失败，请稍后重试。', 'Could not encode the share image. Please try again.') });
+          scheduleClear(4500);
         } else {
           setShareResult({ scope, kind: 'error', tone: 'error', message: msg('无法导出分享图。', 'Could not export share image.') });
           scheduleClear(4500);
@@ -545,11 +546,9 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       if (read.isCurrent()) {
         setShareResult({
           scope,
-          kind: mode === 'copy' ? 'fallback' : 'error',
-          tone: mode === 'copy' ? 'warning' : 'error',
-          message: mode === 'copy'
-            ? msg('剪贴板不支持图片，请点下载 PNG', 'Clipboard does not support images. Click Download PNG.')
-            : msg('无法导出分享图。', 'Could not export share image.'),
+          kind: 'error',
+          tone: 'error',
+          message: msg('分享图生成失败，请稍后重试。', 'Could not generate the share image. Please try again.'),
         });
         scheduleClear(4500);
       }

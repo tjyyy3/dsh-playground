@@ -12,31 +12,19 @@ import {
   roundRect,
   sanitizeDownloadFilename,
   sanitizeShareText,
+  stripMarkdownSyntax,
   wrapLines,
 } from '../shared/share-image.js';
 import { formatScore } from '../starfield/format.js';
 
-const POSTER_WIDTH = 680;
-const POSTER_MIN_HEIGHT = 510;
+// Fixed exact 4:3 poster dimensions (760 * 3 === 570 * 4 -> 1520x1140 at 2x DPR).
+const POSTER_WIDTH = 760;
+const POSTER_HEIGHT = 570;
 const PADDING_X = 28;
 const CONTENT_WIDTH = POSTER_WIDTH - PADDING_X * 2;
-const FOOTER_HEIGHT = 48;
+const FOOTER_HEIGHT = 44;
 const MAX_DIMENSIONS = 6;
 const LOW_DIMENSION_THRESHOLD = 0.65;
-
-function stripMarkdownSyntax(value) {
-  if (typeof value !== 'string') return '';
-  return value
-    .replace(/^[ \t]{0,3}\[[^\]\r\n]+\]:[^\r\n]*$/gm, '')
-    .replace(/!?\[([^\]\r\n]*)\](?:\((?:[^\s()]|\([^\s()]*\))*(?:[ \t]+["'][^"'\r\n]*["'])?\)?|\[[^\]\r\n]*\])/g, '$1')
-    .replace(/^[ \t]*(?:>[ \t]*)+/gm, '')
-    .replace(/^[ \t]{0,3}(?:#{1,6}(?:[ \t]+|$)|[-+*][ \t]+|\d+[.)][ \t]+)/gm, '')
-    .replace(/[ \t]+#{1,6}[ \t]*$/gm, '')
-    .replace(/^[ \t]{0,3}(?:=+|-+)[ \t]*$/gm, '')
-    .replace(/`+|\*+|~{2,}/g, '')
-    .replace(/(?<![\p{L}\p{N}_])_+|_+(?![\p{L}\p{N}_])/gu, '')
-    .trim();
-}
 
 function formatBeijingDate(timestamp, fallbackNow = Date.now()) {
   const parsed = parsePlatformTime(timestamp);
@@ -206,23 +194,35 @@ export function renderScorecardShareCanvas(data, { theme, dpr = 2, documentRef =
   const palette = getSharePalette(theme, { documentRef, windowRef });
   const model = buildScorecardShareModel(data);
 
-  // Measure title lines on a scratch pass using the actual DPR canvas creation
-  // after computing exact dynamic height (~510–660px).
-  const probe = createHiDpiCanvas(POSTER_WIDTH, 16, 1, documentRef);
-  probe.ctx.font = `700 22px ${SHARE_FONT_TITLE}`;
-  const titleLines = wrapLines(probe.ctx, model.title, CONTENT_WIDTH, { maxLines: 2 });
-  const titleHeight = Math.max(1, titleLines.length) * 30;
+  const { canvas, ctx } = createHiDpiCanvas(POSTER_WIDTH, POSTER_HEIGHT, dpr, documentRef);
+  const posterHeight = POSTER_HEIGHT;
+
+  // Measure title lines directly on the poster context (up to 2 wrapped lines).
+  ctx.font = `700 22px ${SHARE_FONT_TITLE}`;
+  const titleLines = wrapLines(ctx, model.title, CONTENT_WIDTH, { maxLines: 2 });
+  const titleLineHeight = 28;
+  const titleHeight = Math.max(1, titleLines.length) * titleLineHeight;
 
   const hasProgress = model.progressRatio !== null;
-  const heroCardHeight = hasProgress ? 156 : 122;
+  const heroCardHeight = hasProgress ? 144 : 112;
   const dimCount = model.dimensions.length;
-  const lowerCardHeight = dimCount > 0 ? 58 + dimCount * 36 + 12 : 98;
+  const useTwoColumns = dimCount >= 4;
+  const dimRows = dimCount > 0 ? (useTwoColumns ? Math.ceil(dimCount / 2) : dimCount) : 0;
+  const dimRowStep = useTwoColumns ? 48 : 44;
+  const preferredLowerHeight = dimCount > 0
+    ? Math.max(108, 48 + Math.max(0, dimRows - 1) * dimRowStep + 26 + 18)
+    : 112;
 
-  const contentHeight = 28 + 26 + 14 + titleHeight + 18 + heroCardHeight + 16 + lowerCardHeight + 22 + FOOTER_HEIGHT;
-  const posterHeight = Math.max(POSTER_MIN_HEIGHT, contentHeight);
-  const extraSpace = posterHeight - contentHeight;
-
-  const { canvas, ctx } = createHiDpiCanvas(POSTER_WIDTH, posterHeight, dpr, documentRef);
+  const topPad = 24;
+  const headerHeight = 26;
+  const baseGapHeader = 12;
+  const baseGapTitle = 14;
+  const baseGapHero = 14;
+  const bottomPad = 16;
+  const usableBottom = posterHeight - FOOTER_HEIGHT - bottomPad;
+  const baseContentHeight = topPad + headerHeight + baseGapHeader + titleHeight
+    + baseGapTitle + heroCardHeight + baseGapHero + preferredLowerHeight;
+  const extraSpace = Math.max(0, usableBottom - baseContentHeight);
 
   // 1. Background canvas & subtle top accent hairline
   ctx.fillStyle = palette.bg;
@@ -241,7 +241,7 @@ export function renderScorecardShareCanvas(data, { theme, dpr = 2, documentRef =
   ctx.fillRect(0, 0, POSTER_WIDTH, 3);
 
   // 2. Header row: competition pill (if known) + #attemptId · Final/Provisional mono tag
-  let cursorY = 28;
+  let cursorY = topPad;
   const tagFont = `500 11.5px ${SHARE_FONT_MONO}`;
   ctx.font = tagFont;
   const tagWidth = Math.ceil(measureTextWidth(ctx, model.attemptTag) + 20);
@@ -253,7 +253,7 @@ export function renderScorecardShareCanvas(data, { theme, dpr = 2, documentRef =
       border: palette.accentBorder,
       color: palette.accent,
       font: `600 11.5px ${SHARE_FONT_SANS}`,
-      height: 26,
+      height: headerHeight,
       paddingX: 11,
       maxWidth: compMaxWidth,
     });
@@ -262,7 +262,7 @@ export function renderScorecardShareCanvas(data, { theme, dpr = 2, documentRef =
       border: palette.border,
       color: palette.muted,
       font: tagFont,
-      height: 26,
+      height: headerHeight,
       paddingX: 10,
       maxWidth: tagWidth,
     });
@@ -272,26 +272,28 @@ export function renderScorecardShareCanvas(data, { theme, dpr = 2, documentRef =
       border: palette.border,
       color: palette.muted,
       font: tagFont,
-      height: 26,
+      height: headerHeight,
       paddingX: 10,
       maxWidth: CONTENT_WIDTH,
     });
   }
 
   // 3. Challenge Title (up to 2 wrapped lines)
-  cursorY += 26 + 14;
+  cursorY += headerHeight + baseGapHeader;
   ctx.save();
   ctx.font = `700 22px ${SHARE_FONT_TITLE}`;
   ctx.fillStyle = palette.text;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   titleLines.forEach((line, index) => {
-    ctx.fillText(line, PADDING_X, cursorY + index * 30);
+    ctx.fillText(line, PADDING_X, cursorY + index * titleLineHeight);
   });
   ctx.restore();
 
   // 4. Hero Score Card
-  cursorY += titleHeight + 18 + Math.round(extraSpace * 0.35);
+  const extraBeforeHero = Math.min(20, Math.round(extraSpace * 0.25));
+  const extraBeforeLower = Math.min(20, Math.round(extraSpace * 0.25));
+  cursorY += titleHeight + baseGapTitle + extraBeforeHero;
   const heroX = PADDING_X;
   const heroY = cursorY;
   const heroInnerPad = 20;
@@ -310,7 +312,7 @@ export function renderScorecardShareCanvas(data, { theme, dpr = 2, documentRef =
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   const heroLabel = model.isFinal ? msg('最终得分', 'Final score') : msg('参考分（非最终分）', 'Reference score (not final)');
-  ctx.fillText(heroLabel, heroX + heroInnerPad, heroY + 26);
+  ctx.fillText(heroLabel, heroX + heroInnerPad, heroY + 24);
   ctx.restore();
 
   if (model.sotaBadge) {
@@ -320,7 +322,7 @@ export function renderScorecardShareCanvas(data, { theme, dpr = 2, documentRef =
     const badgeFont = `600 11.5px ${SHARE_FONT_SANS}`;
     ctx.font = badgeFont;
     const badgeW = Math.min(CONTENT_WIDTH - 170, Math.ceil(measureTextWidth(ctx, model.sotaBadge.text) + 22));
-    drawPill(ctx, heroX + CONTENT_WIDTH - heroInnerPad - badgeW, heroY + 14, model.sotaBadge.text, {
+    drawPill(ctx, heroX + CONTENT_WIDTH - heroInnerPad - badgeW, heroY + 12, model.sotaBadge.text, {
       ...badgeColors,
       font: badgeFont,
       height: 24,
@@ -330,9 +332,9 @@ export function renderScorecardShareCanvas(data, { theme, dpr = 2, documentRef =
   }
 
   // Big Hero Score + / scoreMax
-  const scoreBaseY = heroY + 88;
+  const scoreBaseY = heroY + 80;
   ctx.save();
-  ctx.font = `700 42px ${SHARE_FONT_MONO}`;
+  ctx.font = `700 40px ${SHARE_FONT_MONO}`;
   ctx.fillStyle = palette.text;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
@@ -348,11 +350,11 @@ export function renderScorecardShareCanvas(data, { theme, dpr = 2, documentRef =
   // Progress bar with SOTA marker tick
   if (hasProgress) {
     const trackX = heroX + heroInnerPad;
-    const trackY = heroY + 114;
+    const trackY = heroY + 104;
     const trackW = CONTENT_WIDTH - heroInnerPad * 2;
-    const trackH = 10;
+    const trackH = 9;
 
-    roundRect(ctx, trackX, trackY, trackW, trackH, 5);
+    roundRect(ctx, trackX, trackY, trackW, trackH, 4.5);
     ctx.fillStyle = palette.surfaceSubtle;
     ctx.fill();
     ctx.strokeStyle = palette.border;
@@ -361,7 +363,7 @@ export function renderScorecardShareCanvas(data, { theme, dpr = 2, documentRef =
 
     const fillW = Math.max(model.progressRatio > 0 ? 6 : 0, Math.round(trackW * model.progressRatio));
     if (fillW > 0) {
-      roundRect(ctx, trackX, trackY, Math.min(trackW, fillW), trackH, 5);
+      roundRect(ctx, trackX, trackY, Math.min(trackW, fillW), trackH, 4.5);
       ctx.fillStyle = model.matchedSota ? palette.green : palette.accent;
       ctx.fill();
     }
@@ -383,10 +385,12 @@ export function renderScorecardShareCanvas(data, { theme, dpr = 2, documentRef =
     }
   }
 
-  // 5. Dimension Breakdown Card OR Redacted Status Summary Strip
-  cursorY += heroCardHeight + 16 + Math.round(extraSpace * 0.35);
+  // 5. Dimension Breakdown Card (1-col for 1-3 dims, crisp 2-col grid for 4-6 dims)
+  //    OR Redacted Status Summary Strip (0 dims), always fitting inside exact 4:3 bounds.
+  cursorY += heroCardHeight + baseGapHero + extraBeforeLower;
   const lowerX = PADDING_X;
   const lowerY = cursorY;
+  const lowerCardHeight = Math.min(usableBottom - lowerY, preferredLowerHeight + Math.min(24, Math.round(extraSpace * 0.25)));
 
   roundRect(ctx, lowerX, lowerY, CONTENT_WIDTH, lowerCardHeight, 14);
   ctx.fillStyle = palette.surface;
@@ -401,7 +405,7 @@ export function renderScorecardShareCanvas(data, { theme, dpr = 2, documentRef =
     ctx.fillStyle = palette.text;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(msg('分维度评分', 'Score dimensions'), lowerX + heroInnerPad, lowerY + 24);
+    ctx.fillText(msg('分维度评分', 'Score dimensions'), lowerX + heroInnerPad, lowerY + 23);
 
     if (model.totalDimensions > dimCount) {
       ctx.font = `400 11px ${SHARE_FONT_SANS}`;
@@ -410,46 +414,54 @@ export function renderScorecardShareCanvas(data, { theme, dpr = 2, documentRef =
       ctx.fillText(
         msg(`展示前 ${dimCount} / ${model.totalDimensions} 项`, `Showing ${dimCount} of ${model.totalDimensions}`),
         lowerX + CONTENT_WIDTH - heroInnerPad,
-        lowerY + 24,
+        lowerY + 23,
       );
     }
     ctx.restore();
 
-    const rowInnerW = CONTENT_WIDTH - heroInnerPad * 2;
-    let rowY = lowerY + 50;
-    for (const dim of model.dimensions) {
+    const innerW = CONTENT_WIDTH - heroInnerPad * 2;
+    const cols = useTwoColumns ? 2 : 1;
+    const colGap = 24;
+    const cellW = cols === 2 ? Math.floor((innerW - colGap) / 2) : innerW;
+    const startY = lowerY + 48;
+
+    model.dimensions.forEach((dim, index) => {
+      const col = cols === 2 ? index % 2 : 0;
+      const row = cols === 2 ? Math.floor(index / 2) : index;
+      const cellX = lowerX + heroInnerPad + col * (cellW + colGap);
+      const cellY = startY + row * dimRowStep;
+
       ctx.save();
       ctx.font = `600 12px ${SHARE_FONT_MONO}`;
       const valW = measureTextWidth(ctx, dim.scoreText);
-      const labelMaxW = Math.max(80, rowInnerW - valW - 14);
+      const labelMaxW = Math.max(72, cellW - valW - 12);
 
-      ctx.font = `500 12.5px ${SHARE_FONT_SANS}`;
+      ctx.font = `500 12px ${SHARE_FONT_SANS}`;
       const [labelLine] = wrapLines(ctx, dim.label, labelMaxW, { maxLines: 1 });
       ctx.fillStyle = palette.text;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      if (labelLine) ctx.fillText(labelLine, lowerX + heroInnerPad, rowY);
+      if (labelLine) ctx.fillText(labelLine, cellX, cellY + 7);
 
       ctx.font = `600 12px ${SHARE_FONT_MONO}`;
       ctx.fillStyle = dim.low ? palette.amber : palette.muted;
       ctx.textAlign = 'right';
-      ctx.fillText(dim.scoreText, lowerX + CONTENT_WIDTH - heroInnerPad, rowY);
+      ctx.fillText(dim.scoreText, cellX + cellW, cellY + 7);
       ctx.restore();
 
-      const barY = rowY + 11;
+      const barY = cellY + 19;
       const barH = 6;
-      roundRect(ctx, lowerX + heroInnerPad, barY, rowInnerW, barH, 3);
+      roundRect(ctx, cellX, barY, cellW, barH, 3);
       ctx.fillStyle = palette.surfaceSubtle;
       ctx.fill();
 
-      const dimFillW = dim.ratio > 0 ? Math.max(5, Math.round(rowInnerW * dim.ratio)) : 0;
+      const dimFillW = dim.ratio > 0 ? Math.max(5, Math.round(cellW * dim.ratio)) : 0;
       if (dimFillW > 0) {
-        roundRect(ctx, lowerX + heroInnerPad, barY, Math.min(rowInnerW, dimFillW), barH, 3);
+        roundRect(ctx, cellX, barY, Math.min(cellW, dimFillW), barH, 3);
         ctx.fillStyle = dim.low ? palette.amber : palette.accent;
         ctx.fill();
       }
-      rowY += 36;
-    }
+    });
   } else {
     // Clean redacted status summary strip when no dimensions exist
     ctx.save();
@@ -460,7 +472,7 @@ export function renderScorecardShareCanvas(data, { theme, dpr = 2, documentRef =
     ctx.fillStyle = palette.text;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillText(stripTitle, lowerX + heroInnerPad, lowerY + 20);
+    ctx.fillText(stripTitle, lowerX + heroInnerPad, lowerY + 22);
 
     const summaryNote = msg(
       '本提交未包含公开分维度明细，分享图已自动隐藏本地路径、账号信息与私有日志。',
@@ -470,7 +482,7 @@ export function renderScorecardShareCanvas(data, { theme, dpr = 2, documentRef =
     ctx.fillStyle = palette.muted;
     const noteLines = wrapLines(ctx, summaryNote, CONTENT_WIDTH - heroInnerPad * 2, { maxLines: 2 });
     noteLines.forEach((line, index) => {
-      ctx.fillText(line, lowerX + heroInnerPad, lowerY + 46 + index * 19);
+      ctx.fillText(line, lowerX + heroInnerPad, lowerY + 48 + index * 19);
     });
     ctx.restore();
   }

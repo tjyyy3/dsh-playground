@@ -381,7 +381,7 @@ test('task history rows show lightweight dual quota pills and nonScoredSubtype f
   assert.equal(f.find(items[1], (node) => node.props?.className === 'pg-subtype-pill'), undefined);
 });
 
-function mockScorecardExportDom(t, { allowBlob = true, clipboardWrite, ClipboardItemCtor } = {}) {
+function mockScorecardExportDom(t, { allowBlob = true, allowContext = true, blobNull = false, clipboardWrite, clipboardWriteText, ClipboardItemCtor } = {}) {
   const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
   const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
   const prevItem = Object.getOwnPropertyDescriptor(globalThis, 'ClipboardItem');
@@ -421,8 +421,8 @@ function mockScorecardExportDom(t, { allowBlob = true, clipboardWrite, Clipboard
   Object.defineProperty(globalThis, 'document', {
     configurable: true,
     value: {
-      documentElement: { lang: 'zh-CN', className: '', getAttribute: () => null, style: {} },
-      body: { appendChild() {}, removeChild() {} },
+      documentElement: { lang: 'zh-CN', className: '', hasAttribute: () => false, getAttribute: () => null, style: {} },
+      body: { hasAttribute: () => false, getAttribute: () => null, appendChild() {}, removeChild() {} },
       createElement(tag) {
         if (tag === 'canvas') {
           const ctx = createCtx();
@@ -430,8 +430,10 @@ function mockScorecardExportDom(t, { allowBlob = true, clipboardWrite, Clipboard
             width: 0,
             height: 0,
             style: {},
-            getContext: (kind) => (kind === '2d' ? ctx : null),
-            toBlob: allowBlob ? (cb, type) => cb(new Blob(['png-bytes'], { type: type || 'image/png' })) : undefined,
+            getContext: (kind) => (allowContext && kind === '2d' ? ctx : null),
+            toBlob: allowBlob
+              ? (cb, type) => cb(blobNull ? null : new Blob(['png-bytes'], { type: type || 'image/png' }))
+              : undefined,
             toDataURL: () => 'data:image/png;base64,AAAA',
           };
         }
@@ -451,9 +453,12 @@ function mockScorecardExportDom(t, { allowBlob = true, clipboardWrite, Clipboard
     },
   });
 
+  const clipboard = {};
+  if (clipboardWrite) clipboard.write = clipboardWrite;
+  if (clipboardWriteText) clipboard.writeText = clipboardWriteText;
   Object.defineProperty(globalThis, 'navigator', {
     configurable: true,
-    value: clipboardWrite ? { clipboard: { write: clipboardWrite } } : {},
+    value: Object.keys(clipboard).length ? { clipboard } : {},
   });
 
   if (ClipboardItemCtor !== undefined) {
@@ -537,7 +542,7 @@ test('[scorecard] Copy image copies PNG, shows fallback when clipboard image wri
 
   await page.f.btn(page.tree(), '复制分享图').props.onClick();
   assert.equal(written.length, 1);
-  assert.ok(written[0].data['image/png'] instanceof Blob);
+  assert.ok((await written[0].data['image/png']) instanceof Blob);
   const drawn = env.drawnTexts.join('\n');
   assert.ok(drawn.includes('0.003'));
   assert.ok(drawn.includes('/ 0.00425'));
@@ -573,19 +578,134 @@ test('[scorecard] Copy image copies PNG, shows fallback when clipboard image wri
   assert.equal(fallbackPage.f.stateWrites.length, writesAfterUnmount, 'unmount cancelled fallback share status timer');
 });
 
-test('[scorecard] Download PNG triggers object-URL download, revokes URL, and resets status after timeout', async (t) => {
+test('[scorecard] Download PNG triggers object-URL download, defers URL revocation, and resets status after timeout', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const env = mockScorecardExportDom(t);
   const page = await mountScorecard(t);
 
   await page.f.btn(page.tree(), '下载 PNG').props.onClick();
   assert.deepEqual(env.downloads, [{ href: 'blob:scorecard-export-1', download: 'playground-fixture-21.png' }]);
-  assert.deepEqual(env.revokedUrls, ['blob:scorecard-export-1']);
+  assert.deepEqual(env.revokedUrls, [], 'defers ObjectURL revocation to a later macrotask');
 
   const tree = page.tree();
   assert.equal(text(page.f.find(tree, (node) => node.props?.className === 'pg-score-share-status')), '已保存 PNG');
   assert.equal(text(page.f.find(tree, (node) => node.props?.role === 'status')), '已保存 PNG');
 
-  t.mock.timers.tick(3000);
+  t.mock.timers.tick(1000);
+  assert.deepEqual(env.revokedUrls, ['blob:scorecard-export-1']);
+
+  t.mock.timers.tick(2000);
   assert.equal(page.f.find(page.tree(), (node) => node.props?.className === 'pg-score-share-status'), undefined);
+});
+
+test('[scorecard] overlapping text/image copy requests share one channel and late async completion after scope change or unmount is ignored', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const textWrite = deferred();
+  let imageWrite = deferred();
+  class FakeClipboardItem {
+    constructor(data) { this.data = data; }
+  }
+  mockScorecardExportDom(t, {
+    clipboardWriteText: () => textWrite.promise,
+    clipboardWrite: () => imageWrite.promise,
+    ClipboardItemCtor: FakeClipboardItem,
+  });
+
+  const page = await mountScorecard(t);
+
+  // 1. Start summary text copy, then immediately supersede with Copy image.
+  const pendingText = page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+  const pendingImage = page.f.btn(page.tree(), '复制分享图').props.onClick();
+  imageWrite.resolve();
+  await pendingImage;
+
+  // Late completion of the superseded summary copy must not touch copyResult or conflict with role="status".
+  textWrite.resolve();
+  await pendingText;
+
+  let tree = page.tree();
+  assert.equal(text(page.f.find(tree, (node) => node.props?.className === 'pg-score-share-status')), '已复制分享图');
+  assert.equal(text(page.f.find(tree, (node) => node.props?.role === 'status')), '已复制分享图');
+  assert.equal(page.f.btn(tree, '✓ 已复制'), undefined);
+
+  // 2. Start Copy image, supersede with summary copy (which resolves immediately), then resolve stale image write late.
+  imageWrite = deferred();
+  globalThis.navigator.clipboard.writeText = async () => {};
+  const staleImage = page.f.btn(page.tree(), '复制分享图').props.onClick();
+  await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+  imageWrite.resolve();
+  await staleImage;
+
+  tree = page.tree();
+  assert.equal(page.f.find(tree, (node) => node.props?.className === 'pg-score-share-status'), undefined);
+  assert.ok(page.f.btn(tree, '✓ 已复制'));
+  assert.equal(text(page.f.find(tree, (node) => node.props?.role === 'status')), '已复制战绩摘要');
+
+  // 3. Late async completion after scope change is ignored and schedules no timers.
+  imageWrite = deferred();
+  const preSwitch = page.f.btn(page.tree(), '复制分享图').props.onClick();
+  const nextProps = { row: { ...page.element.props.row, attempt: submitOlder, observation: 'switched-while-copying' } };
+  page.view.update(nextProps);
+  await settle();
+  const writesAfterSwitch = page.f.stateWrites.length;
+  imageWrite.resolve();
+  await preSwitch;
+  t.mock.timers.tick(5000);
+  assert.equal(page.f.stateWrites.length, writesAfterSwitch, 'late async completion after scope change performs no state writes');
+  const switchedTree = page.view.update(nextProps);
+  assert.equal(page.f.find(switchedTree, (node) => node.props?.className === 'pg-score-share-status'), undefined);
+
+  // 4. Late async completion after unmount is ignored and schedules no timers.
+  imageWrite = deferred();
+  const preUnmount = page.f.btn(page.view.update(nextProps), '复制分享图').props.onClick();
+  page.view.unmount();
+  const writesAfterUnmount = page.f.stateWrites.length;
+  imageWrite.resolve();
+  await preUnmount;
+  t.mock.timers.tick(5000);
+  assert.equal(page.f.stateWrites.length, writesAfterUnmount, 'late async completion after unmount performs no state writes');
+});
+
+test('[scorecard] distinguishes clipboard permission denied, render failure, and encode failure from unsupported clipboard', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  class FakeClipboardItem {
+    constructor(data) { this.data = data; }
+  }
+
+  // Permission denied
+  mockScorecardExportDom(t, {
+    clipboardWrite: async () => { throw Object.assign(new Error('Denied'), { name: 'NotAllowedError' }); },
+    ClipboardItemCtor: FakeClipboardItem,
+  });
+  const deniedPage = await mountScorecard(t);
+  await deniedPage.f.btn(deniedPage.tree(), '复制分享图').props.onClick();
+  let status = deniedPage.f.find(deniedPage.tree(), (node) => node.props?.className === 'pg-score-share-status');
+  assert.equal(status.props['data-tone'], 'warning');
+  assert.equal(text(status), '剪贴板权限被拒绝，请允许写入或点下载 PNG');
+
+  // Canvas render failure (getContext returns null) -> error, never blames clipboard or tells user to click Download PNG
+  mockScorecardExportDom(t, {
+    allowContext: false,
+    clipboardWrite: async () => {},
+    ClipboardItemCtor: FakeClipboardItem,
+  });
+  const renderFailPage = await mountScorecard(t);
+  await renderFailPage.f.btn(renderFailPage.tree(), '复制分享图').props.onClick();
+  status = renderFailPage.f.find(renderFailPage.tree(), (node) => node.props?.className === 'pg-score-share-status');
+  assert.equal(status.props['data-tone'], 'error');
+  assert.equal(text(status), '分享图生成失败，请稍后重试。');
+  assert.doesNotMatch(text(status), /剪贴板|下载 PNG/);
+
+  // PNG encoding failure (toBlob returns null) -> error, never tells user to click Download PNG
+  mockScorecardExportDom(t, {
+    blobNull: true,
+    clipboardWrite: async () => {},
+    ClipboardItemCtor: FakeClipboardItem,
+  });
+  const encodeFailPage = await mountScorecard(t);
+  await encodeFailPage.f.btn(encodeFailPage.tree(), '复制分享图').props.onClick();
+  status = encodeFailPage.f.find(encodeFailPage.tree(), (node) => node.props?.className === 'pg-score-share-status');
+  assert.equal(status.props['data-tone'], 'error');
+  assert.equal(text(status), '分享图编码失败，请稍后重试。');
+  assert.doesNotMatch(text(status), /剪贴板|下载 PNG/);
 });

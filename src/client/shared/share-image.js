@@ -59,6 +59,10 @@ function readThemeHint(node) {
   if (!node || typeof node !== 'object') return null;
   const attr = node.getAttribute?.('data-theme') ?? node.dataset?.theme ?? node.getAttribute?.('data-color-scheme');
   if (attr === 'dark' || attr === 'light') return attr;
+  const hasDsDarkAttr = typeof node.hasAttribute === 'function'
+    ? node.hasAttribute('data-ds-dark-theme')
+    : (node.getAttribute?.('data-ds-dark-theme') != null || node.dataset?.dsDarkTheme !== undefined);
+  if (hasDsDarkAttr) return 'dark';
   const classes = typeof node.className === 'string'
     ? node.className.split(/\s+/)
     : node.classList ? Array.from(node.classList) : [];
@@ -100,50 +104,104 @@ export function getSharePalette(theme, env) {
   return SHARE_PALETTES[resolveShareTheme(theme, env)];
 }
 
+export function stripMarkdownSyntax(value) {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(/^[ \t]{0,3}\[[^\]\r\n]+\]:[^\r\n]*$/gm, '')
+    .replace(/!?\[([^\]\r\n]*)\](?:\((?:[^\s()]|\([^\s()]*\))*(?:[ \t]+["'][^"'\r\n]*["'])?\)?|\[[^\]\r\n]*\])/g, '$1')
+    .replace(/^[ \t]*(?:>[ \t]*)+/gm, '')
+    .replace(/^[ \t]{0,3}(?:#{1,6}(?:[ \t]+|$)|[-+*][ \t]+|\d+[.)][ \t]+)/gm, '')
+    .replace(/[ \t]+#{1,6}[ \t]*$/gm, '')
+    .replace(/^[ \t]{0,3}(?:=+|-+)[ \t]*$/gm, '')
+    .replace(/`+|\*+|~{2,}/g, '')
+    .replace(/(?<![\p{L}\p{N}_])_+|_+(?![\p{L}\p{N}_])/gu, '')
+    .trim();
+}
+
 // Strict privacy redaction for public social share images.
-// Strips local paths, emails, tokens, credentials, URL query/userinfo, and control characters
+// Strips local paths (including spaced segments, forward-slash UNC, and Windows device paths),
+// emails, tokens, multi-word credentials, scheme/scheme-less URL queries, and control characters
 // before any text is drawn to canvas.
-const WIN_PATH_SEG = '[^\\s\'"`<>|*?:,;)\\]}，。；：、）\\\\/]';
-const QUOTED_WIN_PATH = /(["'`])(?:[A-Za-z]:[\\/]|\\\\)[^"'`]*\1/g;
+const PATH_SEG = '[^\\s\'"`<>|*?:,;)\\]}，。；：、）\\\\/]';
+const NO_FILE_EXT_BEFORE_SPACE = '(?<![A-Za-z0-9]\\.[A-Za-z0-9]{1,6})';
+const DIR_SEG_WIN = `(?:${PATH_SEG}+(?:${NO_FILE_EXT_BEFORE_SPACE} +${PATH_SEG}+)*(?=[\\\\/])[\\\\/])`;
+const DIR_SEG_POSIX = `(?:${PATH_SEG}+(?:${NO_FILE_EXT_BEFORE_SPACE} +${PATH_SEG}+)*(?=\\/)\\/)`;
+
+const QUOTED_WIN_PATH = /(["'`])(?:\\\\[.?][\\/]|[A-Za-z]:[\\/]|\\\\)[^"'`]*\1/g;
+const QUOTED_POSIX_PATH = /(["'`])(?:~\/|\/(?:Users|home|root|var|tmp|etc|opt|mnt|Volumes|private|workspace|workspaces|srv|proc|sys|dev|usr|Library|Applications)\/|\/\/[^/\s"'`]+\/)[^"'`]*\1/gi;
 const WINDOWS_ABS_PATH = new RegExp(
-  `(?:\\b[A-Za-z]:[\\\\/]|\\\\\\\\${WIN_PATH_SEG}+[\\\\/])(?:${WIN_PATH_SEG}+(?: +${WIN_PATH_SEG}+)*(?=[\\\\/])|${WIN_PATH_SEG}*[\\\\/])*${WIN_PATH_SEG}*`,
+  `(?:\\\\\\\\[.?][\\\\/](?:[A-Za-z]:[\\\\/]|UNC[\\\\/])?|\\b[A-Za-z]:[\\\\/]|\\\\\\\\${PATH_SEG}+[\\\\/])${DIR_SEG_WIN}*${PATH_SEG}*`,
   'g',
 );
-const POSIX_HOME_OR_SYSTEM_PATH = /(^|[\s'"`(=,[{:：（])(?:~\/|\/(?:Users|home|root|var|tmp|etc|opt|mnt|Volumes|private|workspace|workspaces|srv|proc|sys|dev|usr|Library|Applications)\/)[^\s'"`<>,;)\]}，。；：、）]*/gi;
-const POSIX_MULTI_SEGMENT_PATH = /(^|[\s'"`(=,[{:：（])(\/(?:[^\s'"`<>/,;)\]}，。；：、）]+\/)+[^\s'"`<>/,;)\]}，。；：、）]*)/g;
-const RELATIVE_LOCAL_PATH = /(^|[\s'"`(=,[{:：（])(\.{1,2}[\\/][^\s'"`<>,;)\]}，。；：、）]+)/g;
+const FORWARD_UNC_PATH = new RegExp(
+  `(?<![A-Za-z0-9:/\\\\])\\/\\/${PATH_SEG}+\\/${DIR_SEG_POSIX}*${PATH_SEG}*`,
+  'g',
+);
+const POSIX_HOME_OR_SYSTEM_PATH = new RegExp(
+  `(^|[\\s'"\`(=,[{:：（])(?:~\\/|\\/(?:Users|home|root|var|tmp|etc|opt|mnt|Volumes|private|workspace|workspaces|srv|proc|sys|dev|usr|Library|Applications)\\/)${DIR_SEG_POSIX}*${PATH_SEG}*`,
+  'gi',
+);
+const POSIX_MULTI_SEGMENT_PATH = new RegExp(
+  `(^|[\\s'"\`(=,[{:：（])(\\/${DIR_SEG_POSIX}+${PATH_SEG}*)`,
+  'g',
+);
+const RELATIVE_LOCAL_PATH = new RegExp(
+  `(^|[\\s'"\`(=,[{:：（])(\\.{1,2}[\\\\/]${DIR_SEG_WIN}*${PATH_SEG}+)`,
+  'g',
+);
 const FILE_URL = /\bfile:\/\/[^\s'"`<>]*/gi;
 const EMAIL_RE = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
 const TOKEN_PREFIX_RE = /(?<![A-Za-z0-9])(?:asp_[\w-]+|sk-[A-Za-z0-9_-]{8,}|[sr]k_(?:live|test)_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|(?:AKIA|ASIA)[A-Z0-9]{12,}(?![A-Za-z0-9])|xox[abpr]-[A-Za-z0-9-]{8,}|glpat-[A-Za-z0-9_-]{10,}|AIza[0-9A-Za-z_-]{20,}|hf_[A-Za-z0-9]{16,}|eyJ[\w-]{4,}\.[\w-]{4,}(?:\.[\w-]*)?)/gi;
 const BEARER_RE = /\b(?:bearer|token|apikey|api-key)\s+[A-Za-z0-9._~+/=-]{6,}/gi;
-const AUTH_KV_RE = /\b(?:authorization|proxy-authorization|cookie|set-cookie|access_?token|refresh_?token|api_?key|secret_?key|password|passwd|pwd)\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;&]+)/gi;
+const SECRET_KV_KEY = '(?:' + [
+  '(?:proxy-)?authorization',
+  '(?:set-)?cookie',
+  '[\\w-]*(?:password|passwd|pwd|passphrase)',
+  '(?:[\\w-]*[_-])?pass',
+  '[\\w-]*(?:secret|credential)s?(?:[_-]?id)?',
+  '[\\w-]*(?:api|access|private|secret|auth|signing|encryption|master|client|app|subscription|session|webhook|hmac)[_-]?keys?(?:[_-]?id)?',
+  '[\\w-]*(?:access|refresh|auth|id|session|csrf|xsrf|api|bearer|oauth|jwt|security)[_-]?token(?:[_-]?id)?',
+  'token(?:[_-]?id)?',
+  'x-[\\w-]*(?:token|key|secret|signature|auth)[\\w-]*',
+].join('|') + ')';
+const AUTH_KV_RE = new RegExp(
+  `(?<![\\w-])(?:${SECRET_KV_KEY})\\s*[:=]\\s*(?:"[^"\\r\\n]*(?:"|$)|'[^'\\r\\n]*(?:'|$)|[^\\r\\n,;&)\\]}，。；：、）]*)`,
+  'gi',
+);
 const URL_QUERY_FRAGMENT_RE = /\b((?:https?|wss?|ftp):\/\/)(?:[^\s/?#@'"]+@)?([^\s?#'"<>]*)(?:[?#][^\s'"<>]*)?/gi;
-const STANDALONE_QUERY_RE = /(^|[\s'"`(])\?[A-Za-z0-9_.-]+=[^\s'"`)]*(?:&[A-Za-z0-9_.-]+=[^\s'"`)]*)*/g;
-const CONTROL_AND_BIDI_RE = /(?:\u001b\[[0-9;?]*[A-Za-z]|[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff])/g;
+const SCHEMELESS_URL_QUERY_RE = /\b([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?::\d+)?(?:\/[^\s?#'"<>]*)?)[?#][^\s'"`<>)]+/g;
+const QUERY_PARAM_RE = /\?[A-Za-z0-9_.-]+=[^\s'"`<>)]*/g;
+const CONTROL_AND_BIDI_RE = /(?:\u001b\[[0-9;?]*[A-Za-z]|[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff])/g;
+const REDACTED_KV_STUB_RE = /(?<![\w-])[\w-]+\s*[:=]\s*["']?<已隐藏>["']?/g;
 const REDACTION_PLACEHOLDER_RE = /<(?:已隐藏|邮箱|路径)>/g;
 
 export function sanitizeShareText(value, { maxChars = 160 } = {}) {
   if (typeof value !== 'string') return '';
   let text = value
-    .replace(/\r\n?|\n/g, ' ')
+    .replace(/\r\n?/g, '\n')
     .replace(CONTROL_AND_BIDI_RE, ' ')
     .replace(/-----BEGIN [A-Z0-9 ]{0,40}?PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}?PRIVATE KEY-----|$)/g, ' ')
     .replace(URL_QUERY_FRAGMENT_RE, '$1$2')
-    .replace(STANDALONE_QUERY_RE, '$1')
+    .replace(SCHEMELESS_URL_QUERY_RE, '$1')
+    .replace(QUERY_PARAM_RE, '')
     .replace(FILE_URL, ' ')
     .replace(QUOTED_WIN_PATH, ' ')
+    .replace(QUOTED_POSIX_PATH, ' ')
     .replace(WINDOWS_ABS_PATH, ' ')
+    .replace(FORWARD_UNC_PATH, ' ')
     .replace(POSIX_HOME_OR_SYSTEM_PATH, '$1')
     .replace(POSIX_MULTI_SEGMENT_PATH, '$1')
     .replace(RELATIVE_LOCAL_PATH, '$1')
     .replace(AUTH_KV_RE, ' ')
     .replace(BEARER_RE, ' ')
     .replace(TOKEN_PREFIX_RE, ' ')
-    .replace(EMAIL_RE, ' ');
+    .replace(EMAIL_RE, ' ')
+    .replace(/\n/g, ' ');
 
   // Defense-in-depth pass through shared redaction rules, then strip internal markers
   // so public posters never show raw redaction tokens or leak Chinese markers in English mode.
   text = cleanDetail(text, { maxChars: Math.max(maxChars, 200) })
+    .replace(REDACTED_KV_STUB_RE, ' ')
     .replace(REDACTION_PLACEHOLDER_RE, ' ')
     .replace(/\b(?:Bearer|Basic|Token)\s*(?=$|[\s,.;:)\]])/gi, ' ')
     .replace(/\s+/g, ' ')
@@ -387,15 +445,46 @@ export async function copyCanvasAsPng(canvas, { navigatorRef = globalThis.naviga
   if (typeof navigatorRef?.clipboard?.write !== 'function' || typeof ClipboardItemCtor !== 'function') {
     return { ok: false, reason: 'clipboard_unsupported' };
   }
-  const blob = await canvasToPngBlob(canvas);
-  if (!blob) return { ok: false, reason: 'encode_failed' };
+  if (!canvas || typeof canvas.toBlob !== 'function') {
+    return { ok: false, reason: 'encode_failed' };
+  }
+
+  // Construct ClipboardItem synchronously with a Promise-valued PNG blob inside the user
+  // gesture before awaiting clipboard.write so WebKit/Safari preserves user activation.
+  const encodeError = Object.assign(new Error('PNG encoding failed'), { code: 'encode_failed' });
+  const blobPromise = canvasToPngBlob(canvas).then((blob) => {
+    if (!blob) throw encodeError;
+    return blob;
+  });
+  blobPromise.catch(() => {});
+
   try {
-    const item = new ClipboardItemCtor({ 'image/png': blob });
-    await navigatorRef.clipboard.write([item]);
+    const item = new ClipboardItemCtor({ 'image/png': blobPromise });
+    const writePromise = navigatorRef.clipboard.write([item]);
+    await Promise.all([writePromise, blobPromise]);
     return { ok: true };
   } catch (error) {
-    const reason = error?.name === 'NotAllowedError' ? 'clipboard_denied' : 'clipboard_failed';
-    return { ok: false, reason, error };
+    if (error === encodeError || error?.code === 'encode_failed') {
+      return { ok: false, reason: 'encode_failed', error };
+    }
+    if (error?.name === 'NotAllowedError') {
+      return { ok: false, reason: 'clipboard_denied', error };
+    }
+    // Graceful fallback for runtimes whose ClipboardItem rejects Promise-valued entries.
+    let blob;
+    try {
+      blob = await blobPromise;
+    } catch (encError) {
+      return { ok: false, reason: 'encode_failed', error: encError };
+    }
+    try {
+      const fallbackItem = new ClipboardItemCtor({ 'image/png': blob });
+      await navigatorRef.clipboard.write([fallbackItem]);
+      return { ok: true };
+    } catch (fallbackError) {
+      const reason = fallbackError?.name === 'NotAllowedError' ? 'clipboard_denied' : 'clipboard_failed';
+      return { ok: false, reason, error: fallbackError };
+    }
   }
 }
 
@@ -409,10 +498,28 @@ export function sanitizeDownloadFilename(filename, fallback = 'playground-share.
   return cleaned ? `${cleaned}.png` : fallback;
 }
 
+function pngBlobFromDataUrl(dataUrl) {
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,')) return null;
+  if (typeof Blob !== 'function' || typeof globalThis.atob !== 'function') return null;
+  try {
+    const binary = globalThis.atob(dataUrl.slice('data:image/png;base64,'.length));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return new Blob([bytes], { type: 'image/png' });
+  } catch {
+    return null;
+  }
+}
+
 export async function downloadCanvasAsPng(
   canvas,
   filename = 'playground-share.png',
-  { documentRef = globalThis.document, urlRef = globalThis.URL } = {},
+  {
+    documentRef = globalThis.document,
+    urlRef = globalThis.URL,
+    setTimeoutFn = globalThis.setTimeout,
+    revokeDelayMs = 1000,
+  } = {},
 ) {
   if (!documentRef || typeof documentRef.createElement !== 'function') {
     return { ok: false, reason: 'download_unavailable' };
@@ -437,33 +544,58 @@ export async function downloadCanvasAsPng(
     }
   };
 
-  const blob = await canvasToPngBlob(canvas);
-  if (blob && typeof urlRef?.createObjectURL === 'function') {
+  const scheduleRevoke = (objectUrl) => {
+    if (!objectUrl || typeof urlRef?.revokeObjectURL !== 'function') return;
+    if (typeof setTimeoutFn === 'function') {
+      const timer = setTimeoutFn(() => {
+        try { urlRef.revokeObjectURL(objectUrl); } catch {}
+      }, revokeDelayMs);
+      timer?.unref?.();
+    } else {
+      try { urlRef.revokeObjectURL(objectUrl); } catch {}
+    }
+  };
+
+  const downloadBlob = (blob) => {
     let objectUrl;
     try {
       objectUrl = urlRef.createObjectURL(blob);
       triggerDownload(objectUrl);
-      await Promise.resolve();
+      scheduleRevoke(objectUrl);
       return { ok: true, method: 'blob', filename: safeFilename };
     } catch (error) {
-      return { ok: false, reason: 'download_failed', error };
-    } finally {
       if (objectUrl) {
         try { urlRef.revokeObjectURL?.(objectUrl); } catch {}
       }
+      return { ok: false, reason: 'download_failed', error };
     }
-  }
+  };
 
+  // Synchronous path first so link.click() stays inside the direct user gesture
+  // (avoids Safari/WebKit dropping async downloads while still using an ObjectURL).
   if (typeof canvas?.toDataURL === 'function') {
     try {
       const dataUrl = canvas.toDataURL('image/png');
       if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/png')) {
-        triggerDownload(dataUrl);
-        return { ok: true, method: 'dataurl', filename: safeFilename };
+        if (typeof urlRef?.createObjectURL === 'function') {
+          const syncBlob = pngBlobFromDataUrl(dataUrl);
+          if (syncBlob) return downloadBlob(syncBlob);
+        }
+        try {
+          triggerDownload(dataUrl);
+          return { ok: true, method: 'dataurl', filename: safeFilename };
+        } catch (error) {
+          return { ok: false, reason: 'download_failed', error };
+        }
       }
-    } catch (error) {
-      return { ok: false, reason: 'encode_failed', error };
+    } catch {
+      // Fall through to async toBlob path below if toDataURL fails.
     }
+  }
+
+  const blob = await canvasToPngBlob(canvas);
+  if (blob && typeof urlRef?.createObjectURL === 'function') {
+    return downloadBlob(blob);
   }
 
   return { ok: false, reason: 'encode_failed' };
