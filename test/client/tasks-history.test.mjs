@@ -14,8 +14,12 @@ import {
   historyTask,
   isHistory,
   liveStatus,
+  renderWithEffects,
   rerender,
   settle,
+  submitFinal,
+  submitFixture,
+  submitOlder,
   text,
   withReceipt,
 } from './harness.mjs';
@@ -375,4 +379,213 @@ test('task history rows show lightweight dual quota pills and nonScoredSubtype f
   const subtype = f.find(items[0], (node) => node.props?.className === 'pg-subtype-pill');
   assert.equal(text(subtype), 'evaluation_error');
   assert.equal(f.find(items[1], (node) => node.props?.className === 'pg-subtype-pill'), undefined);
+});
+
+function mockScorecardExportDom(t, { allowBlob = true, clipboardWrite, ClipboardItemCtor } = {}) {
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const prevItem = Object.getOwnPropertyDescriptor(globalThis, 'ClipboardItem');
+  const prevCreateUrl = globalThis.URL?.createObjectURL;
+  const prevRevokeUrl = globalThis.URL?.revokeObjectURL;
+
+  const drawnTexts = [];
+  const downloads = [];
+  const revokedUrls = [];
+
+  const createCtx = () => {
+    const ctx = {
+      font: '12px sans-serif',
+      fillStyle: '#000',
+      strokeStyle: '#000',
+      lineWidth: 1,
+      textAlign: 'left',
+      textBaseline: 'top',
+      save() {},
+      restore() {},
+      setTransform() {},
+      scale() {},
+      beginPath() {},
+      closePath() {},
+      moveTo() {},
+      lineTo() {},
+      quadraticCurveTo() {},
+      fillRect() {},
+      fill() {},
+      stroke() {},
+      fillText(value) { drawnTexts.push(String(value)); },
+      measureText(value) { return { width: Array.from(String(value)).length * 8 }; },
+    };
+    return ctx;
+  };
+
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      documentElement: { lang: 'zh-CN', className: '', getAttribute: () => null, style: {} },
+      body: { appendChild() {}, removeChild() {} },
+      createElement(tag) {
+        if (tag === 'canvas') {
+          const ctx = createCtx();
+          return {
+            width: 0,
+            height: 0,
+            style: {},
+            getContext: (kind) => (kind === '2d' ? ctx : null),
+            toBlob: allowBlob ? (cb, type) => cb(new Blob(['png-bytes'], { type: type || 'image/png' })) : undefined,
+            toDataURL: () => 'data:image/png;base64,AAAA',
+          };
+        }
+        if (tag === 'a') {
+          const link = {
+            href: '',
+            download: '',
+            rel: '',
+            style: {},
+            click() { downloads.push({ href: this.href, download: this.download }); },
+            remove() {},
+          };
+          return link;
+        }
+        throw new Error(`Unexpected tag ${tag}`);
+      },
+    },
+  });
+
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: clipboardWrite ? { clipboard: { write: clipboardWrite } } : {},
+  });
+
+  if (ClipboardItemCtor !== undefined) {
+    Object.defineProperty(globalThis, 'ClipboardItem', { configurable: true, value: ClipboardItemCtor });
+  } else {
+    delete globalThis.ClipboardItem;
+  }
+
+  globalThis.URL.createObjectURL = () => 'blob:scorecard-export-1';
+  globalThis.URL.revokeObjectURL = (url) => revokedUrls.push(url);
+
+  t.after(() => {
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc);
+    else delete globalThis.document;
+    if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav);
+    else delete globalThis.navigator;
+    if (prevItem) Object.defineProperty(globalThis, 'ClipboardItem', prevItem);
+    else delete globalThis.ClipboardItem;
+    if (prevCreateUrl) globalThis.URL.createObjectURL = prevCreateUrl;
+    else delete globalThis.URL.createObjectURL;
+    if (prevRevokeUrl) globalThis.URL.revokeObjectURL = prevRevokeUrl;
+    else delete globalThis.URL.revokeObjectURL;
+  });
+
+  return { drawnTexts, downloads, revokedUrls };
+}
+
+async function mountScorecard(t, { attempt = submitFinal, board = { ok: true, challengeId: 'fixture', topScore: 94.5, sampleCount: 12 }, browser } = {}) {
+  const f = await submitFixture(t, {
+    browser,
+    query: async (input) => (input.action === 'challenge_leaderboard' ? board : attempt),
+  });
+  const pane = f.renderElement(f.openScores(), { history: { items: [attempt] } });
+  const element = f.component(pane, 'Scorecard');
+  const view = renderWithEffects(f, element);
+  t.after(() => view.unmount());
+  view.update({});
+  await settle();
+  return { f, element, view, tree: () => view.update({}) };
+}
+
+test('[scorecard] renders Copy image and Download PNG buttons beside Copy result summary and hides them on provisional scores', async (t) => {
+  const page = await mountScorecard(t);
+  const tree = page.tree();
+  assert.ok(page.f.btn(tree, '复制战绩摘要'));
+  assert.ok(page.f.btn(tree, '复制分享图'));
+  assert.ok(page.f.btn(tree, '下载 PNG'));
+
+  const provisional = await mountScorecard(t, {
+    attempt: { ...submitFinal, scoringState: { state: 'provisional', scoreIsFinal: false, provisionalScore: 60 } },
+  });
+  assert.equal(provisional.f.btn(provisional.tree(), '复制分享图'), undefined);
+  assert.equal(provisional.f.btn(provisional.tree(), '下载 PNG'), undefined);
+
+  const en = await mountScorecard(t, {
+    browser: { localStorage: { getItem: (key) => (key.endsWith('language') ? 'en' : null) } },
+  });
+  assert.ok(en.f.btn(en.tree(), 'Copy image'));
+  assert.ok(en.f.btn(en.tree(), 'Download PNG'));
+});
+
+test('[scorecard] Copy image copies PNG, shows fallback when clipboard image write is unsupported, and cleans up timers on unmount and scope change', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const written = [];
+  class FakeClipboardItem {
+    constructor(data) { this.data = data; }
+  }
+  const env = mockScorecardExportDom(t, {
+    clipboardWrite: async (items) => written.push(...items),
+    ClipboardItemCtor: FakeClipboardItem,
+  });
+
+  const page = await mountScorecard(t, {
+    attempt: {
+      ...submitFinal,
+      challengeTitle: 'Scorecard C:\\Users\\alice\\secret.py alice@example.com asp_tok99',
+      scoringState: { state: 'final', scoreIsFinal: true, displayScore: 0.003, scoreMax: 0.00425 },
+    },
+    board: { ok: true, challengeId: 'fixture', topScore: 0.00425, sampleCount: 3 },
+  });
+
+  await page.f.btn(page.tree(), '复制分享图').props.onClick();
+  assert.equal(written.length, 1);
+  assert.ok(written[0].data['image/png'] instanceof Blob);
+  const drawn = env.drawnTexts.join('\n');
+  assert.ok(drawn.includes('0.003'));
+  assert.ok(drawn.includes('/ 0.00425'));
+  assert.doesNotMatch(drawn, /C:\\|Users|alice|secret\.py|@|asp_/i);
+
+  let tree = page.tree();
+  assert.equal(text(page.f.find(tree, (node) => node.props?.className === 'pg-score-share-status')), '已复制分享图');
+  assert.equal(text(page.f.find(tree, (node) => node.props?.role === 'status')), '已复制分享图');
+
+  // Switching attempt clears status and cancels the pending reset timer.
+  const nextProps = { row: { ...page.element.props.row, attempt: submitOlder, observation: 'older-share' } };
+  page.view.update(nextProps);
+  await settle();
+  tree = page.view.update(nextProps);
+  assert.equal(page.f.find(tree, (node) => node.props?.className === 'pg-score-share-status'), undefined);
+  assert.equal(text(page.f.find(tree, (node) => node.props?.role === 'status')), '');
+  const writesAfterSwitch = page.f.stateWrites.length;
+  t.mock.timers.tick(5000);
+  assert.equal(page.f.stateWrites.length, writesAfterSwitch, 'scope change cancelled previous share status timer');
+
+  // Clipboard image write unsupported -> clear bilingual fallback message, timer cleaned on unmount.
+  delete globalThis.ClipboardItem;
+  const fallbackPage = await mountScorecard(t);
+  await fallbackPage.f.btn(fallbackPage.tree(), '复制分享图').props.onClick();
+  const fallbackTree = fallbackPage.tree();
+  assert.equal(
+    text(fallbackPage.f.find(fallbackTree, (node) => node.props?.className === 'pg-score-share-status')),
+    '剪贴板不支持图片，请点下载 PNG',
+  );
+  fallbackPage.view.unmount();
+  const writesAfterUnmount = fallbackPage.f.stateWrites.length;
+  t.mock.timers.tick(6000);
+  assert.equal(fallbackPage.f.stateWrites.length, writesAfterUnmount, 'unmount cancelled fallback share status timer');
+});
+
+test('[scorecard] Download PNG triggers object-URL download, revokes URL, and resets status after timeout', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const env = mockScorecardExportDom(t);
+  const page = await mountScorecard(t);
+
+  await page.f.btn(page.tree(), '下载 PNG').props.onClick();
+  assert.deepEqual(env.downloads, [{ href: 'blob:scorecard-export-1', download: 'playground-fixture-21.png' }]);
+  assert.deepEqual(env.revokedUrls, ['blob:scorecard-export-1']);
+
+  const tree = page.tree();
+  assert.equal(text(page.f.find(tree, (node) => node.props?.className === 'pg-score-share-status')), '已保存 PNG');
+  assert.equal(text(page.f.find(tree, (node) => node.props?.role === 'status')), '已保存 PNG');
+
+  t.mock.timers.tick(3000);
+  assert.equal(page.f.find(page.tree(), (node) => node.props?.className === 'pg-score-share-status'), undefined);
 });

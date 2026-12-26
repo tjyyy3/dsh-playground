@@ -3,15 +3,17 @@ import { attemptScore, compareAttemptRevisions, formatAttemptScore, keepsWorkerP
 import { publicChallengeUrl } from '../../../lib/links.js';
 import { cleanDetail } from '../../../lib/redaction.js';
 import { metricLabel, resolveText } from '../shared/locale.js';
-import { msg, usePluginLanguage } from '../shared/preferences.js';
+import { getPreference, msg, usePluginLanguage } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { css } from '../shared/styles.js';
 import { safeMessage } from '../shared/errors.js';
+import { copyCanvasAsPng, downloadCanvasAsPng } from '../shared/share-image.js';
 import { webRootOf } from '../shared/web-address.js';
 import { attemptKey, clock, displayAttemptTime as displayTime, receiptAttemptId, submissionCountsLine, submissionLimitsOf, taskAttemptScope, taskBundleMissingIds, withHistoryAttempt, withLatestAttempt } from './attempts.js';
 import { evaluationDiagnosticsBlock, quotaBadge, scoringQueueBlock, subtypeBadge } from './attempt-diagnostics.js';
 import { ArchivedTaskRow, TaskArchiveControl } from './list.js';
+import { renderScorecardShareCanvas, scorecardShareFilename } from './scorecard-share.js';
 import { SelectedTask } from './workflow.js';
 import { uniqueAttemptOwner, compareFinalScores, lifecycle, sortSubmissionRows, submissionStatus, submissionTotals } from './submit-evidence.js';
 import { submitCss } from './submit-styles.js';
@@ -396,6 +398,8 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const [leaderboard, setLeaderboard] = React.useState({});
   const [copyResult, setCopyResult] = React.useState({});
   const copyTimer = React.useRef();
+  const [shareResult, setShareResult] = React.useState({});
+  const shareTimer = React.useRef();
   const [preview, setPreview] = React.useState({});
   const [openedPreview, setOpenedPreview] = React.useState(null);
   const load = async (refresh = false) => {
@@ -432,7 +436,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   };
   React.useEffect(() => {
     void load();
-    return () => { scope.abort('detail'); scope.abort('preview'); clearTimeout(copyTimer.current); };
+    return () => { scope.abort('detail'); scope.abort('preview'); clearTimeout(copyTimer.current); clearTimeout(shareTimer.current); };
   }, [scope]);
   const current = detail.scope === scope ? detail : {};
   const fresh = current.attempt && !olderDetail(attempt, current.attempt) ? current.attempt : undefined;
@@ -476,13 +480,16 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const topPct = sotaScale > 0 ? Math.max(0, Math.min(100, (Math.max(0, topScore) / sotaScale) * 100)) : 0;
   const topCompact = topScore !== undefined ? compactScore(topScore, 2) : undefined;
   const copied = copyResult.scope === scope && copyResult.copied === true;
+  const currentShare = shareResult.scope === scope ? shareResult : {};
   const copy = async () => {
     if (!active || !Number.isFinite(finalScore)) return;
     const read = scope.begin('copy');
     if (!read) return;
     clearTimeout(copyTimer.current);
+    clearTimeout(shareTimer.current);
     const summary = resultSummary(value, topScore);
     setCopyResult({});
+    setShareResult({});
     try {
       await globalThis.navigator.clipboard.writeText(summary);
       if (read.isCurrent()) {
@@ -494,6 +501,60 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
     } finally { read.finish(); }
   };
   const dimensions = scoreDimensions(fresh);
+  const competitionName = value.competitionName || stateOf(row.session)?.task?.competitionName;
+  const shareImage = async (mode) => {
+    if (!active || !Number.isFinite(finalScore)) return;
+    const read = scope.begin('share');
+    if (!read) return;
+    clearTimeout(shareTimer.current);
+    clearTimeout(copyTimer.current);
+    setCopyResult({});
+    setShareResult({ scope, busy: mode });
+    const scheduleClear = (ms) => {
+      shareTimer.current = setTimeout(() => { if (scope.isCurrent()) setShareResult({}); }, ms);
+    };
+    try {
+      const { canvas } = renderScorecardShareCanvas({
+        attempt: value,
+        topScore,
+        dimensions,
+        competitionName,
+      }, { theme: getPreference('theme') ?? undefined });
+      if (mode === 'copy') {
+        const outcome = await copyCanvasAsPng(canvas);
+        if (!read.isCurrent()) return;
+        if (outcome.ok) {
+          setShareResult({ scope, kind: 'copied', tone: 'success', message: msg('已复制分享图', 'Share image copied') });
+          scheduleClear(3000);
+        } else {
+          setShareResult({ scope, kind: 'fallback', tone: 'warning', message: msg('剪贴板不支持图片，请点下载 PNG', 'Clipboard does not support images. Click Download PNG.') });
+          scheduleClear(4500);
+        }
+      } else {
+        const outcome = await downloadCanvasAsPng(canvas, scorecardShareFilename(value));
+        if (!read.isCurrent()) return;
+        if (outcome.ok) {
+          setShareResult({ scope, kind: 'downloaded', tone: 'success', message: msg('已保存 PNG', 'PNG saved') });
+          scheduleClear(3000);
+        } else {
+          setShareResult({ scope, kind: 'error', tone: 'error', message: msg('无法导出分享图。', 'Could not export share image.') });
+          scheduleClear(4500);
+        }
+      }
+    } catch {
+      if (read.isCurrent()) {
+        setShareResult({
+          scope,
+          kind: mode === 'copy' ? 'fallback' : 'error',
+          tone: mode === 'copy' ? 'warning' : 'error',
+          message: mode === 'copy'
+            ? msg('剪贴板不支持图片，请点下载 PNG', 'Clipboard does not support images. Click Download PNG.')
+            : msg('无法导出分享图。', 'Could not export share image.'),
+        });
+        scheduleClear(4500);
+      }
+    } finally { read.finish(); }
+  };
   const source = submissionStatus(value, row.bundleMissing);
   const missing = value.bundleNotReceived === true;
   const received = platformReceivedBundle(value);
@@ -666,9 +727,14 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
     h('div', { className: 'pg-actions' },
       Number.isFinite(finalScore) ? button(h('span', null, copied ? msg('✓ 已复制', '✓ Copied') : msg('复制战绩摘要', 'Copy result summary')), copy,
         { className: 'pg-button pg-submit-copy', 'data-copy-label': msg('复制战绩摘要', 'Copy result summary'), 'data-copied': copied ? 'true' : undefined }) : null,
+      Number.isFinite(finalScore) ? button(msg('复制分享图', 'Copy image'), () => shareImage('copy'),
+        { className: 'pg-button pg-score-share-btn', disabled: Boolean(currentShare.busy), 'data-share-state': currentShare.kind === 'copied' ? 'done' : undefined }) : null,
+      Number.isFinite(finalScore) ? button(msg('下载 PNG', 'Download PNG'), () => shareImage('download'),
+        { className: 'pg-button pg-score-share-btn', disabled: Boolean(currentShare.busy), 'data-share-state': currentShare.kind === 'downloaded' ? 'done' : undefined }) : null,
       button(msg('刷新结果', 'Refresh result'), () => load(true), { disabled: current.busy }),
       row.session ? button(msg('打开参赛任务', 'Open participation task'), () => { if (active && scope.isCurrent()) openTask(row.session.id); }) : null),
-    h('span', { className: 'pg-sr-only', role: 'status' }, copied ? msg('已复制战绩摘要', 'Result summary copied') : ''),
+    currentShare.message ? h('p', { className: 'pg-score-share-status', 'data-tone': currentShare.tone }, currentShare.message) : null,
+    h('span', { className: 'pg-sr-only', role: 'status' }, copied ? msg('已复制战绩摘要', 'Result summary copied') : currentShare.message || ''),
     copyResult.scope === scope && copyResult.value ? h('label', { className: 'pg-submit-summary' },
       msg('无法访问剪贴板。请选中文本手动复制。', 'Clipboard access failed. Select and copy the text manually.'),
       h('textarea', { className: 'pg-input', rows: 8, readOnly: true, value: copyResult.value,
