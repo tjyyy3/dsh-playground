@@ -323,6 +323,22 @@ function ControllerPanel(props) {
   const selection = props.controllerSelection;
   const [cliUpdate, setCliUpdate] = React.useState(() => selection.cliUpdate);
   const [cliResult, setCliResult] = React.useState(() => selection.cliResult);
+  const [diagnosticsResult, setDiagnosticsResult] = React.useState(() => selection.diagnosticsResult ?? null);
+  const updateDiagnosticsResult = React.useCallback((snapshot) => {
+    selection.diagnosticsResult = snapshot;
+    setDiagnosticsResult(snapshot);
+    if (snapshot?.cliStatus && snapshot.cliStatus !== 'checking') {
+      selection.cliResult = {
+        status: snapshot.cliStatus,
+        ...(snapshot.cliStatus === 'runnable' && snapshot.cliVersion && !['not_found', 'unknown'].includes(snapshot.cliVersion)
+          ? { version: snapshot.cliVersion } : {}),
+        ...(snapshot.cliObservedAt !== undefined ? { observedAt: snapshot.cliObservedAt } : {}),
+        updateAtCheck: selection.cliUpdate,
+      };
+      setCliResult(selection.cliResult);
+    }
+    if (snapshot?.hasDrift) setCredentialDrift(snapshot.credentialDrift ?? null);
+  }, [selection]);
   const cliScope = useRequestScope([props.query]);
   const checkCli = async () => {
     if (cliScope.pending('version')) return;
@@ -339,6 +355,17 @@ function ControllerPanel(props) {
     if (request.isCurrent()) {
       selection.cliResult = { ...result, updateAtCheck };
       setCliResult(selection.cliResult);
+      if (selection.diagnosticsResult) {
+        const synced = {
+          ...selection.diagnosticsResult,
+          cliStatus: result.status,
+          cliVersion: result.status === 'runnable' ? result.version : result.status === 'not_found' ? 'not_found' : 'unknown',
+          ...(result.observedAt !== undefined ? { cliObservedAt: result.observedAt } : {}),
+          updatedAt: Date.now(),
+        };
+        selection.diagnosticsResult = synced;
+        setDiagnosticsResult(synced);
+      }
     }
     request.finish();
   };
@@ -350,6 +377,12 @@ function ControllerPanel(props) {
     }
     setAuthReason(reason);
     setCredentialDrift(drift ?? null);
+    if (selection.diagnosticsResult) {
+      const { auth: _staleAuth, ...rest } = selection.diagnosticsResult;
+      const synced = { ...rest, hasDrift: true, credentialDrift: drift ?? null };
+      selection.diagnosticsResult = synced;
+      setDiagnosticsResult(synced);
+    }
     setAccountName(status === 'authenticated' ? user?.name || user?.email || '' : '');
     setAccountId(status === 'authenticated' ? user?.id : undefined);
     setUploadAccount(status === 'authenticated' ? uploadAccountIdentity(user) : undefined);
@@ -1526,7 +1559,7 @@ function ControllerPanel(props) {
           h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, 'aria-hidden': true }, h('rect', { x: 3, y: 4, width: 18, height: 16, rx: 2 }), h('path', { d: 'M15 4v16' }))) : null)),
     h(ReleaseUpgradeNotice, { checks: props.releaseChecks }),
     h('div', { className: 'pg-controller-body', ref: (node) => { pane.body = node; } },
-      homeView ? h(HomePanel, { active: workbenchActive && homeView, sections: homeSections, revision: homeRevision, renderFactorySlot, query: props.query, authStatus, account: accountId, workspace: selectedWorkspace,
+      homeView ? h(HomePanel, { active: workbenchActive && homeView, sections: homeSections, revision: homeRevision, renderFactorySlot, query: props.query, authStatus, authReason, credentialDrift, cliResult, cliUpdate, checkCli, diagnosticsResult, onDiagnosticsResult: updateDiagnosticsResult, account: accountId, workspace: selectedWorkspace,
         inspection, controllerId: homeController, taskRows: workspaceTasks, controllerRows: progressRows, taskSessions: homeTaskSessions, webBase: configuredBase,
         requestTask: props.requestTask,
         handoff: directHandoff,
@@ -1575,7 +1608,10 @@ function ControllerPanel(props) {
           : renderSlot('playground.controller.session', { expectedId, ...collaboration })),
       h(SettingsPage, { active: workbenchActive && view === 'settings', brand: controllerBrand(closeSettings, msg('返回工作台', 'Back to workbench')), onBack: closeSettings,
         checks: props.releaseChecks, configuredBase, authStatus, authReason, credentialDrift, query: props.query, cliUpdate, cliResult, checkCli, releaseAvailable, releaseVisit,
-        diagnostics: props.diagnostics, diagnosticRelease },
+        diagnostics: props.diagnostics, diagnosticRelease,
+        workspace: selectedWorkspace, inspection, diagnosticsResult, onDiagnosticsResult: updateDiagnosticsResult,
+        onRecheckSubagent: () => setRetry((value) => value + 1),
+        onSelectWorkspace: () => { closeSettings(); workspacePicker.current?.focus(); } },
         h(AuthStatusPanel, { ...props, settings: true, active: workbenchActive && view === 'settings', onStatusChange: updateAuthStatus }),
         view === 'settings' ? h(CompetitionNoticeSetting, { memory: props.noticeMemory, enabled: noticeEnabled }) : null,
         view === 'settings' ? h(ReleaseStatusPanel, { query: props.query, checks: props.releaseChecks,

@@ -9,6 +9,7 @@ import { createPlaygroundClient } from '../lib/api.js';
 import { createAuthoring } from '../lib/authoring.js';
 import { COMPETITION_IDS } from '../lib/competitions.js';
 import { registerWorkbenchQueries } from '../lib/queries.js';
+import { inspectHostEnvironment, sanitizeHostVersion } from '../lib/host/diagnostics.js';
 import { createWorkflow } from '../lib/workflow.js';
 import { credentialRecords, mountAccountHost } from './fixtures/account-credentials.mjs';
 
@@ -2215,4 +2216,101 @@ test('[A7] challenge_leaderboard coalesces concurrent reads, isolates single-cal
   const retryResult = await retryRead;
   assert.equal(retryResult.ok, true);
   assert.equal(retryResult.sota.score, 92);
+});
+
+test('[G1] diagnostics returns hostVersion, hostCompatible, hostMinimum alongside CLI and drift without leaking paths or secrets', async () => {
+  const peer = { signal: new AbortController().signal };
+  let service;
+  let hostReply = { hostVersion: '0.2.1-rc.5', hostCompatible: true, hostMinimum: '>=0.2.1-rc.5' };
+  const ctx = {
+    get: () => ({ browserPeer: peer }),
+    invocation: { peer: {} },
+    provide: (_, value) => { service = value; },
+    typert: { register() {} },
+  };
+  registerWorkbenchQueries(ctx, {
+    auth: async () => ({
+      authenticated: true,
+      tokenSource: 'dsh',
+      credentialDrift: { status: 'aligned' },
+    }),
+  }, {}, undefined, undefined, undefined, {
+    cli: { checkVersion: async () => ({ status: 'runnable', version: '0.1.48', observedAt: 100 }) },
+    resolveHostInfo: async () => hostReply,
+  });
+
+  // Non-browser peers are rejected.
+  assert.deepEqual(await service.query({ action: 'diagnostics' }), { ok: false, error: 'user_action_required' });
+
+  // Admitted browser peer receives host compatibility fields plus existing CLI/drift/auth fields.
+  ctx.invocation.peer = peer;
+  const full = await service.query({ action: 'diagnostics' });
+  assert.equal(full.ok, true);
+  assert.equal(full.cliVersion, '0.1.48');
+  assert.equal(full.cliStatus, 'runnable');
+  assert.equal(full.hostVersion, '0.2.1-rc.5');
+  assert.equal(full.hostCompatible, true);
+  assert.equal(full.hostMinimum, '>=0.2.1-rc.5');
+  assert.deepEqual(full.credentialDrift, { status: 'aligned' });
+  assert.equal(full.auth.authenticated, true);
+
+  // Unsafe hostVersion values (paths or tokens) are sanitized to null; incompatible host is reported.
+  hostReply = { hostVersion: 'C:\\Users\\secret\\dsh-0.2.0', hostCompatible: false, hostMinimum: '>=0.2.1-rc.5' };
+  const incompatible = await service.query({ action: 'diagnostics' });
+  assert.equal(incompatible.ok, true);
+  assert.equal(incompatible.hostVersion, null);
+  assert.equal(incompatible.hostCompatible, false);
+  assert.equal(incompatible.hostMinimum, '>=0.2.1-rc.5');
+
+  // Throwing host lookup never fails diagnostics and falls back to package minimum.
+  registerWorkbenchQueries(ctx, {}, {}, undefined, undefined, undefined, {
+    cli: { checkVersion: async () => ({ status: 'not_found' }) },
+    resolveHostInfo: async () => { throw new Error('/private/path/token_secret'); },
+  });
+  const fallback = await service.query({ action: 'diagnostics' });
+  assert.equal(fallback.ok, true);
+  assert.equal(fallback.cliStatus, 'not_found');
+  assert.equal(fallback.hostVersion, null);
+  assert.equal(fallback.hostCompatible, null);
+  assert.equal(fallback.hostMinimum, '>=0.2.1-rc.5');
+  assert.equal(JSON.stringify(fallback).includes('private'), false);
+});
+
+test('[G1] inspectHostEnvironment checks boot.evaluatePluginCompatibility and safely reads host version metadata', async () => {
+  assert.equal(sanitizeHostVersion('v0.2.1-rc.5'), '0.2.1-rc.5');
+  assert.equal(sanitizeHostVersion('0.2.1'), '0.2.1');
+  assert.equal(sanitizeHostVersion('/home/alice/dsh'), null);
+  assert.equal(sanitizeHostVersion('pg_token_123'), null);
+
+  let checkedManifest;
+  const compatible = await inspectHostEnvironment({
+    hostModule: async (name) => {
+      assert.equal(name, '@deepseek-ai/dsh-app-boot');
+      return {
+        DSH_VERSION: '0.2.1-rc.5',
+        evaluatePluginCompatibility(manifest) {
+          checkedManifest = manifest;
+          return undefined;
+        },
+      };
+    },
+    manifest: { name: 'dsh-playground', version: '0.9.0-beta.3', engines: { dsh: '>=0.2.1-rc.5' } },
+  });
+  assert.deepEqual(compatible, { hostVersion: '0.2.1-rc.5', hostCompatible: true, hostMinimum: '>=0.2.1-rc.5' });
+  assert.equal(checkedManifest.engines.dsh, '>=0.2.1-rc.5');
+
+  const incompatible = await inspectHostEnvironment({
+    hostModule: async () => ({
+      version: '0.1.9',
+      evaluatePluginCompatibility: () => ({ reason: 'dsh_too_old' }),
+    }),
+    manifest: { engines: { dsh: '>=0.2.1-rc.5' } },
+  });
+  assert.deepEqual(incompatible, { hostVersion: '0.1.9', hostCompatible: false, hostMinimum: '>=0.2.1-rc.5' });
+
+  const unavailable = await inspectHostEnvironment({
+    hostModule: async () => { throw new Error('module_not_found'); },
+    manifest: { engines: { dsh: '>=0.2.1-rc.5' } },
+  });
+  assert.deepEqual(unavailable, { hostVersion: null, hostCompatible: null, hostMinimum: '>=0.2.1-rc.5' });
 });

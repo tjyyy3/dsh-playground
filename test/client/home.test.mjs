@@ -878,3 +878,115 @@ test('[home-heatmap] HomePanel preserves original layout and renders GitHub heat
   assert.match(text(heatmapTree), /少.*多/);
   assert.match(text(tree), /出题工坊/);
 });
+
+test('[G1] Home adaptive health-check strip handles all-pass collapse, optional dismissal, blocking auto-reappear, and inline actions', async (t) => {
+  const storage = new Map();
+  let copied;
+  t.mock.getter(globalThis, 'navigator', () => ({ platform: 'Linux x86_64', clipboard: { writeText: async (value) => { copied = value; } } }));
+  const page = await homeFixture(t, undefined, {
+    controllerSelection: { view: 'home', workspaceId: 'ws' },
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Lab' }] }),
+    inspectController: async () => ({ kind: 'absent', codex: 'unavailable', delegation: 'unavailable' }),
+    query: async (input) => {
+      if (input.action === 'diagnostics') {
+        return {
+          ok: true,
+          hostVersion: '0.2.1-rc.5',
+          hostCompatible: true,
+          hostMinimum: '>=0.2.1-rc.5',
+          cliVersion: 'not_found',
+          cliStatus: 'not_found',
+          auth: { authenticated: false, reason: 'no_token' },
+        };
+      }
+      return homeSectionReply(homeReply, input);
+    },
+  });
+  globalThis.window.localStorage = {
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: (key) => storage.delete(key),
+  };
+
+  const renderStrip = (overrides = {}) => {
+    const homeTree = page.renderHome(overrides);
+    const stripEl = page.f.find(homeTree, (node) => node.type?.name === 'HomeHealthStrip');
+    assert.ok(stripEl, 'HomePanel renders HomeHealthStrip at the top');
+    return page.f.expand(page.f.render(stripEl.type, stripEl.props), ['EnvironmentHealthList']);
+  };
+
+  // 1. Optional-only state (signed out + missing CLI + unverified subagent): auto-expands with Dismiss button.
+  const optionalTree = renderStrip({
+    workspace: { workspaceId: 'ws', title: 'Lab' },
+    inspection: { kind: 'absent', codex: 'unavailable' },
+    cliResult: { status: 'not_found' },
+    authStatus: 'unauthenticated',
+  });
+  assert.equal(optionalTree.props['data-expanded'], 'true');
+  assert.equal(optionalTree.props['data-tone'], 'optional');
+  assert.ok(buttonLabeled(page.f, optionalTree, '暂不处理'), 'optional-only state shows Dismiss button');
+  assert.ok(buttonLabeled(page.f, optionalTree, '去登录'), 'signed-out account item offers 1-click Sign in');
+
+  // Copy CLI install command works inline and never suggests @paper2arm/playground-cli.
+  await buttonLabeled(page.f, optionalTree, '复制安装命令').props.onClick();
+  assert.equal(copied, 'curl -fsSL https://play.bohrium.com/install.sh | bash');
+
+  // Clicking 去登录 opens Settings -> Account.
+  buttonLabeled(page.f, optionalTree, '去登录').props.onClick();
+  assert.equal(page.f.find(page.render(), (node) => node.type?.name === 'SettingsPage').props.active, true);
+  // Switch back to Home tab.
+  page.f.find(page.render(), (node) => node.props?.role === 'tab' && text(node) === '首页').props.onClick();
+
+  // Clicking 暂不处理 persists dismissal to localStorage and collapses the strip.
+  buttonLabeled(page.f, renderStrip({
+    workspace: { workspaceId: 'ws', title: 'Lab' },
+    inspection: { kind: 'absent', codex: 'unavailable' },
+    cliResult: { status: 'not_found' },
+    authStatus: 'unauthenticated',
+  }), '暂不处理').props.onClick();
+  assert.equal(storage.get('dsh-playground.health-check-dismissed.v1'), '1');
+  const dismissedTree = renderStrip({
+    workspace: { workspaceId: 'ws', title: 'Lab' },
+    inspection: { kind: 'absent', codex: 'unavailable' },
+    cliResult: { status: 'not_found' },
+    authStatus: 'unauthenticated',
+  });
+  assert.equal(dismissedTree.props['data-expanded'], 'false');
+
+  // 2. Blocking error (invalid/rejected token or credential drift) auto-reappears even after Dismiss and hides Dismiss.
+  const blockingTree = renderStrip({
+    workspace: { workspaceId: 'ws', title: 'Lab' },
+    inspection: { kind: 'absent', codex: 'registered' },
+    cliResult: { status: 'runnable', version: '0.1.48' },
+    authStatus: 'unauthenticated',
+    authReason: 'rejected',
+  });
+  assert.equal(blockingTree.props['data-expanded'], 'true');
+  assert.equal(blockingTree.props['data-tone'], 'fail');
+  assert.equal(buttonLabeled(page.f, blockingTree, '暂不处理'), undefined, 'blocking errors cannot be dismissed');
+  assert.ok(buttonLabeled(page.f, blockingTree, '前往账号设置'));
+
+  // 3. When all 4 items pass, auto-collapses into compact green summary row 环境就绪 · 4/4 with expand + re-check.
+  const readyTree = renderStrip({
+    workspace: { workspaceId: 'ws', title: 'Lab' },
+    inspection: { kind: 'existing', codex: 'registered' },
+    cliResult: { status: 'runnable', version: '0.1.48' },
+    authStatus: 'authenticated',
+    credentialDrift: { status: 'aligned' },
+    diagnosticsResult: { hostVersion: '0.2.1-rc.5', hostCompatible: true, hostMinimum: '>=0.2.1-rc.5', cliVersion: '0.1.48', cliStatus: 'runnable', hasDrift: true, credentialDrift: { status: 'aligned' } },
+  });
+  assert.equal(readyTree.props['data-tone'], 'pass');
+  assert.equal(readyTree.props['data-expanded'], 'false');
+  assert.match(text(readyTree), /环境就绪 · 4\/4/);
+  buttonLabeled(page.f, readyTree, '展开详情').props.onClick();
+  const expandedReady = renderStrip({
+    workspace: { workspaceId: 'ws', title: 'Lab' },
+    inspection: { kind: 'existing', codex: 'registered' },
+    cliResult: { status: 'runnable', version: '0.1.48' },
+    authStatus: 'authenticated',
+    credentialDrift: { status: 'aligned' },
+    diagnosticsResult: { hostVersion: '0.2.1-rc.5', hostCompatible: true, hostMinimum: '>=0.2.1-rc.5', cliVersion: '0.1.48', cliStatus: 'runnable', hasDrift: true, credentialDrift: { status: 'aligned' } },
+  });
+  assert.equal(expandedReady.props['data-expanded'], 'true');
+  assert.equal(findAll(expandedReady, (node) => node.props?.className === 'pg-health-item').length, 4);
+});

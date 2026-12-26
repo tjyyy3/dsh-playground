@@ -2,6 +2,7 @@ import * as React from 'react';
 import { currentLanguage, msg, usePluginLanguage } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
 import { subagentCheck } from '../shared/subagent-check.js';
+import { HomeHealthStrip } from '../shared/health-check.js';
 import { removeBookmark, useBookmarks } from '../shared/bookmarks.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { ChallengeDetailDrawer } from '../catalog/detail.js';
@@ -314,7 +315,7 @@ function latestAttempt(result, account) {
       ? item : latest, undefined);
 }
 
-export function HomePanel({ active = true, sections, revision = 0, query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask, renderFactorySlot }) {
+export function HomePanel({ active = true, sections, revision = 0, query, account, authStatus, authReason, credentialDrift, cliResult, cliUpdate, checkCli, diagnosticsResult, onDiagnosticsResult, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask, renderFactorySlot }) {
   usePluginLanguage();
   const bookmarks = useBookmarks();
   const [attempt, setAttempt] = React.useState(null);
@@ -371,6 +372,10 @@ export function HomePanel({ active = true, sections, revision = 0, query, accoun
   const feedSection = listSection(msg('实时动态', 'Live activity'), sections.feed, feedList);
   return h('main', { className: 'pg-home', 'aria-label': msg('Playground 首页', 'Playground home') },
     h('style', null, homeCss),
+    h(HomeHealthStrip, {
+      query, checkCli, workspace, inspection, authStatus, authReason, credentialDrift,
+      cliResult, cliUpdate, diagnosticsResult, onDiagnosticsResult, actions,
+    }),
     h('div', { className: 'pg-home-top' },
       h('section', { className: 'pg-home-hero' },
         h('p', { className: 'pg-home-kicker' }, msg('OPEN AGENTIC SCIENCE PLATFORM', 'OPEN AGENTIC SCIENCE PLATFORM')),

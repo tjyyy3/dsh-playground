@@ -42,7 +42,7 @@ test('[settings-diagnostics] copies runtime, installed version, source, channel,
     configuredBase: 'https://play.bohrium.com/api/', releaseInfo: { currentVersion: '0.6.0', installedVersion: '0.7.0-beta.1',
       source: 'registry', channel: 'beta', restartRequired: true } });
   await h.copy();
-  for (const label of ['界面语言：zh', '系统：Linux', 'DSH 版本：未提供，请手动补充', '插件运行版本：0.6.0',
+  for (const label of ['界面语言：zh', '系统：Linux', 'DSH 版本：已满足最低要求（>=0.2.1-rc.5）', '插件运行版本：0.6.0',
     '磁盘上已安装版本：0.7.0-beta.1', '是否待重启：是', '安装来源：npm', '更新渠道：Beta',
     'API 地址：默认（play.bohrium.com）', '登录状态：已登录']) assert.ok(copied.split('\n').includes(label), label);
   assert.match(copied, /^生成时间：\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\n/);
@@ -53,7 +53,7 @@ test('[settings-diagnostics] handles unavailable environment and release fields'
   const h = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } },
     browserPlatform: 'corrupt platform field', configuredBase: '', authStatus: 'checking' });
   await h.copy();
-  assert.match(copied, /系统：未提供\nDSH 版本：未提供，请手动补充/);
+  assert.match(copied, /系统：未提供\nDSH 版本：已满足最低要求（>=0\.2\.1-rc\.5）/);
   assert.doesNotMatch(copied, /插件运行版本|磁盘上已安装版本/);
   assert.match(copied, /API 地址：未提供\n登录状态：检测中\n最近错误：无/);
 });
@@ -172,11 +172,14 @@ test('[settings-diagnostics] records a visible failure from the task detail subm
   assert.equal(entries[0].detail[1], 'Upload failed · bundle.zip');
 });
 
-test('[settings-diagnostics] displays CLI version and credential alignment on demand in zh and en without leaking accounts or tokens', async (t) => {
+test('[settings-diagnostics] displays unified 4-item health check on demand in zh and en without leaking accounts or tokens', async (t) => {
   let copied;
   const queries = [];
   let diagReply = {
     ok: true,
+    hostVersion: '0.2.1-rc.5',
+    hostCompatible: true,
+    hostMinimum: '>=0.2.1-rc.5',
     cliVersion: '0.1.47',
     cliStatus: 'runnable',
     credentialDrift: {
@@ -189,66 +192,105 @@ test('[settings-diagnostics] displays CLI version and credential alignment on de
   const h = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } } });
   const renderWithQuery = () => {
     const node = h.component();
-    return h.f.render(node.type, {
+    return h.f.expand(h.f.render(node.type, {
       ...node.props,
       authStatus: 'authenticated',
+      workspace: { workspaceId: 'ws', title: 'Lab' },
+      inspection: { kind: 'existing', codex: 'registered' },
       query: async (input) => { queries.push(input); return diagReply; },
-    });
+    }), ['EnvironmentHealthList']);
   };
-  // Initial render does zero background polling.
-  assert.match(text(renderWithQuery()), /CLI 版本\s*尚未检测/);
+  // Initial render shows all 4 health items with zero background polling.
+  const initialTree = renderWithQuery();
+  assert.equal(findAll(initialTree, (node) => node.props?.className === 'pg-health-item').length, 4);
+  assert.match(text(initialTree), /DSH 宿主版本与兼容性.*已满足最低要求（>=0\.2\.1-rc\.5）/);
+  assert.match(text(initialTree), /Playground CLI.*尚未检测/);
   assert.equal(queries.length, 0);
 
-  // Clicking on-demand check queries diagnostics once and renders CLI version + drift status.
-  await h.f.find(renderWithQuery(), (node) => node.type === 'button' && text(node) === '检测环境').props.onClick();
+  // Clicking on-demand check queries diagnostics once and renders host version, CLI version + drift warning with account jump action.
+  await h.f.find(initialTree, (node) => node.type === 'button' && text(node) === '检测环境').props.onClick();
   assert.deepEqual(queries, [{ action: 'diagnostics' }]);
   const updated = renderWithQuery();
-  assert.match(text(updated), /CLI 版本\s*0\.1\.47/);
-  assert.match(text(updated), /凭据一致性\s*账号不一致（非阻塞）/);
+  assert.match(text(updated), /0\.2\.1-rc\.5.*>=0\.2\.1-rc\.5/);
+  assert.match(text(updated), /可运行 · 0\.1\.47/);
+  assert.match(text(updated), /账号不一致/);
+  assert.ok(h.f.find(updated, (node) => node.type === 'button' && text(node) === '前往账号设置'));
 
-  // Copying diagnostics includes CLI version and fixed drift label, never account names/IDs/paths.
+  // Copying diagnostics includes host version, CLI version and fixed drift label, never account names/IDs/paths.
   await h.f.find(updated, (node) => node.type === 'button' && text(node) === '复制诊断信息').props.onClick();
+  assert.ok(copied.split('\n').includes('DSH 版本：0.2.1-rc.5（兼容 >=0.2.1-rc.5）'));
   assert.ok(copied.split('\n').includes('CLI 版本：0.1.47'));
   assert.ok(copied.split('\n').includes('凭据一致性：账号不一致（非阻塞）'));
   for (const secret of ['Secret Alice', 'Secret Bob', 'secret-dsh-id', 'secret-cli-id', 'credentials.env']) {
     assert.equal(copied.includes(secret), false, secret);
   }
 
-  // Absent CLI never fails diagnostics.
-  diagReply = { ok: true, cliVersion: 'not_found', cliStatus: 'not_found' };
+  // Absent CLI is non-blocking optional and offers 1-click copy of official install script (never @paper2arm/playground-cli).
+  diagReply = { ok: true, hostVersion: null, hostCompatible: true, hostMinimum: '>=0.2.1-rc.5', cliVersion: 'not_found', cliStatus: 'not_found' };
   await h.f.find(renderWithQuery(), (node) => node.type === 'button' && text(node) === '检测环境').props.onClick();
-  assert.match(text(renderWithQuery()), /CLI 版本\s*未安装/);
+  const missingCli = renderWithQuery();
+  const cliItem = h.f.find(missingCli, (node) => node.props?.['data-check'] === 'cli');
+  assert.equal(cliItem.props['data-status'], 'optional');
+  assert.match(text(cliItem), /未检测到本机 CLI/);
+  await h.f.find(cliItem, (node) => node.type === 'button' && text(node) === '复制安装命令').props.onClick();
+  assert.equal(copied, 'curl -fsSL https://play.bohrium.com/install.sh | bash');
+  assert.equal(copied.includes('@paper2arm/playground-cli'), false);
+
+  // Explicitly incompatible host marks host check as fail and reflects incompatibility in copied diagnostics.
+  diagReply = { ok: true, hostVersion: '0.1.9', hostCompatible: false, hostMinimum: '>=0.2.1-rc.5', cliVersion: 'not_found', cliStatus: 'not_found' };
+  await h.f.find(renderWithQuery(), (node) => node.type === 'button' && text(node) === '检测环境').props.onClick();
+  const badHost = renderWithQuery();
+  assert.equal(h.f.find(badHost, (node) => node.props?.['data-check'] === 'host').props['data-status'], 'fail');
+  await h.f.find(badHost, (node) => node.type === 'button' && text(node) === '复制诊断信息').props.onClick();
+  assert.ok(copied.split('\n').includes('DSH 版本：0.1.9（不兼容，要求 >=0.2.1-rc.5）'));
 
   // A failed diagnostics query preserves previously detected prop-supplied credentialDrift instead of hiding it.
   const preservedHost = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } } });
   const renderPreserved = () => {
     const node = preservedHost.component();
-    return preservedHost.f.render(node.type, {
+    return preservedHost.f.expand(preservedHost.f.render(node.type, {
       ...node.props,
       authStatus: 'authenticated',
       credentialDrift: { status: 'account_mismatch', dshAccount: { id: 'u1' }, cliAccount: { id: 'u2' } },
       query: async () => ({ ok: false, error: 'failed' }),
-    });
+    }), ['EnvironmentHealthList']);
   };
   await preservedHost.f.find(renderPreserved(), (node) => node.type === 'button' && text(node) === '检测环境').props.onClick();
-  assert.match(text(renderPreserved()), /CLI 版本\s*未知/);
-  assert.match(text(renderPreserved()), /凭据一致性\s*账号不一致（非阻塞）/);
+  assert.match(text(renderPreserved()), /无法运行本机 Playground CLI/);
+  assert.match(text(renderPreserved()), /账号不一致/);
+
+  // Windows platform copies official Windows install steps referencing install.sh and never @paper2arm/playground-cli.
+  const winHost = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } }, browserPlatform: 'Win32' });
+  const renderWin = () => {
+    const node = winHost.component();
+    return winHost.f.expand(winHost.f.render(node.type, {
+      ...node.props,
+      authStatus: 'authenticated',
+      cliResult: { status: 'not_found' },
+    }), ['EnvironmentHealthList']);
+  };
+  await winHost.f.find(renderWin(), (node) => node.type === 'button' && text(node) === '复制 Windows 安装步骤').props.onClick();
+  assert.match(copied, /https:\/\/play\.bohrium\.com\/install\.sh/);
+  assert.match(copied, /Get-FileHash -Algorithm SHA256/);
+  assert.equal(copied.includes('@paper2arm/playground-cli'), false);
 
   // English localization check.
   const enHost = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } }, language: 'en' });
   const renderEn = () => {
     const node = enHost.component();
-    return enHost.f.render(node.type, {
+    return enHost.f.expand(enHost.f.render(node.type, {
       ...node.props,
       authStatus: 'authenticated',
-      query: async () => ({ ok: true, cliVersion: 'not_found', cliStatus: 'not_found', credentialDrift: { status: 'aligned' } }),
-    });
+      query: async () => ({ ok: true, hostVersion: '0.2.1-rc.5', hostCompatible: true, hostMinimum: '>=0.2.1-rc.5', cliVersion: 'not_found', cliStatus: 'not_found', credentialDrift: { status: 'aligned' } }),
+    }), ['EnvironmentHealthList']);
   };
   await enHost.f.find(renderEn(), (node) => node.type === 'button' && text(node) === 'Run check').props.onClick();
   const enTree = renderEn();
   const enText = text(enTree);
-  assert.match(enText, /CLI version\s*Not found/);
-  assert.match(enText, /Credential alignment\s*Aligned/);
+  assert.match(enText, /DSH host compatibility/);
+  assert.match(enText, /0\.2\.1-rc\.5/);
+  assert.match(enText, /Playground CLI.*Not found/i);
+  assert.match(enText, /Account & credential alignment.*Aligned/i);
   assert.match(enText, /token-free summary/i);
   assert.doesNotMatch(enText, /shell-free DSH preset/i);
   assert.doesNotMatch(enText, /[\u4e00-\u9fff]/);

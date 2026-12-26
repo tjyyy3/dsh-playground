@@ -365,22 +365,25 @@ test('HomePanel renders cleanly in English with zero unintended CJK leaks', asyn
     authStatus: 'unauthenticated',
   }, 'home-readiness'));
   const readinessCopy = assertNoUnintendedCjk(readinessTree, { label: 'HomePanel (readiness)' });
-  for (const phrase of ['Start with a real research challenge', 'Readiness check', 'Ongoing competitions', 'Latest challenges', 'Live activity', 'Saved challenges']) {
+  for (const phrase of ['Start with a real research challenge', 'Environment check', 'DSH host compatibility', 'Codex / Subagents', 'Playground CLI', 'Account & credential alignment', 'Dismiss', 'Readiness check', 'Ongoing competitions', 'Latest challenges', 'Live activity', 'Saved challenges']) {
     assert.ok(readinessCopy.includes(phrase), `missing HomePanel phrase: ${phrase}`);
   }
 
-  // My work view (initialized controller + running task)
+  // My work view (initialized controller + running task + all 4 health checks passing)
   const myWorkTree = expandComponents(f, f.render(homeEl.type, {
     ...homeEl.props,
     sections,
     workspace: { workspaceId: 'ws', title: 'Lab Workspace' },
+    inspection: { kind: 'existing', codex: 'registered' },
+    cliResult: { status: 'runnable', version: '0.1.48' },
+    credentialDrift: { status: 'aligned' },
     controllerId: 'ctrl-1',
     taskRows: [{ childId: 'child-1', state: 'running' }],
     authStatus: 'authenticated',
     account: 'acct-1',
   }, 'home-my-work'));
   const myWorkCopy = assertNoUnintendedCjk(myWorkTree, { label: 'HomePanel (my work)' });
-  for (const phrase of ['My work', 'Initialized', 'Dispatched tasks', 'Open controller', 'View submissions']) {
+  for (const phrase of ['Environment ready · 4/4', 'My work', 'Initialized', 'Dispatched tasks', 'Open controller', 'View submissions']) {
     assert.ok(myWorkCopy.includes(phrase), `missing HomePanel my-work phrase: ${phrase}`);
   }
 });
@@ -569,7 +572,8 @@ test('SettingsPage renders cleanly in English with only intentional language-pic
   for (const phrase of [
     'Settings', 'Back to workbench', 'Account and token', 'Playground CLI',
     'API address', 'Appearance and alerts', 'Interface language', 'Interface theme',
-    'Version and updates', 'Diagnostics and feedback', 'Copy diagnostics',
+    'Version and updates', 'Diagnostics and feedback', 'DSH host compatibility',
+    'Codex / Subagents', 'Account & credential alignment', 'Copy diagnostics',
   ]) {
     assert.ok(settingsCopy.includes(phrase), `missing SettingsPage phrase: ${phrase}`);
   }

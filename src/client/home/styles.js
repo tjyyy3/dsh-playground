@@ -1,4 +1,6 @@
-export const homeCss = `
+import { healthCheckCss } from '../shared/health-check.js';
+
+export const homeCss = healthCheckCss + `
   .pg-home { flex:1; min-width:0; overflow:auto; padding:20px clamp(16px,3.25cqw,48px) 36px; scrollbar-width:thin; }
   .pg-home h1,.pg-home h2,.pg-home h3,.pg-home dl,.pg-home p { margin:0; }
   .pg-home h2 { font-size:16px; font-weight:650; }
