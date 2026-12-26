@@ -377,6 +377,7 @@ test('HomePanel renders cleanly in English with zero unintended CJK leaks', asyn
     inspection: { kind: 'existing', codex: 'registered' },
     cliResult: { status: 'runnable', version: '0.1.48' },
     credentialDrift: { status: 'aligned' },
+    diagnosticsResult: { hostVersion: '0.2.1-rc.5', hostCompatible: true, hostMinimum: '>=0.2.1-rc.5' },
     controllerId: 'ctrl-1',
     taskRows: [{ childId: 'child-1', state: 'running' }],
     authStatus: 'authenticated',

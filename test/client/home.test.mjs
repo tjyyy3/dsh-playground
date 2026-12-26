@@ -989,4 +989,93 @@ test('[G1] Home adaptive health-check strip handles all-pass collapse, optional 
   });
   assert.equal(expandedReady.props['data-expanded'], 'true');
   assert.equal(findAll(expandedReady, (node) => node.props?.className === 'pg-health-item').length, 4);
+
+  // 4. Unverified host (hostCompatible: null, even with an old version) MUST NOT produce 4/4 ready.
+  const unverifiedHostTree = renderStrip({
+    workspace: { workspaceId: 'ws', title: 'Lab' },
+    inspection: { kind: 'existing', codex: 'registered' },
+    cliResult: { status: 'runnable', version: '0.1.48' },
+    authStatus: 'authenticated',
+    credentialDrift: { status: 'aligned' },
+    diagnosticsResult: { hostVersion: '0.1.9', hostCompatible: null, hostMinimum: '>=0.2.1-rc.5', cliVersion: '0.1.48', cliStatus: 'runnable', hasDrift: true, credentialDrift: { status: 'aligned' } },
+  });
+  assert.notEqual(unverifiedHostTree.props['data-tone'], 'pass');
+  assert.doesNotMatch(text(unverifiedHostTree), /环境就绪 · 4\/4/);
+  assert.match(text(unverifiedHostTree), /环境体检 · 3\/4/);
+});
+
+test('[G1] Home health strip separates non-blocking account_mismatch advisory, preserves dismiss across inspect/collapse, and tolerates SecurityError localStorage', async (t) => {
+  const storage = new Map();
+  const page = await homeFixture(t, undefined, {
+    controllerSelection: { view: 'home', workspaceId: 'ws' },
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Lab' }] }),
+  });
+  globalThis.window.localStorage = {
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: (key) => storage.delete(key),
+  };
+
+  const renderStrip = (overrides = {}) => {
+    const homeTree = page.renderHome(overrides);
+    const stripEl = page.f.find(homeTree, (node) => node.type?.name === 'HomeHealthStrip');
+    return page.f.expand(page.f.render(stripEl.type, stripEl.props), ['EnvironmentHealthList']);
+  };
+
+  const mismatchProps = {
+    workspace: { workspaceId: 'ws', title: 'Lab' },
+    inspection: { kind: 'existing', codex: 'registered' },
+    cliResult: { status: 'runnable', version: '0.1.48' },
+    authStatus: 'authenticated',
+    credentialDrift: { status: 'account_mismatch' },
+    diagnosticsResult: { hostVersion: '0.2.2-rc.5', hostCompatible: true, hostMinimum: '>=0.2.1-rc.5', cliVersion: '0.1.48', cliStatus: 'runnable', hasDrift: true, credentialDrift: { status: 'account_mismatch' } },
+  };
+
+  // Non-blocking account_mismatch keeps warning tone and repair link, AND stays dismissible on Home.
+  const mismatchTree = renderStrip(mismatchProps);
+  assert.equal(mismatchTree.props['data-tone'], 'warn');
+  assert.equal(mismatchTree.props['data-expanded'], 'true');
+  assert.ok(buttonLabeled(page.f, mismatchTree, '前往账号设置'), 'account_mismatch keeps repair link');
+  const dismissBtn = buttonLabeled(page.f, mismatchTree, '暂不处理');
+  assert.ok(dismissBtn, 'non-blocking account_mismatch stays dismissible on Home');
+
+  // Dismiss persists to localStorage and collapses the strip.
+  dismissBtn.props.onClick();
+  assert.equal(storage.get('dsh-playground.health-check-dismissed.v1'), '1');
+  const collapsed = renderStrip(mismatchProps);
+  assert.equal(collapsed.props['data-expanded'], 'false');
+
+  // Expanding to inspect details and collapsing again preserves the persisted Dismiss preference!
+  buttonLabeled(page.f, collapsed, '展开详情').props.onClick();
+  assert.equal(storage.get('dsh-playground.health-check-dismissed.v1'), '1', 'expanding details must not erase persisted dismissal');
+  const inspected = renderStrip(mismatchProps);
+  assert.equal(inspected.props['data-expanded'], 'true');
+  buttonLabeled(page.f, inspected, '收起').props.onClick();
+  assert.equal(storage.get('dsh-playground.health-check-dismissed.v1'), '1', 'collapsing after inspect preserves persisted dismissal');
+  assert.equal(renderStrip(mismatchProps).props['data-expanded'], 'false');
+
+  // Operationally blocking cli_token_invalid auto-expands and cannot be dismissed.
+  const cliInvalidTree = renderStrip({
+    ...mismatchProps,
+    credentialDrift: { status: 'cli_token_invalid' },
+    diagnosticsResult: { ...mismatchProps.diagnosticsResult, credentialDrift: { status: 'cli_token_invalid' } },
+  });
+  assert.equal(cliInvalidTree.props['data-tone'], 'warn');
+  assert.equal(cliInvalidTree.props['data-expanded'], 'true');
+  assert.equal(buttonLabeled(page.f, cliInvalidTree, '暂不处理'), undefined, 'cli_token_invalid is blocking and cannot be dismissed');
+
+  // SecurityError from window.localStorage getter never throws during render or dismiss.
+  const securePage = await homeFixture(t, undefined, {
+    controllerSelection: { view: 'home', workspaceId: 'ws' },
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Lab' }] }),
+  });
+  Object.defineProperty(globalThis.window, 'localStorage', {
+    configurable: true,
+    get() { throw new DOMException('Access denied', 'SecurityError'); },
+  });
+  const homeTree = securePage.renderHome({ authStatus: 'unauthenticated' });
+  const stripEl = securePage.f.find(homeTree, (node) => node.type?.name === 'HomeHealthStrip');
+  const secureStrip = securePage.f.expand(securePage.f.render(stripEl.type, stripEl.props), ['EnvironmentHealthList']);
+  assert.equal(secureStrip.props['data-expanded'], 'true');
+  assert.doesNotThrow(() => buttonLabeled(securePage.f, secureStrip, '暂不处理').props.onClick());
 });

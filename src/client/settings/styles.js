@@ -1,8 +1,6 @@
-import { healthCheckCss } from '../shared/health-check.js';
-
 export const sectionScrollMargin = 16;
 
-export const settingsCss = healthCheckCss + `
+export const settingsCss = `
   .pg-settings-page { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; background:var(--pg-base); font:14px/1.55 var(--pg-font-title); container-type:inline-size }
   .pg-settings-page[hidden] { display:none }
   .pg-settings-page *, .pg-settings-page *::before, .pg-settings-page *::after { box-sizing:border-box }

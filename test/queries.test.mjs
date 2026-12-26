@@ -3,6 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } fro
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { apply } from '../index.js';
 import { createPlaygroundClient } from '../lib/api.js';
@@ -2313,4 +2314,30 @@ test('[G1] inspectHostEnvironment checks boot.evaluatePluginCompatibility and sa
     manifest: { engines: { dsh: '>=0.2.1-rc.5' } },
   });
   assert.deepEqual(unavailable, { hostVersion: null, hostCompatible: null, hostMinimum: '>=0.2.1-rc.5' });
+
+  // Probes the canonical getDshRuntimeVersion() export on @deepseek-ai/dsh-app-boot first.
+  const runtimeGetter = await inspectHostEnvironment({
+    hostModule: async () => ({
+      getDshRuntimeVersion: () => '0.2.2-rc.5',
+      version: '0.1.0',
+      evaluatePluginCompatibility: () => undefined,
+    }),
+    manifest: { engines: { dsh: '>=0.2.1-rc.5' } },
+  });
+  assert.deepEqual(runtimeGetter, { hostVersion: '0.2.2-rc.5', hostCompatible: true, hostMinimum: '>=0.2.1-rc.5' });
+
+  // Rejects arbitrary ancestor package.json versions (such as the plugin's own dsh-playground package.json).
+  const pluginEntry = fileURLToPath(new URL('../index.js', import.meta.url));
+  const ownPackageCtx = {
+    get(key) {
+      if (key === 'profileContext') return { installAnchor: pluginEntry };
+      return undefined;
+    },
+  };
+  const rejectedOwnPkg = await inspectHostEnvironment({
+    ctx: ownPackageCtx,
+    hostModule: async () => ({}),
+    manifest: { name: 'dsh-playground', version: '0.9.0-beta.3', engines: { dsh: '>=0.2.1-rc.5' } },
+  });
+  assert.deepEqual(rejectedOwnPkg, { hostVersion: null, hostCompatible: null, hostMinimum: '>=0.2.1-rc.5' });
 });

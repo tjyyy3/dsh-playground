@@ -1,14 +1,34 @@
 import * as React from 'react';
+import { DEFAULT_HOST_MINIMUM, sanitizeHostVersion } from '../../../lib/host/compatibility.js';
 import { msg, usePluginLanguage } from './preferences.js';
 import { h } from './react.js';
 import { useRequestScope } from './request-scope.js';
 import { subagentCheck } from './subagent-check.js';
 import { visibleCliAdvisory } from '../settings/cli.js';
+import { healthCheckCss } from './health-check-styles.js';
 
-export const DEFAULT_HOST_MINIMUM = '>=0.2.1-rc.5';
+export { DEFAULT_HOST_MINIMUM, healthCheckCss };
 export const CLI_GUIDE_URL = 'https://github.com/tjyyy3/dsh-playground/blob/main/guide/reference.md#install-or-update-the-playground-cli';
 export const CLI_POSIX_INSTALL_CMD = 'curl -fsSL https://play.bohrium.com/install.sh | bash';
 export const HEALTH_DISMISS_STORAGE_KEY = 'dsh-playground.health-check-dismissed.v1';
+
+let diagnosticsSequence = 0;
+
+export function nextDiagnosticsSequence() {
+  diagnosticsSequence += 1;
+  return diagnosticsSequence;
+}
+
+export function isStaleCliResult(incoming, current) {
+  if (!current) return false;
+  if (Number.isFinite(incoming?.observedAt) && Number.isFinite(current.observedAt)) {
+    if (incoming.observedAt !== current.observedAt) return incoming.observedAt < current.observedAt;
+  }
+  if (Number.isFinite(incoming?.requestSeq) && Number.isFinite(current.requestSeq)) {
+    return incoming.requestSeq < current.requestSeq;
+  }
+  return false;
+}
 
 export function browserSystem(browser = globalThis.navigator) {
   const reported = browser?.userAgentData?.platform || browser?.platform;
@@ -27,8 +47,7 @@ export function browserSystem(browser = globalThis.navigator) {
 export const publicVersion = (value) => typeof value === 'string'
   && /^(?:\d{1,9}\.){2}\d{1,9}(?:-(?:alpha|beta|rc|dev|preview)(?:\.\d{1,9})*)?$/.test(value) ? value.trim() : undefined;
 
-export const publicHostVersion = (value) => typeof value === 'string'
-  && /^\d{1,9}\.\d{1,9}\.\d{1,9}(?:-[0-9A-Za-z-]{1,24}(?:\.[0-9A-Za-z-]{1,24})*)?$/.test(value.trim()) ? value.trim() : undefined;
+export const publicHostVersion = (value) => sanitizeHostVersion(value) ?? undefined;
 
 export const publicCliVersion = (value) => typeof value === 'string'
   && /^\d+(?:\.\d+){1,3}(?:-[0-9A-Za-z.]{1,20})?$/.test(value.trim()) ? value.trim() : undefined;
@@ -52,8 +71,9 @@ export function cliInstallCopyInfo(browser = globalThis.navigator) {
   };
 }
 
-export function resolveCliDiagnostic({ liveCheck, cliResult, cliUpdate } = {}) {
-  if (liveCheck) {
+export function resolveCliDiagnostic({ liveCheck, cliResult, cliUpdate, checking = false } = {}) {
+  if (checking) return { state: 'checking', rawStatus: 'checking' };
+  if (liveCheck && (liveCheck.cliStatus !== undefined || liveCheck.cliVersion !== undefined)) {
     if (liveCheck.cliStatus === 'checking') return { state: 'checking', rawStatus: 'checking' };
     const version = publicCliVersion(liveCheck.cliVersion);
     if (version) return { state: 'version', version, rawStatus: 'runnable' };
@@ -115,26 +135,30 @@ export function hostVersionSummary(diagnostics) {
       ? msg(`${version}（不兼容，要求 ${minimum}）`, `${version} (incompatible, requires ${minimum})`)
       : msg(`不兼容（要求 ${minimum}）`, `Incompatible (requires ${minimum})`);
   }
-  if (version) {
-    return compatible === true
+  if (compatible === true) {
+    return version
       ? msg(`${version}（兼容 ${minimum}）`, `${version} (compatible with ${minimum})`)
-      : msg(`${version}（已满足最低要求 ${minimum}）`, `${version} (meets minimum ${minimum})`);
+      : msg(`已满足最低要求（${minimum}）`, `Meets minimum (${minimum})`);
   }
-  return msg(`已满足最低要求（${minimum}）`, `Meets minimum (${minimum})`);
+  return version
+    ? msg(`${version}（未核实，最低要求 ${minimum}）`, `${version} (unverified, minimum ${minimum})`)
+    : msg(`未核实（最低要求 ${minimum}）`, `Unverified (minimum ${minimum})`);
 }
 
-export function readHealthDismissed(storage = globalThis.window?.localStorage) {
+export function readHealthDismissed(storage) {
   try {
-    return storage?.getItem?.(HEALTH_DISMISS_STORAGE_KEY) === '1';
+    const store = storage ?? globalThis.window?.localStorage;
+    return store?.getItem?.(HEALTH_DISMISS_STORAGE_KEY) === '1';
   } catch {
     return false;
   }
 }
 
-export function writeHealthDismissed(dismissed, storage = globalThis.window?.localStorage) {
+export function writeHealthDismissed(dismissed, storage) {
   try {
-    if (dismissed) storage?.setItem?.(HEALTH_DISMISS_STORAGE_KEY, '1');
-    else storage?.removeItem?.(HEALTH_DISMISS_STORAGE_KEY);
+    const store = storage ?? globalThis.window?.localStorage;
+    if (dismissed) store?.setItem?.(HEALTH_DISMISS_STORAGE_KEY, '1');
+    else store?.removeItem?.(HEALTH_DISMISS_STORAGE_KEY);
   } catch { /* ignore storage errors */ }
 }
 
@@ -154,7 +178,7 @@ export function evaluateHealthCheck({
   browser = globalThis.navigator,
 } = {}) {
   const host = resolveHostDiagnostic(diagnostics);
-  const cliDiag = resolveCliDiagnostic({ liveCheck: diagnostics, cliResult, cliUpdate });
+  const cliDiag = resolveCliDiagnostic({ liveCheck: diagnostics, cliResult, cliUpdate, checking: checkingDiagnostics });
   const cliAdvisory = visibleCliAdvisory(cliUpdate, cliResult);
   const effectiveDrift = diagnostics?.hasDrift ? diagnostics.credentialDrift : credentialDrift;
   const installCopy = cliInstallCopyInfo(browser);
@@ -175,6 +199,7 @@ export function evaluateHealthCheck({
       id: 'host',
       title: msg('DSH 宿主版本与兼容性', 'DSH host compatibility'),
       status: 'fail',
+      blocking: true,
       statusLabel: msg('不兼容', 'Incompatible'),
       value: hostVersionSummary(diagnostics),
       detail: host.version
@@ -184,7 +209,7 @@ export function evaluateHealthCheck({
           `Current DSH host does not meet the minimum (${host.minimum}). Upgrade DSH to continue.`),
       actionKind: 'updates',
     };
-  } else {
+  } else if (host.compatible === true) {
     const label = host.version
       ? msg(`${host.version} · 已满足最低要求（${host.minimum}）`, `${host.version} · Meets minimum (${host.minimum})`)
       : msg(`已满足最低要求（${host.minimum}）`, `Meets minimum (${host.minimum})`);
@@ -195,6 +220,19 @@ export function evaluateHealthCheck({
       statusLabel: msg('已就绪', 'Ready'),
       value: label,
       detail: label,
+    };
+  } else {
+    hostItem = {
+      id: 'host',
+      title: msg('DSH 宿主版本与兼容性', 'DSH host compatibility'),
+      status: 'optional',
+      statusLabel: msg('未核实', 'Unverified'),
+      value: hostVersionSummary(diagnostics),
+      detail: host.version
+        ? msg(`检测到 ${host.version}，尚未核实兼容性（最低要求 ${host.minimum}）。`,
+          `Detected ${host.version}; compatibility is unverified (minimum ${host.minimum}).`)
+        : msg(`尚未核实 DSH 宿主兼容性（最低要求 ${host.minimum}）。`,
+          `DSH host compatibility is unverified (minimum ${host.minimum}).`),
     };
   }
 
@@ -303,6 +341,7 @@ export function evaluateHealthCheck({
       id: 'cli',
       title: msg('Playground CLI', 'Playground CLI'),
       status: 'warn',
+      blocking: true,
       statusLabel: msg('异常', 'Issue'),
       value: msg('未知', 'Unknown'),
       detail: cliErrorDetail,
@@ -312,7 +351,9 @@ export function evaluateHealthCheck({
 
   // 4. Playground account & credential alignment
   let effectiveAuthStatus = authStatus;
-  if (diagnostics?.auth) {
+  if (authStatus === 'checking') {
+    effectiveAuthStatus = 'checking';
+  } else if (diagnostics?.auth) {
     if (diagnostics.auth.authenticated) effectiveAuthStatus = 'authenticated';
     else if (['rejected', 'forbidden'].includes(diagnostics.auth.reason)) effectiveAuthStatus = 'invalid';
     else if (['network', 'unavailable'].includes(diagnostics.auth.reason)) effectiveAuthStatus = 'unavailable';
@@ -336,6 +377,7 @@ export function evaluateHealthCheck({
       id: 'account',
       title: msg('Playground 账号与凭据一致性', 'Account & credential alignment'),
       status: 'fail',
+      blocking: true,
       statusLabel: msg('凭据失效', 'Invalid token'),
       value: msg('凭据失效', 'Credentials invalid'),
       detail: msg('当前令牌无效、已过期或无权访问，请前往账号设置更新令牌。',
@@ -347,6 +389,7 @@ export function evaluateHealthCheck({
       id: 'account',
       title: msg('Playground 账号与凭据一致性', 'Account & credential alignment'),
       status: 'warn',
+      blocking: true,
       statusLabel: msg('检测失败', 'Check failed'),
       value: msg('检测失败', 'Check failed'),
       detail: msg('暂时无法连接 Playground 核实登录状态，请检查网络或前往账号设置重试。',
@@ -360,10 +403,11 @@ export function evaluateHealthCheck({
         id: 'account',
         title: msg('Playground 账号与凭据一致性', 'Account & credential alignment'),
         status: 'warn',
+        blocking: false,
         statusLabel: msg('账号不一致', 'Account mismatch'),
         value: driftText,
-        detail: msg('DSH 与本机 CLI 登录了不同账号，建议前往账号设置统一凭据。',
-          'DSH and the local CLI are signed in to different accounts. Align them in Account settings.'),
+        detail: msg('DSH 与本机 CLI 登录了不同账号（非阻塞），建议前往账号设置统一凭据。',
+          'DSH and the local CLI are signed in to different accounts (non-blocking). Align them in Account settings.'),
         actionKind: 'account',
       };
     } else if (effectiveDrift?.status === 'cli_token_invalid') {
@@ -371,6 +415,7 @@ export function evaluateHealthCheck({
         id: 'account',
         title: msg('Playground 账号与凭据一致性', 'Account & credential alignment'),
         status: 'warn',
+        blocking: true,
         statusLabel: msg('CLI 令牌失效', 'CLI token invalid'),
         value: driftText,
         detail: msg('工作台已登录，但本机 CLI 凭据无效或已过期，建议前往账号设置核对。',
@@ -406,7 +451,8 @@ export function evaluateHealthCheck({
   const passCount = items.filter((item) => item.status === 'pass').length;
   const hasFail = items.some((item) => item.status === 'fail');
   const hasWarn = items.some((item) => item.status === 'warn');
-  const hasBlocking = hasFail || hasWarn;
+  const hasBlocking = items.some((item) => Boolean(item.blocking));
+  const hasAdvisory = items.some((item) => item.status === 'warn' && !item.blocking);
   const hasOptional = items.some((item) => item.status === 'optional');
   const isChecking = items.some((item) => item.status === 'checking');
   const allPassed = passCount === items.length;
@@ -424,6 +470,7 @@ export function evaluateHealthCheck({
     hasFail,
     hasWarn,
     hasBlocking,
+    hasAdvisory,
     hasOptional,
     isChecking,
     overallTone,
@@ -434,14 +481,39 @@ export function evaluateHealthCheck({
   };
 }
 
+function preserveDiagnosticsSnapshot(previous, overrides) {
+  return {
+    ...(previous?.hasDrift ? { hasDrift: true, credentialDrift: previous.credentialDrift } : {}),
+    ...(previous?.hostVersion ? { hostVersion: previous.hostVersion } : {}),
+    ...(typeof previous?.hostCompatible === 'boolean' ? { hostCompatible: previous.hostCompatible } : {}),
+    ...(previous?.hostMinimum ? { hostMinimum: previous.hostMinimum } : {}),
+    ...overrides,
+  };
+}
+
 export function useEnvironmentDiagnostics({ query, checkCli, externalResult, onResult } = {}) {
   const scope = useRequestScope([query]);
   const [localCheck, setLocalCheck] = React.useState(null);
-  const [checking, setChecking] = React.useState(false);
+  const [checkingScope, setCheckingScope] = React.useState(null);
+  const checking = checkingScope === scope;
 
   const activeCheck = localCheck && externalResult
-    ? ((localCheck.updatedAt ?? 0) >= (externalResult.updatedAt ?? 0) ? localCheck : externalResult)
+    ? ((localCheck.revision ?? 0) > (externalResult.revision ?? 0) ? localCheck : externalResult)
     : (localCheck ?? externalResult ?? null);
+  const activeCheckRef = React.useRef(activeCheck);
+  activeCheckRef.current = activeCheck;
+
+  const commitFailure = (startedSeq) => {
+    const failedSnapshot = preserveDiagnosticsSnapshot(activeCheckRef.current, {
+      cliVersion: 'unknown',
+      cliStatus: 'failed',
+      startedSeq,
+      revision: nextDiagnosticsSequence(),
+      updatedAt: Date.now(),
+    });
+    setLocalCheck(failedSnapshot);
+    onResult?.(failedSnapshot);
+  };
 
   const runCheck = async () => {
     if (checking) return;
@@ -451,15 +523,8 @@ export function useEnvironmentDiagnostics({ query, checkCli, externalResult, onR
     }
     const request = scope.begin('diagnostics');
     if (!request) return;
-    setChecking(true);
-    setLocalCheck((previous) => ({
-      ...(previous?.hasDrift ? { hasDrift: true, credentialDrift: previous.credentialDrift } : {}),
-      ...(previous?.hostVersion ? { hostVersion: previous.hostVersion } : {}),
-      ...(typeof previous?.hostCompatible === 'boolean' ? { hostCompatible: previous.hostCompatible } : {}),
-      ...(previous?.hostMinimum ? { hostMinimum: previous.hostMinimum } : {}),
-      cliStatus: 'checking',
-      updatedAt: Date.now(),
-    }));
+    const startedSeq = nextDiagnosticsSequence();
+    setCheckingScope(scope);
     try {
       const result = await query({ action: 'diagnostics' }, request.signal);
       if (!request.isCurrent()) return;
@@ -475,35 +540,19 @@ export function useEnvironmentDiagnostics({ query, checkCli, externalResult, onR
           hasDrift: true,
           credentialDrift: result.credentialDrift ?? null,
           ...(result.auth ? { auth: result.auth } : {}),
+          startedSeq,
+          revision: nextDiagnosticsSequence(),
           updatedAt: Date.now(),
         };
         setLocalCheck(snapshot);
         onResult?.(snapshot);
       } else {
-        setLocalCheck((previous) => ({
-          ...(previous?.hasDrift ? { hasDrift: true, credentialDrift: previous.credentialDrift } : {}),
-          ...(previous?.hostVersion ? { hostVersion: previous.hostVersion } : {}),
-          ...(typeof previous?.hostCompatible === 'boolean' ? { hostCompatible: previous.hostCompatible } : {}),
-          ...(previous?.hostMinimum ? { hostMinimum: previous.hostMinimum } : {}),
-          cliVersion: 'unknown',
-          cliStatus: 'failed',
-          updatedAt: Date.now(),
-        }));
+        commitFailure(startedSeq);
       }
     } catch {
-      if (request.isCurrent()) {
-        setLocalCheck((previous) => ({
-          ...(previous?.hasDrift ? { hasDrift: true, credentialDrift: previous.credentialDrift } : {}),
-          ...(previous?.hostVersion ? { hostVersion: previous.hostVersion } : {}),
-          ...(typeof previous?.hostCompatible === 'boolean' ? { hostCompatible: previous.hostCompatible } : {}),
-          ...(previous?.hostMinimum ? { hostMinimum: previous.hostMinimum } : {}),
-          cliVersion: 'unknown',
-          cliStatus: 'failed',
-          updatedAt: Date.now(),
-        }));
-      }
+      if (request.isCurrent()) commitFailure(startedSeq);
     } finally {
-      if (request.isCurrent()) setChecking(false);
+      if (request.isCurrent()) setCheckingScope(null);
       request.finish();
     }
   };
@@ -649,7 +698,7 @@ export function HomeHealthStrip({
   const defaultExpanded = summary.hasBlocking || (!summary.allPassed && !dismissed);
   const manualActive = manualToggle && manualToggle.blocking === summary.hasBlocking && manualToggle.allPassed === summary.allPassed;
   const expanded = manualActive ? manualToggle.expanded : defaultExpanded;
-  const canDismiss = !summary.allPassed && !summary.hasBlocking && summary.hasOptional;
+  const canDismiss = !summary.allPassed && !summary.hasBlocking && (summary.hasOptional || summary.hasAdvisory) && !dismissed;
 
   const dismiss = () => {
     writeHealthDismissed(true);
@@ -658,12 +707,7 @@ export function HomeHealthStrip({
   };
 
   const toggleExpanded = () => {
-    const next = !expanded;
-    if (next && dismissed) {
-      writeHealthDismissed(false);
-      setDismissed(false);
-    }
-    setManualToggle({ expanded: next, blocking: summary.hasBlocking, allPassed: summary.allPassed });
+    setManualToggle({ expanded: !expanded, blocking: summary.hasBlocking, allPassed: summary.allPassed });
   };
 
   const headline = summary.allPassed
@@ -672,15 +716,21 @@ export function HomeHealthStrip({
       ? msg(`环境体检 · 检测中…`, `Environment check · Checking…`)
       : summary.hasBlocking
         ? msg(`环境体检 · ${summary.passCount}/${summary.total}（需处理）`, `Environment check · ${summary.passCount}/${summary.total} (action needed)`)
-        : msg(`环境体检 · ${summary.passCount}/${summary.total}`, `Environment check · ${summary.passCount}/${summary.total}`);
+        : summary.hasAdvisory
+          ? msg(`环境体检 · ${summary.passCount}/${summary.total}（有提示）`, `Environment check · ${summary.passCount}/${summary.total} (advisory)`)
+          : msg(`环境体检 · ${summary.passCount}/${summary.total}`, `Environment check · ${summary.passCount}/${summary.total}`);
 
   const summaryNote = summary.allPassed
     ? msg('宿主兼容性、子智能体、CLI 与账号凭据均已就绪。', 'Host compatibility, subagents, CLI, and account credentials are all ready.')
     : summary.hasBlocking
       ? msg('发现需要处理的环境或凭据问题，点击下方操作快速修复。', 'An environment or credential issue needs attention. Use the actions below to fix it.')
-      : !expanded
-        ? msg('含可选项，不影响浏览公开赛题。', 'Optional items remain; browsing public challenges works without them.')
-        : msg('非必需项可暂不处理，随时可在设置中重新检测。', 'Optional items can be dismissed and re-checked anytime in Settings.');
+      : summary.hasAdvisory
+        ? (!expanded
+          ? msg('存在非阻塞提示，可在详情中查看或前往账号设置调整。', 'Non-blocking advisories remain; open Details or Account settings to review.')
+          : msg('非阻塞提示可暂不处理，随时可在设置中调整。', 'Non-blocking advisories can be dismissed and adjusted anytime in Settings.'))
+        : !expanded
+          ? msg('含可选项，不影响浏览公开赛题。', 'Optional items remain; browsing public challenges works without them.')
+          : msg('非必需项可暂不处理，随时可在设置中重新检测。', 'Optional items can be dismissed and re-checked anytime in Settings.');
 
   return h('section', {
     className: 'pg-health-strip',
@@ -723,50 +773,3 @@ export function HomeHealthStrip({
         }))
       : null);
 }
-
-export const healthCheckCss = `
-  .pg-health-strip { margin-bottom:var(--pg-s16); border:1px solid var(--pg-control-line); border-radius:var(--pg-r8); background:var(--pg-panel); color:var(--pg-text); }
-  .pg-health-strip[data-tone=pass] { border-color:var(--pg-success-line); background:var(--pg-success-soft); }
-  .pg-health-strip[data-tone=warn] { border-color:var(--pg-warning-line); background:var(--pg-warning-soft); }
-  .pg-health-strip[data-tone=fail] { border-color:color-mix(in srgb,var(--pg-error) 45%,var(--pg-line)); background:color-mix(in srgb,var(--pg-error) 8%,var(--pg-panel)); }
-  .pg-health-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 12px; padding:10px 14px; }
-  .pg-health-summary { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; min-width:0; flex:1 1 280px; }
-  .pg-health-dot { width:8px; height:8px; flex:none; border-radius:50%; background:var(--pg-muted); }
-  .pg-health-dot[data-tone=pass] { background:var(--pg-success); }
-  .pg-health-dot[data-tone=optional],.pg-health-dot[data-tone=warn] { background:var(--pg-warning); }
-  .pg-health-dot[data-tone=fail] { background:var(--pg-error); }
-  .pg-health-dot[data-tone=checking] { background:var(--pg-info); }
-  .pg-health-headline { font-family:var(--pg-font-title); font-size:13px; font-weight:600; color:var(--pg-text); }
-  .pg-health-strip[data-tone=pass] .pg-health-headline { color:var(--pg-success); }
-  .pg-health-strip[data-tone=fail] .pg-health-headline { color:var(--pg-error); }
-  .pg-health-caption { color:var(--pg-muted); font-size:12px; }
-  .pg-health-head-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; flex:none; }
-  .pg-health-panel { padding:0 14px 12px; border-top:1px solid var(--pg-line); }
-  .pg-health-list { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
-  .pg-health-strip .pg-health-list { margin-top:10px; }
-  .pg-health-list[data-layout=grid] { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .pg-health-item { display:grid; grid-template-columns:22px minmax(0,1fr); gap:8px; align-items:start; padding:10px 12px; border:1px solid var(--pg-line); border-radius:var(--pg-r6); background:var(--pg-base); }
-  .pg-health-item[data-status=fail] { border-color:color-mix(in srgb,var(--pg-error) 42%,var(--pg-line)); background:color-mix(in srgb,var(--pg-error) 6%,var(--pg-base)); }
-  .pg-health-item[data-status=warn] { border-color:var(--pg-warning-line); background:var(--pg-warning-soft); }
-  .pg-health-mark { display:grid; place-items:center; width:20px; height:20px; margin-top:1px; border-radius:50%; border:1px solid var(--pg-control-line); font:600 11px/1 var(--pg-font-mono); color:var(--pg-muted); background:var(--pg-panel); }
-  .pg-health-item[data-status=pass] .pg-health-mark { border-color:var(--pg-success-line); background:var(--pg-success-soft); color:var(--pg-success); }
-  .pg-health-item[data-status=optional] .pg-health-mark,.pg-health-item[data-status=warn] .pg-health-mark { border-color:var(--pg-warning-line); background:var(--pg-warning-soft); color:var(--pg-warning); }
-  .pg-health-item[data-status=fail] .pg-health-mark { border-color:color-mix(in srgb,var(--pg-error) 50%,var(--pg-line)); background:color-mix(in srgb,var(--pg-error) 12%,var(--pg-panel)); color:var(--pg-error); }
-  .pg-health-item[data-status=checking] .pg-health-mark { border-color:var(--pg-info-line); background:var(--pg-info-soft); color:var(--pg-info); }
-  .pg-health-body { display:grid; gap:4px; min-width:0; }
-  .pg-health-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 8px; }
-  .pg-health-title { font-size:12.5px; font-weight:600; color:var(--pg-text); }
-  .pg-health-pill { display:inline-flex; align-items:center; padding:1px 7px; border-radius:999px; border:1px solid var(--pg-control-line); font:500 11px/1.45 var(--pg-font-body); color:var(--pg-muted); background:var(--pg-panel); white-space:nowrap; }
-  .pg-health-pill[data-status=pass] { border-color:var(--pg-success-line); background:var(--pg-success-soft); color:var(--pg-success); }
-  .pg-health-pill[data-status=optional],.pg-health-pill[data-status=warn] { border-color:var(--pg-warning-line); background:var(--pg-warning-soft); color:var(--pg-warning-text); }
-  .pg-health-pill[data-status=fail] { border-color:color-mix(in srgb,var(--pg-error) 48%,var(--pg-line)); background:color-mix(in srgb,var(--pg-error) 12%,var(--pg-panel)); color:var(--pg-error); }
-  .pg-health-pill[data-status=checking] { border-color:var(--pg-info-line); background:var(--pg-info-soft); color:var(--pg-info); }
-  .pg-health-detail { margin:0; color:var(--pg-muted); font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
-  .pg-health-item-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:4px; }
-  .pg-health-action.pg-button { min-height:28px; padding:2px 9px; font-size:11.5px; border-radius:var(--pg-r6); text-decoration:none; display:inline-flex; align-items:center; justify-content:center; }
-  .pg-health-dismiss.pg-button { border-color:transparent; color:var(--pg-muted); }
-  .pg-health-dismiss.pg-button:hover:not(:disabled) { color:var(--pg-text); background:var(--pg-hover); }
-  .pg-health-copy-status { color:var(--pg-success); font-size:11.5px; font-weight:500; }
-  .pg-health-copy-fallback { display:block; width:100%; margin-top:4px; padding:6px 8px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r4); background:var(--pg-inset); color:var(--pg-text); font:11.5px/1.45 var(--pg-font-mono); white-space:pre-wrap; overflow-wrap:anywhere; user-select:all; }
-  @container (max-width:720px) { .pg-health-list[data-layout=grid] { grid-template-columns:minmax(0,1fr); } }
-`;

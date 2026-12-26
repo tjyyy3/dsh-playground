@@ -42,7 +42,7 @@ test('[settings-diagnostics] copies runtime, installed version, source, channel,
     configuredBase: 'https://play.bohrium.com/api/', releaseInfo: { currentVersion: '0.6.0', installedVersion: '0.7.0-beta.1',
       source: 'registry', channel: 'beta', restartRequired: true } });
   await h.copy();
-  for (const label of ['界面语言：zh', '系统：Linux', 'DSH 版本：已满足最低要求（>=0.2.1-rc.5）', '插件运行版本：0.6.0',
+  for (const label of ['界面语言：zh', '系统：Linux', 'DSH 版本：未核实（最低要求 >=0.2.1-rc.5）', '插件运行版本：0.6.0',
     '磁盘上已安装版本：0.7.0-beta.1', '是否待重启：是', '安装来源：npm', '更新渠道：Beta',
     'API 地址：默认（play.bohrium.com）', '登录状态：已登录']) assert.ok(copied.split('\n').includes(label), label);
   assert.match(copied, /^生成时间：\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\n/);
@@ -53,7 +53,7 @@ test('[settings-diagnostics] handles unavailable environment and release fields'
   const h = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } },
     browserPlatform: 'corrupt platform field', configuredBase: '', authStatus: 'checking' });
   await h.copy();
-  assert.match(copied, /系统：未提供\nDSH 版本：已满足最低要求（>=0\.2\.1-rc\.5）/);
+  assert.match(copied, /系统：未提供\nDSH 版本：未核实（最低要求 >=0\.2\.1-rc\.5）/);
   assert.doesNotMatch(copied, /插件运行版本|磁盘上已安装版本/);
   assert.match(copied, /API 地址：未提供\n登录状态：检测中\n最近错误：无/);
 });
@@ -200,10 +200,12 @@ test('[settings-diagnostics] displays unified 4-item health check on demand in z
       query: async (input) => { queries.push(input); return diagReply; },
     }), ['EnvironmentHealthList']);
   };
-  // Initial render shows all 4 health items with zero background polling.
+  // Initial render shows all 4 health items with zero background polling; unverified host is NOT a pass.
   const initialTree = renderWithQuery();
   assert.equal(findAll(initialTree, (node) => node.props?.className === 'pg-health-item').length, 4);
-  assert.match(text(initialTree), /DSH 宿主版本与兼容性.*已满足最低要求（>=0\.2\.1-rc\.5）/);
+  assert.equal(h.f.find(initialTree, (node) => node.props?.['data-check'] === 'host').props['data-status'], 'optional');
+  assert.match(text(initialTree), /DSH 宿主版本与兼容性.*未核实.*>=0\.2\.1-rc\.5/);
+  assert.doesNotMatch(text(initialTree), /已满足最低要求/);
   assert.match(text(initialTree), /Playground CLI.*尚未检测/);
   assert.equal(queries.length, 0);
 
@@ -243,6 +245,18 @@ test('[settings-diagnostics] displays unified 4-item health check on demand in z
   assert.equal(h.f.find(badHost, (node) => node.props?.['data-check'] === 'host').props['data-status'], 'fail');
   await h.f.find(badHost, (node) => node.type === 'button' && text(node) === '复制诊断信息').props.onClick();
   assert.ok(copied.split('\n').includes('DSH 版本：0.1.9（不兼容，要求 >=0.2.1-rc.5）'));
+
+  // Unverified hostCompatible: null with a known old version MUST stay optional/unverified, never pass or "Meets minimum".
+  diagReply = { ok: true, hostVersion: '0.1.9', hostCompatible: null, hostMinimum: '>=0.2.1-rc.5', cliVersion: '0.1.48', cliStatus: 'runnable' };
+  await h.f.find(renderWithQuery(), (node) => node.type === 'button' && text(node) === '检测环境').props.onClick();
+  const unverifiedOld = renderWithQuery();
+  const unverifiedHostItem = h.f.find(unverifiedOld, (node) => node.props?.['data-check'] === 'host');
+  assert.equal(unverifiedHostItem.props['data-status'], 'optional');
+  assert.match(text(unverifiedHostItem), /未核实/);
+  assert.match(text(unverifiedHostItem), /0\.1\.9/);
+  assert.doesNotMatch(text(unverifiedHostItem), /已满足最低要求/);
+  await h.f.find(unverifiedOld, (node) => node.type === 'button' && text(node) === '复制诊断信息').props.onClick();
+  assert.ok(copied.split('\n').includes('DSH 版本：0.1.9（未核实，最低要求 >=0.2.1-rc.5）'));
 
   // A failed diagnostics query preserves previously detected prop-supplied credentialDrift instead of hiding it.
   const preservedHost = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } } });
@@ -297,4 +311,33 @@ test('[settings-diagnostics] displays unified 4-item health check on demand in z
   const zhTree = renderWithQuery();
   assert.match(text(zhTree), /检测环境或复制脱敏摘要/);
   assert.doesNotMatch(text(zhTree), /编排建议/);
+});
+
+test('[settings-diagnostics] changing query while a diagnostics check is pending resets checking state cleanly', async (t) => {
+  const firstPending = deferred();
+  const h = await diagnosticsFixture(t);
+  let activeQuery = async () => firstPending.promise;
+  const renderPanel = () => {
+    const node = h.component();
+    return h.f.expand(h.f.render(node.type, {
+      ...node.props,
+      authStatus: 'authenticated',
+      query: activeQuery,
+    }), ['EnvironmentHealthList']);
+  };
+  const before = renderPanel();
+  const runPromise = h.f.find(before, (node) => node.type === 'button' && text(node) === '检测环境').props.onClick();
+  const whileChecking = renderPanel();
+  assert.equal(h.f.find(whileChecking, (node) => node.type === 'button' && text(node) === '正在检测…').props.disabled, true);
+
+  // Swap query while the first check is still pending: checking must reset immediately instead of sticking true.
+  activeQuery = async () => ({ ok: true, hostVersion: '0.2.2-rc.5', hostCompatible: true, hostMinimum: '>=0.2.1-rc.5', cliVersion: '0.1.49', cliStatus: 'runnable' });
+  const afterSwap = renderPanel();
+  const buttonAfterSwap = h.f.find(afterSwap, (node) => node.type === 'button' && text(node) === '检测环境');
+  assert.ok(buttonAfterSwap, 'checking state must reset when query identity changes');
+  assert.equal(buttonAfterSwap.props.disabled, false);
+
+  firstPending.resolve({ ok: true, hostVersion: '0.1.0', hostCompatible: false, cliVersion: '0.1.0', cliStatus: 'runnable' });
+  await runPromise;
+  assert.equal(h.f.find(renderPanel(), (node) => node.props?.['data-check'] === 'host').props['data-status'], 'optional');
 });
