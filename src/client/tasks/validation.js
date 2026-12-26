@@ -252,7 +252,7 @@ function ValidationRecord({ result, note, saveNote, draft, setDraft, busy, rende
         copyFeedback === 'copied' ? msg('已复制', 'Copied') : copyFeedback === 'failed' ? msg('无法复制验证结果', 'Could not copy validation result') : null)));
 }
 
-function ValidationEntry({ entry, pending, error, start, previewRequest, previewState, unavailableReason, analyzeWithController, confirm, refresh, saveNote, draft, saveDraft, openController, openScore, openSubmission, variant, renderFactorySlot, headingRef }) {
+function ValidationEntry({ entry, pending, error, start, previewRequest, previewState, unavailableReason, analyzeWithController, confirm, refresh, saveNote, draft, saveDraft, openController, openScore, openSubmission, variant, readOnly = false, renderFactorySlot, headingRef }) {
   const heading = React.useId();
   const contentId = React.useId();
   const constraintId = React.useId();
@@ -268,12 +268,13 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
   const statusLabel = status === 'running' && entry.startedAt ? ['原任务已开始验证', 'The original task has started validation']
     : status && (Object.hasOwn(statuses, status) ? statuses[status] : statuses.unknown);
   const isController = variant === 'controller';
+  const readOnlyScore = Boolean(readOnly && !isController);
   const retryExecution = status === 'blocked' && entry.retryExecution === true;
-  const needsApproval = status === 'plan_ready' || retryExecution;
+  const needsApproval = !readOnlyScore && (status === 'plan_ready' || retryExecution);
   const expanded = !isController || (expansion?.needsApproval === needsApproval ? expansion.open : needsApproval);
-  const canPrepare = Boolean(start || (previewRequest && (!entry || entry.retryPlanning)));
+  const canPrepare = !readOnlyScore && Boolean(start || (previewRequest && (!entry || entry.retryPlanning)));
   const handoff = entry?.handoff;
-  const canPreview = Boolean(handoff || previewRequest);
+  const canPreview = Boolean(handoff || (!readOnlyScore && previewRequest));
   const preview = !handoff && previewRequest ? previewState?.value : undefined;
   const checkingPreview = Boolean(!handoff && previewRequest && previewState?.loading);
   const previewBlocked = preview?.kind === 'blocked';
@@ -392,10 +393,10 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
     status === 'completed' && !openSubmission ? h('p', { className: 'pg-validation-muted pg-validation-body' },
       msg('暂时无法从此处打开原任务的提交入口。', 'The original task’s submission page is unavailable here.')) : null,
     entry?.plan ? h(ValidationPlan, { plan: entry.plan, ready: needsApproval, retry: retryExecution, renderFactorySlot, busy,
-      confirm: confirm && (() => run(() => confirm(), true)) }) : null,
-    entry?.result ? h(ValidationRecord, { result: entry.result, note: entry.note, busy, renderFactorySlot, draft: draft?.note,
-      setDraft: saveDraft && ((value) => saveDraft('note', value)),
-      saveNote: saveNote && ((value) => run(() => saveNote(value))) }) : null,
+      confirm: !readOnlyScore && confirm ? (() => run(() => confirm(), true)) : undefined }) : null,
+    entry?.result ? h(ValidationRecord, { result: entry.result, note: entry.note, busy, renderFactorySlot, draft: readOnlyScore ? undefined : draft?.note,
+      setDraft: !readOnlyScore && saveDraft ? ((value) => saveDraft('note', value)) : undefined,
+      saveNote: !readOnlyScore && saveNote ? ((value) => run(() => saveNote(value))) : undefined }) : null,
     (contextLink || (canRefresh && !refreshInHeader)) ? h('div', { className: 'pg-validation-actions' },
       contextLink, !refreshInHeader ? refreshButton : null) : null,
     entry || (!canPrepare && previewDetails) ? details(msg('验证依据与回执', 'Validation evidence and receipts'), h('div', { className: 'pg-validation-progress' },

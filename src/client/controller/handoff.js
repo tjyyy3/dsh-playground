@@ -48,7 +48,12 @@ function ControllerHandoffDialog({ state, workspaces, workspace, inspection, ins
   const [adding, setAdding] = React.useState(false);
   const [addError, setAddError] = React.useState('');
   const revisit = state.context?.revisit;
-  const title = revisit ? msg('预填主控输入框', 'Prefill controller composer') : msg('交给工作区主控', 'Hand off to workspace controller');
+  const optimization = state.context?.optimization;
+  const title = revisit
+    ? msg('预填主控输入框', 'Prefill controller composer')
+    : optimization
+      ? msg('派发主控提分', 'Dispatch score optimization')
+      : msg('交给工作区主控', 'Hand off to workspace controller');
   const groupName = React.useId();
   const [others, setOthers] = React.useState(null);
   const [platformCheck, setPlatformCheck] = React.useState(null);
@@ -146,8 +151,11 @@ function ControllerHandoffDialog({ state, workspaces, workspace, inspection, ins
         h('p', { className: 'pg-note' }, revisit
           ? msg('选择之前解题的工作区。提示词仅预填到主控输入框，不会自动发送。',
             'Choose the workspace with your previous work. The prompt will be prefilled without sending.')
-          : msg('交接时会请助手在所选工作区的赛题专用子目录中工作。首次参赛可先添加一个专用工作区。',
-            'Handoff asks the assistant to work in a challenge-specific subdirectory of the selected workspace. If this is your first challenge, you can add a dedicated workspace here.')),
+          : optimization
+            ? msg('选择包含已有解题代码的工作区。确认后将把结构化提分诊断直接派发给主控，不会自动提交评测。',
+              'Choose the workspace with your existing solution. Confirming sends the structured optimization diagnosis directly to the controller without submitting.')
+            : msg('交接时会请助手在所选工作区的赛题专用子目录中工作。首次参赛可先添加一个专用工作区。',
+              'Handoff asks the assistant to work in a challenge-specific subdirectory of the selected workspace. If this is your first challenge, you can add a dedicated workspace here.')),
         workspaces.items.map((item) => {
           const checked = item.workspaceId === activeId;
           const status = controllerStatus(item);

@@ -1056,3 +1056,88 @@ test('[081] unstarted and closed challenge notices and submission confirmation r
   assert.ok(taskDrawerCopy.includes('challenge is closed or past its deadline'));
   assert.ok(taskDrawerCopy.includes('Confirm submission anyway (closed)'));
 });
+
+test('[G2] Scorecard next-round optimization card and historical validation disclosure render cleanly in English with zero CJK leaks', async (t) => {
+  const f = await clientFixture(t, {
+    connection: {
+      rpc: {
+        call: async (_route, _method, { args: { input } }) => {
+          if (input.action === 'challenge_leaderboard') {
+            return { ok: true, value: { ok: true, challengeId: 'c-opt', baseUrl: 'https://play.bohrium.com', sampleCount: 4, topScore: 92 } };
+          }
+          if (input.action === 'attempt') {
+            return {
+              ok: true,
+              value: {
+                id: 31,
+                challengeId: 'c-opt',
+                challengeTitle: 'Optics Benchmark',
+                challengeTitleZh: '光学基准',
+                status: 'scored',
+                score: 74,
+                scoringState: { state: 'final', scoreIsFinal: true, displayScore: 74, scoreMax: 100 },
+                scorecard: JSON.stringify({ dimensions: { accuracy: 0.5, packaging: 1 } }),
+                scoringDetails: { summary: 'Missing edge check at /Users/alice/private/eval.py' },
+              },
+            };
+          }
+          return { ok: true, value: { ok: true, items: [] } };
+        },
+      },
+    },
+  }, englishBrowser('en'));
+  const lib = f.registrations.get('playground.library');
+  const attempt = {
+    id: 31,
+    challengeId: 'c-opt',
+    challengeTitle: 'Optics Benchmark',
+    challengeTitleZh: '光学基准',
+    baseUrl: 'https://play.bohrium.com',
+    status: 'scored',
+    score: 74,
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 74, scoreMax: 100 },
+    createdAt: '2026-12-20T00:00:00Z',
+  };
+  const page = f.find(f.render(lib.Component, {
+    ...lib.definition.inject(),
+    section: 'submissions',
+    active: true,
+    account: 'acct-1',
+    authStatus: 'authenticated',
+    platformBase: 'https://play.bohrium.com',
+    useSessions: (select) => select({ ids: [], byId: {}, projectionsBySession: {} }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [], archivedSessionIds: [] }),
+    useSessionAccess: () => true,
+    refreshProjections: async () => {},
+    handoff: { direct: { workspaceId: 'ws', workspaceName: 'Lab', sessionId: 'ctrl-1', controllerCount: 1 }, start: () => {} },
+    onAnalyzeScore: () => {},
+    validationFlow: {
+      scope: {},
+      enabled: true,
+      platformBase: 'https://play.bohrium.com',
+      entries: [{
+        id: 'legacy-1',
+        attemptId: 31,
+        challengeId: 'c-opt',
+        status: 'completed',
+        taskLabel: 'Old task',
+        plan: { summary: 'Verify sample', steps: ['Run script'] },
+        result: { summary: 'Verified sample', changes: [], outcome: 'Passed' },
+      }],
+    },
+  }), (node) => node.type?.name === 'SubmitPage');
+  const scoresEl = f.find(f.render(page.type, page.props), (node) => node.type?.name === 'ScoringPane');
+  const scorecardEl = f.find(f.render(scoresEl.type, { ...scoresEl.props, history: { items: [attempt] } }), (node) => node.type?.name === 'Scorecard');
+  const mounted = await f.mount(scorecardEl);
+  const fullTree = expandComponents(f, mounted);
+  const copy = assertNoUnintendedCjk(fullTree, { label: 'Scorecard (G2 optimization + legacy disclosure)' });
+  for (const phrase of [
+    'Next-round optimization',
+    'Dispatch to controller',
+    'Prefill draft',
+    'Historical validation record',
+    'Never auto-submits',
+  ]) {
+    assert.ok(copy.includes(phrase), `missing Scorecard phrase: ${phrase}`);
+  }
+});

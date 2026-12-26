@@ -290,6 +290,20 @@ test('challenge dispatch admits only the exact workspace, session, challenge and
   assert.deepEqual(calls.at(-1), [{ ...input, notice }, signal]);
   await service.dispatchChallenge(schema.parse({ ...input, initialize: true }), signal);
   assert.deepEqual(calls.at(-1), [{ ...input, initialize: true }, signal]);
+  const optimization = {
+    attemptId: 21,
+    score: 71.5,
+    scoreMax: 100,
+    sotaScore: 85,
+    weakDimensions: [{ label: 'accuracy', score: 0.45, max: 1 }],
+    zeroReason: 'boundary timeout',
+    constraint: 'Keep architecture',
+    language: 'en',
+  };
+  await service.dispatchChallenge(schema.parse({ ...input, optimization }), signal);
+  assert.deepEqual(calls.at(-1), [{ ...input, optimization }, signal]);
+  assert.equal(schema.safeParse({ ...input, optimization: { ...optimization, extra: true } }).success, false);
+  assert.equal(schema.safeParse({ ...input, optimization: { ...optimization, attemptId: 0 } }).success, false);
   assert.equal(schema.safeParse({ ...input, initialize: 'true' }).success, false);
   assert.equal(schema.safeParse({ ...input, notice: { ...notice, agentPrompt: 'invented' } }).success, false);
   assert.equal(schema.safeParse({ ...input, challengeTitle: 'Unused hint' }).success, false);

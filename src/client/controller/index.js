@@ -117,7 +117,11 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
     role: 'status',
     'data-revealed': revealedPending ? 'true' : undefined,
   },
-    h('strong', null, pendingDraft.kind === 'revisit' ? msg('赛题提示词已就绪', 'Challenge prompt ready') : msg('分析指令已就绪', 'Analysis prompt ready')),
+    h('strong', null, pendingDraft.kind === 'revisit'
+      ? msg('赛题提示词已就绪', 'Challenge prompt ready')
+      : pendingDraft.kind === 'optimization'
+        ? msg('提分提示词已就绪', 'Optimization prompt ready')
+        : msg('分析指令已就绪', 'Analysis prompt ready')),
     h('span', { title: pendingDraft.prompt }, revealedPending
       ? pendingDraft.prompt
       : msg('输入框暂不可自动预填，可复制后粘贴发送给主控。', 'Could not prefill the composer. Copy and paste the prompt to the controller.')),
@@ -892,7 +896,10 @@ function ControllerPanel(props) {
       setStageSelection({ sessionId: state.sessionId, view: 'chat', challenge });
       setSelectedTask('');
       if (state.context?.revisit) {
-        queueControllerDraft(state.sessionId, revisitPrompt(challenge, state.context.revisit), 'revisit');
+        const draftPrompt = typeof state.context.revisit.prompt === 'string' && state.context.revisit.prompt.trim()
+          ? state.context.revisit.prompt.trim()
+          : revisitPrompt(challenge, state.context.revisit);
+        queueControllerDraft(state.sessionId, draftPrompt, state.context.revisit.kind || 'revisit');
       }
       if (state.linked) {
         const value = await controllerChallengeTasks?.({ workspaceId: state.workspaceId, sessionId: state.sessionId, challengeId: state.challenge.id }).catch(() => undefined);
@@ -949,10 +956,12 @@ function ControllerPanel(props) {
         return;
       }
       const notice = state.coordination?.notice;
+      const optimization = state.context?.optimization;
       const result = await dispatchChallenge({ workspaceId: attempt.workspaceId, sessionId: attempt.sessionId,
         challengeId: attempt.challenge.id, requestId: attempt.requestId,
         ...(initializing && { initialize: true }),
-        ...(notice && { notice: { scope: notice.scope, key: notice.key } }) });
+        ...(notice && { notice: { scope: notice.scope, key: notice.key } }),
+        ...(optimization && { optimization }) });
       if ((result.kind === 'accepted' || result.kind === 'linked') && result.sessionId === attempt.sessionId) {
         await openHandoffChat({ ...attempt, linked: result.kind === 'linked', childIds: result.childIds, noticeKey: result.noticeKey });
       } else {
@@ -974,15 +983,18 @@ function ControllerPanel(props) {
       dispatchControls.busy = false;
     }
   };
-  const startHandoff = ({ revisit, ...challenge }, coordination, context, options = {}) => {
+  const startHandoff = ({ revisit, optimization, ...challenge }, coordination, context, options = {}) => {
     if (busy || dispatchControls.busy) return;
     if (revisit || options.revisit) context = { ...context, revisit: revisit ?? options.revisit };
+    if (optimization || options.optimization) context = { ...context, optimization: optimization ?? options.optimization };
     if (coordination) {
       setDispatchState({ phase: 'guide', challenge, context, coordination, workspaceId: '', showDialog: true });
       return;
     }
     const sameTarget = dispatchState?.challenge.id === challenge.id && dispatchState.workspaceId === workspaceId
-      && Boolean(dispatchState.context?.revisit) === Boolean(context?.revisit);
+      && Boolean(dispatchState.context?.revisit) === Boolean(context?.revisit)
+      && (dispatchState.context?.optimization?.attemptId ?? null) === (context?.optimization?.attemptId ?? null)
+      && (dispatchState.context?.optimization?.constraint ?? '') === (context?.optimization?.constraint ?? '');
     if (sameTarget && dispatchState.phase === 'accepted') return retryOpenHandoff(dispatchState);
     const retry = sameTarget && dispatchState.phase === 'error';
     if ((options.direct || context?.revisit) && directHandoffTarget && !options.openDialog) {
@@ -1059,6 +1071,11 @@ function ControllerPanel(props) {
       const copy = state.context?.revisit ? {
         label: selectedController ? msg('预填主控输入框', 'Prefill controller composer') : inspection.kind === 'incomplete' ? msg('初始化并预填', 'Initialize and prefill') : msg('创建主控并预填', 'Create controller and prefill'),
         message: msg('打开主控对话后，请补充本轮目标再发送。', 'Add your goal for this round before sending the draft in the controller chat.'),
+      } : state.context?.optimization ? {
+        label: selectedController ? msg('确认派发提分', 'Confirm optimization dispatch') : inspection.kind === 'incomplete' ? msg('初始化并派发提分', 'Initialize and dispatch') : msg('创建主控并派发提分', 'Create controller and dispatch'),
+        message: canInitialize ? msg('确认后，DSH 会初始化所选工作区的主控，并直接派发本轮提分诊断。', 'After confirmation, DSH will initialize the selected workspace controller and dispatch this optimization diagnosis.')
+          : msg(`工作区「${handoffWorkspace.title || workspaceId}」的主控 ${selectedController} 将直接接收本轮提分诊断并协调优化。`,
+            `Controller ${selectedController} in workspace “${handoffWorkspace.title || workspaceId}” will receive this optimization diagnosis and coordinate next-round improvements.`),
       } : state.coordination ? noticeHandoffCopy(inspection, handoffWorkspace, state.coordination.notice) : {
         label: selectedController ? msg('确认交给主控', 'Confirm handoff') : inspection.kind === 'incomplete' ? msg('初始化并交接', 'Initialize and hand off') : msg('创建主控并交接', 'Create controller and hand off'),
         message: canInitialize ? msg('确认后，DSH 会直接把赛题交给所选工作区的主控，并完成初始化。', 'After confirmation, DSH will hand the challenge directly to the selected workspace controller and finish setting it up.')
@@ -1287,9 +1304,9 @@ function ControllerPanel(props) {
       fallback: false,
     });
   };
-  const analyzeScoreInController = (prompt) => {
+  const analyzeScoreInController = (prompt, kind = 'analysis') => {
     if (typeof prompt !== 'string' || !prompt.trim()) return;
-    queueControllerDraft(expectedId || '', prompt.trim(), 'analysis');
+    queueControllerDraft(expectedId || '', prompt.trim(), kind);
     setControllerStage('chat');
     setSelectedTask('');
     selectTab('controller');

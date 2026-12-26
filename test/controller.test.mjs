@@ -2451,3 +2451,37 @@ test('[M1] controllers keep chronological #1/#2 numbering even when DSH lists wo
   );
   assert.equal(inspected.sessionId, 'ctrl-old', 'defaults to non-blank controller over an abandoned blank draft');
 });
+
+test('[G2] handoff with structured optimization payload queues a redacted score-optimization prompt with non-submission guardrail', async (t) => {
+  const f = await fixture(t);
+  f.put('one', 'controller', f.snapshot({ workspaceId: 'one', sessionId: 'controller' }));
+  const result = await f.controller.dispatch({
+    ...handoff,
+    optimization: {
+      attemptId: 21,
+      score: 71.5,
+      scoreMax: 100,
+      sotaScore: 85,
+      weakDimensions: [{ label: 'accuracy', score: 0.45, max: 1 }],
+      zeroReason: 'Failed at C:\\Users\\alice\\secret\\eval.py with Bearer secret_xyz',
+      constraint: 'Keep solver framework',
+      language: 'zh',
+    },
+  });
+  assert.deepEqual(result, { kind: 'accepted', sessionId: 'controller' });
+  assert.equal(f.promptRequests.length, 1);
+  const promptText = f.promptRequests[0].content[0].text;
+  assert.match(promptText, /#21/);
+  assert.match(promptText, /"challenge_id":"a b\/c"/);
+  assert.match(promptText, /"attempt_id":21/);
+  assert.match(promptText, /71\.5 \/ 100/);
+  assert.match(promptText, /85/);
+  assert.match(promptText, /accuracy/);
+  assert.match(promptText, /plan \/ solve \/ review/);
+  assert.match(promptText, /depends_on/);
+  assert.match(promptText, /reviews/);
+  assert.match(promptText, /Keep solver framework/);
+  assert.match(promptText, /严禁未经我明确请求提交评测或执行任何平台写入操作/);
+  assert.ok(!promptText.includes('C:\\Users\\alice'), 'redacts local paths on Host');
+  assert.ok(!promptText.includes('secret_xyz'), 'redacts bearer tokens on Host');
+});
