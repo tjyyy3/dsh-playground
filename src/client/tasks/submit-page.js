@@ -2,6 +2,7 @@ import * as React from 'react';
 import { attemptScore, compareAttemptRevisions, formatAttemptScore, keepsWorkerProgress, parsePlatformTime, platformReceivedBundle, refreshedAttemptFields, scoreDimensions, submissionNeedsAttention, supersedesTransientLateZero } from '../../../lib/task/evidence.js';
 import { publicChallengeUrl } from '../../../lib/links.js';
 import { cleanDetail } from '../../../lib/redaction.js';
+import { isScorecardRedacted } from '../../../lib/score-optimization.js';
 import { metricLabel, resolveText } from '../shared/locale.js';
 import { msg, usePluginLanguage } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
@@ -75,7 +76,7 @@ function resultSummary(attempt, topScore) {
 const readerUnavailable = (code) => ['account_changed', 'authentication_required', 'identity_unknown'].includes(code);
 const HISTORY_FRESH_MS = 60_000;
 
-function ScoreOptimizationCard({ attempt, finalScore, scoreMax, topScore, feedback, dimensions, handoff, onAnalyzeScore, active }) {
+function ScoreOptimizationCard({ attempt, finalScore, scoreMax, topScore, feedback, dimensions, detailLoading = false, sotaLoading = false, handoff, onAnalyzeScore, active }) {
   const language = usePluginLanguage();
   const constraintId = React.useId();
   const attemptIdentity = rowKey(attempt);
@@ -103,6 +104,7 @@ function ScoreOptimizationCard({ attempt, finalScore, scoreMax, topScore, feedba
   const handoffBusy = Boolean(canDispatch
     && ['sending', 'initializing', 'opening'].includes(handoff.state?.phase)
     && handoff.state?.challenge?.id === String(attempt.challengeId));
+  const contextLoading = Boolean(detailLoading || sotaLoading);
   const directTarget = handoff?.direct;
   const targetLabel = directTarget
     ? (directTarget.controllerCount > 1 && directTarget.controllerIndex
@@ -112,7 +114,7 @@ function ScoreOptimizationCard({ attempt, finalScore, scoreMax, topScore, feedba
   const copied = copyState.key === attemptIdentity && copyState.copied === true;
   const manualPrompt = copyState.key === attemptIdentity ? copyState.value : undefined;
   const copyPrompt = async () => {
-    if (!active) return;
+    if (!active || contextLoading) return;
     clearTimeout(copyTimer.current);
     const prompt = buildOptimizationPrompt(diagnosis, { language });
     setCopyState({});
@@ -126,7 +128,7 @@ function ScoreOptimizationCard({ attempt, finalScore, scoreMax, topScore, feedba
     }
   };
   const dispatchToController = () => {
-    if (!active || handoffBusy || !canDispatch) return;
+    if (!active || handoffBusy || contextLoading || !canDispatch) return;
     const payload = buildOptimizationPayload(diagnosis, { language });
     if (!payload) return;
     return handoff.start({
@@ -136,7 +138,7 @@ function ScoreOptimizationCard({ attempt, finalScore, scoreMax, topScore, feedba
     }, { direct: true });
   };
   const prefillDraft = () => {
-    if (!active || handoffBusy) return;
+    if (!active || handoffBusy || contextLoading) return;
     const prompt = buildOptimizationPrompt(diagnosis, { language });
     if (typeof onAnalyzeScore === 'function' && (directTarget || !canDispatch)) {
       return onAnalyzeScore(prompt, 'optimization');
@@ -156,6 +158,8 @@ function ScoreOptimizationCard({ attempt, finalScore, scoreMax, topScore, feedba
       targetLabel ? h('span', { className: 'pg-opt-target', title: targetLabel }, targetLabel) : null),
     summaryLines.length ? h('ul', { className: 'pg-opt-summary' },
       summaryLines.map((line, index) => h('li', { key: `${line.kind}-${index}`, 'data-kind': line.kind }, line.text))) : null,
+    contextLoading ? h('p', { className: 'pg-note pg-opt-loading', role: 'status' },
+      msg('正在读取评分细目与榜首 SOTA…', 'Loading score details and public SOTA…')) : null,
     h('div', { className: 'pg-opt-input-wrap' },
       h('label', { htmlFor: constraintId, className: 'pg-sr-only' }, msg('补充约束（可选）', 'Optional constraint')),
       h('input', {
@@ -172,19 +176,19 @@ function ScoreOptimizationCard({ attempt, finalScore, scoreMax, topScore, feedba
       canDispatch ? h('button', {
         type: 'button',
         className: 'pg-button pg-primary pg-opt-dispatch',
-        disabled: !active || handoffBusy,
+        disabled: !active || handoffBusy || contextLoading,
         onClick: dispatchToController,
       }, handoffBusy ? msg('正在派发…', 'Dispatching…') : msg('一键派发主控提分', 'Dispatch to controller')) : null,
       canPrefill ? h('button', {
         type: 'button',
         className: canDispatch ? 'pg-button pg-opt-secondary' : 'pg-button pg-primary pg-opt-secondary',
-        disabled: !active || handoffBusy,
+        disabled: !active || handoffBusy || contextLoading,
         onClick: prefillDraft,
       }, msg('仅预填草稿', 'Prefill draft')) : null,
       !canDispatch ? h('button', {
         type: 'button',
         className: canPrefill ? 'pg-button pg-opt-secondary' : 'pg-button pg-primary pg-opt-secondary',
-        disabled: !active,
+        disabled: !active || contextLoading,
         onClick: copyPrompt,
       }, copied ? msg('✓ 已复制提示词', '✓ Prompt copied') : msg('复制提分提示词', 'Copy prompt')) : null),
     h('p', { className: 'pg-opt-note' }, msg('保留已有代码与产物，仅用于分析、提分与本地验证，不会自动提交评测。', 'Keeps existing work for analysis, optimization, and local checks. Never auto-submits.')),
@@ -535,6 +539,8 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
     return () => { scope.abort('detail'); clearTimeout(copyTimer.current); };
   }, [scope]);
   const current = detail.scope === scope ? detail : {};
+  const expectsDetail = Boolean(query && active && account != null);
+  const detailLoading = Boolean(expectsDetail && (current.busy || detail.scope !== scope));
   const fresh = current.attempt && !olderDetail(attempt, current.attempt) ? current.attempt : undefined;
   const feedback = current.attempt?.scoringDetails;
   const manual = feedback?.redacted !== true && feedback?.admin_set === true;
@@ -544,19 +550,25 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const compareAttempts = comparison?.map(({ attempt: candidate }) => rowKey(candidate) === rowKey(attempt) ? value : candidate);
   const delta = compareAttempts && compareFinalScores(...compareAttempts);
   const { finalScore, referenceScore, scoring } = attemptScore(value);
+  const hasFinalScore = Number.isFinite(finalScore);
+  const expectsSota = Boolean(query && active && hasFinalScore);
   React.useEffect(() => {
-    if (!query || !active || !Number.isFinite(finalScore)) return;
+    if (!query || !active || !hasFinalScore) return;
     const read = scope.begin('leaderboard');
     if (!read) return;
+    setLeaderboard({ scope, busy: true });
     void Promise.resolve().then(() => query({ action: 'challenge_leaderboard', challengeId: attempt.challengeId,
       ...(attempt.baseUrl ? { baseUrl: attempt.baseUrl } : {}) }, read.signal)).then((result) => {
-      if (read.isCurrent()) setLeaderboard({ scope, result });
+      if (read.isCurrent()) setLeaderboard({ scope, result, settled: true });
     }).catch(() => {
       // An unavailable public board does not prevent viewing or sharing the final result.
+      if (read.isCurrent()) setLeaderboard({ scope, settled: true });
     }).finally(read.finish);
     return () => scope.abort('leaderboard');
-  }, [scope, Number.isFinite(finalScore)]);
-  const publicBoard = leaderboard.scope === scope ? leaderboard.result : undefined;
+  }, [scope, hasFinalScore]);
+  const currentBoard = leaderboard.scope === scope ? leaderboard : {};
+  const publicBoard = currentBoard.result;
+  const sotaLoading = Boolean(expectsSota && (currentBoard.busy || !currentBoard.settled));
   const topScore = publicBoard?.ok && !publicBoard.unavailable && publicBoard.challengeId === attempt.challengeId
     && (!attempt.baseUrl || webRootOf(publicBoard.baseUrl) === webRootOf(attempt.baseUrl))
     && publicBoard.sampleCount > 0 && Number.isFinite(publicBoard.topScore) ? publicBoard.topScore : undefined;
@@ -593,7 +605,9 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       if (read.isCurrent()) setCopyResult({ scope, value: summary });
     } finally { read.finish(); }
   };
-  const dimensions = scoreDimensions(fresh);
+  const scorecardRedacted = isScorecardRedacted(fresh) || isScorecardRedacted(value);
+  const dimensions = scorecardRedacted ? [] : scoreDimensions(fresh);
+  const optimizationDimensions = feedback?.redacted === true || scorecardRedacted ? [] : dimensions;
   const source = submissionStatus(value, row.bundleMissing);
   const missing = value.bundleNotReceived === true;
   const received = platformReceivedBundle(value);
@@ -711,7 +725,9 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       scoreMax,
       topScore,
       feedback,
-      dimensions,
+      dimensions: optimizationDimensions,
+      detailLoading,
+      sotaLoading,
       handoff,
       onAnalyzeScore,
       active,

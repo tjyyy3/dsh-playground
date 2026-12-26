@@ -991,10 +991,10 @@ function ControllerPanel(props) {
       setDispatchState({ phase: 'guide', challenge, context, coordination, workspaceId: '', showDialog: true });
       return;
     }
+    const optimizationFingerprint = (value) => value ? JSON.stringify(value) : '';
     const sameTarget = dispatchState?.challenge.id === challenge.id && dispatchState.workspaceId === workspaceId
       && Boolean(dispatchState.context?.revisit) === Boolean(context?.revisit)
-      && (dispatchState.context?.optimization?.attemptId ?? null) === (context?.optimization?.attemptId ?? null)
-      && (dispatchState.context?.optimization?.constraint ?? '') === (context?.optimization?.constraint ?? '');
+      && optimizationFingerprint(dispatchState.context?.optimization) === optimizationFingerprint(context?.optimization);
     if (sameTarget && dispatchState.phase === 'accepted') return retryOpenHandoff(dispatchState);
     const retry = sameTarget && dispatchState.phase === 'error';
     if ((options.direct || context?.revisit) && directHandoffTarget && !options.openDialog) {

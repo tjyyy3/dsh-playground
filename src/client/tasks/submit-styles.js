@@ -243,6 +243,7 @@ export const submitCss = `
   .pg-opt-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
   .pg-opt-dispatch { flex:1 1 auto; min-height:34px; font-weight:600; }
   .pg-opt-secondary { min-height:34px; }
+  .pg-opt-loading { margin:0; font-size:12px; color:var(--pg-muted); }
   .pg-opt-note { font-size:11.5px; color:var(--pg-label); line-height:1.45; }
   .pg-score-legacy-validation { border-block-start:1px solid var(--pg-line); padding-block-start:10px; }
   .pg-score-legacy-validation .pg-validation[data-surface=score] { border-block-start:0; padding-block-start:4px; }

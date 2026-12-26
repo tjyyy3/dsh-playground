@@ -3,13 +3,11 @@ import {
   buildOptimizationPrompt as buildCorePrompt,
   compactNumber,
   extractScoreDiagnosis as extractCoreDiagnosis,
-  redactOptimizationText,
+  formatDimensionEntry,
 } from '../../../lib/score-optimization.js';
 import { formatAttemptScore } from '../../../lib/task/evidence.js';
 import { metricLabel } from '../shared/locale.js';
 import { currentLanguage, msg } from '../shared/preferences.js';
-
-export { compactNumber, redactOptimizationText };
 
 export function extractScoreDiagnosis(input = {}) {
   const language = input.language ?? currentLanguage();
@@ -34,19 +32,6 @@ export function buildOptimizationPrompt(diagnosisOrInput, options = {}) {
     ? diagnosisOrInput
     : extractScoreDiagnosis({ ...(diagnosisOrInput || {}), language });
   return buildCorePrompt(diagnosis, { language });
-}
-
-function formatCompactDimension(dim) {
-  const scoreStr = formatAttemptScore(compactNumber(dim.score, 2));
-  if (dim.max !== undefined) {
-    const maxStr = formatAttemptScore(compactNumber(dim.max, 2));
-    const lossStr = formatAttemptScore(compactNumber(dim.loss ?? Math.max(0, dim.max - dim.score), 2));
-    return `${dim.label} ${scoreStr}/${maxStr} (-${lossStr})`;
-  }
-  if (dim.pct !== undefined) {
-    return `${dim.label} ${scoreStr} (${dim.pct}%)`;
-  }
-  return `${dim.label} ${scoreStr}`;
 }
 
 /**
@@ -91,7 +76,7 @@ export function formatScoreGapSummary(diagnosis) {
   }
 
   if (diagnosis.weakDimensions?.length) {
-    const joined = diagnosis.weakDimensions.map(formatCompactDimension).join(msg('、', ', '));
+    const joined = diagnosis.weakDimensions.map((dim) => formatDimensionEntry(dim, { compact: true })).join(msg('、', ', '));
     lines.push({
       kind: 'dimensions',
       text: msg(`失分维度：${joined}`, `Weak dimensions: ${joined}`),
