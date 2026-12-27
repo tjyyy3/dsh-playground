@@ -94,13 +94,17 @@ test('[settings-diagnostics] records the latest five errors in order after clean
   }
 });
 
-test('[settings-diagnostics] exposes an accessible final navigation item and focuses and scrolls to its section', async (t) => {
+test('[settings-diagnostics] places Environment health & diagnostics right below Account and focuses/scrolls to its section', async (t) => {
   const h = await diagnosticsFixture(t);
   const tree = h.render();
   const nav = h.f.find(tree, (node) => node.type === 'nav');
-  const target = h.f.find(tree, (node) => node.props?.['data-section'] === 'diagnostics');
-  const button = findAll(nav, (node) => node.type === 'button').at(-1);
-  assert.equal(text(button).trim(), '诊断与反馈');
+  const sections = findAll(tree, (node) => node.props?.['data-section']);
+  assert.deepEqual(sections.map((node) => node.props['data-section']).slice(0, 2), ['account', 'diagnostics']);
+  const target = sections[1];
+  const buttons = findAll(nav, (node) => node.type === 'button');
+  assert.equal(text(buttons[0]).trim(), '账号与令牌');
+  const button = buttons[1];
+  assert.equal(text(button).trim(), '环境体检与诊断');
   assert.equal(button.props['aria-controls'], target.props.id);
   assert.equal(findAll(button, (node) => node.props?.role === 'img').length, 0);
   assert.ok(h.f.find(target, (node) => node.type === 'h2' && node.props.id === target.props['aria-labelledby']));

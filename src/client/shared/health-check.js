@@ -659,116 +659,106 @@ export function EnvironmentHealthList({
         renderActions(item)))));
 }
 
-export function HomeHealthStrip({
-  query,
+export function healthSummaryHeadline(summary) {
+  if (summary.allPassed) {
+    return msg(`环境就绪 · ${summary.passCount}/${summary.total}`, `Environment ready · ${summary.passCount}/${summary.total}`);
+  }
+  if (summary.isChecking) {
+    return msg('环境体检 · 检测中…', 'Environment check · Checking…');
+  }
+  if (summary.hasBlocking) {
+    return msg(`环境体检 · ${summary.passCount}/${summary.total}（需处理）`, `Environment check · ${summary.passCount}/${summary.total} (action needed)`);
+  }
+  if (summary.hasAdvisory) {
+    return msg(`环境体检 · ${summary.passCount}/${summary.total}（有提示）`, `Environment check · ${summary.passCount}/${summary.total} (advisory)`);
+  }
+  return msg(`环境体检 · ${summary.passCount}/${summary.total}`, `Environment check · ${summary.passCount}/${summary.total}`);
+}
+
+export function MyWorkHealth({
+  summary,
+  diagnostics,
+  checking = false,
+  canCheck = false,
+  onRunCheck,
   checkCli,
-  workspace,
-  inspection,
-  authStatus,
-  authReason,
-  credentialDrift,
-  cliResult,
-  cliUpdate,
-  diagnosticsResult,
-  onDiagnosticsResult,
   actions,
 }) {
   usePluginLanguage();
-  const { diagnostics, checking, runCheck } = useEnvironmentDiagnostics({
-    query,
-    checkCli,
-    externalResult: diagnosticsResult,
-    onResult: onDiagnosticsResult,
-  });
   const [dismissed, setDismissed] = React.useState(() => readHealthDismissed());
-  const [manualToggle, setManualToggle] = React.useState(null);
+  const [expanded, setExpanded] = React.useState(false);
 
-  const summary = evaluateHealthCheck({
-    diagnostics,
-    checkingDiagnostics: checking,
-    workspace,
-    inspection,
-    cliResult,
-    cliUpdate,
-    authStatus,
-    authReason,
-    credentialDrift,
-  });
-
-  const defaultExpanded = summary.hasBlocking || (!summary.allPassed && !dismissed);
-  const manualActive = manualToggle && manualToggle.blocking === summary.hasBlocking && manualToggle.allPassed === summary.allPassed;
-  const expanded = manualActive ? manualToggle.expanded : defaultExpanded;
   const canDismiss = !summary.allPassed && !summary.hasBlocking && (summary.hasOptional || summary.hasAdvisory) && !dismissed;
+  const primaryBlocker = summary.hasBlocking ? summary.items.find((item) => item.blocking) : null;
 
   const dismiss = () => {
     writeHealthDismissed(true);
     setDismissed(true);
-    setManualToggle(null);
+    setExpanded(false);
   };
 
-  const toggleExpanded = () => {
-    setManualToggle({ expanded: !expanded, blocking: summary.hasBlocking, allPassed: summary.allPassed });
+  const renderBlockerAction = () => {
+    if (!primaryBlocker) return null;
+    if (primaryBlocker.actionKind === 'account' && actions?.settings) {
+      return h('button', { type: 'button', className: 'pg-button pg-primary', onClick: actions.settings },
+        msg('前往账号设置', 'Account settings'));
+    }
+    if (primaryBlocker.actionKind === 'updates' && actions?.versions) {
+      return h('button', { type: 'button', className: 'pg-button pg-primary', onClick: actions.versions },
+        msg('查看版本', 'View version'));
+    }
+    if (primaryBlocker.actionKind === 'install_cli_recheck' && canCheck) {
+      return h('button', { type: 'button', className: 'pg-button', disabled: checking, onClick: onRunCheck || checkCli },
+        msg('重新检测', 'Re-check'));
+    }
+    return null;
   };
 
-  const headline = summary.allPassed
-    ? msg(`环境就绪 · ${summary.passCount}/${summary.total}`, `Environment ready · ${summary.passCount}/${summary.total}`)
-    : summary.isChecking
-      ? msg(`环境体检 · 检测中…`, `Environment check · Checking…`)
-      : summary.hasBlocking
-        ? msg(`环境体检 · ${summary.passCount}/${summary.total}（需处理）`, `Environment check · ${summary.passCount}/${summary.total} (action needed)`)
-        : summary.hasAdvisory
-          ? msg(`环境体检 · ${summary.passCount}/${summary.total}（有提示）`, `Environment check · ${summary.passCount}/${summary.total} (advisory)`)
-          : msg(`环境体检 · ${summary.passCount}/${summary.total}`, `Environment check · ${summary.passCount}/${summary.total}`);
+  const headline = healthSummaryHeadline(summary);
+  const inlineNote = primaryBlocker
+    ? primaryBlocker.statusLabel
+    : null;
 
-  const summaryNote = summary.allPassed
-    ? msg('宿主兼容性、子智能体、CLI 与账号凭据均已就绪。', 'Host compatibility, subagents, CLI, and account credentials are all ready.')
-    : summary.hasBlocking
-      ? msg('发现需要处理的环境或凭据问题，点击下方操作快速修复。', 'An environment or credential issue needs attention. Use the actions below to fix it.')
-      : summary.hasAdvisory
-        ? (!expanded
-          ? msg('存在非阻塞提示，可在详情中查看或前往账号设置调整。', 'Non-blocking advisories remain; open Details or Account settings to review.')
-          : msg('非阻塞提示可暂不处理，随时可在设置中调整。', 'Non-blocking advisories can be dismissed and adjusted anytime in Settings.'))
-        : !expanded
-          ? msg('含可选项，不影响浏览公开赛题。', 'Optional items remain; browsing public challenges works without them.')
-          : msg('非必需项可暂不处理，随时可在设置中重新检测。', 'Optional items can be dismissed and re-checked anytime in Settings.');
-
-  return h('section', {
-    className: 'pg-health-strip',
+  return h('div', {
+    className: 'pg-home-work-health',
     'data-tone': summary.overallTone,
+    'data-blocking': summary.hasBlocking ? 'true' : 'false',
+    'data-dismissed': dismissed && !summary.hasBlocking ? 'true' : 'false',
     'data-expanded': expanded ? 'true' : 'false',
-    'aria-label': msg('环境一键体检', 'Environment health check'),
+    'aria-label': msg('环境体检', 'Environment health check'),
   },
-    h('div', { className: 'pg-health-head' },
-      h('div', { className: 'pg-health-summary' },
+    h('div', { className: 'pg-home-work-health-row' },
+      h('div', { className: 'pg-home-work-health-lead' },
         h('span', { className: 'pg-health-dot', 'data-tone': summary.overallTone, 'aria-hidden': true }),
-        h('strong', { className: 'pg-health-headline' }, headline),
-        h('span', { className: 'pg-health-caption' }, summaryNote)),
-      h('div', { className: 'pg-health-head-actions' },
-        typeof query === 'function' || typeof checkCli === 'function'
-          ? h('button', { type: 'button', className: 'pg-button pg-health-action', disabled: checking, onClick: runCheck },
+        h('strong', { className: 'pg-home-work-health-title' }, headline),
+        inlineNote ? h('span', { className: 'pg-home-work-health-note' }, inlineNote) : null),
+      h('div', { className: 'pg-home-work-health-controls' },
+        renderBlockerAction(),
+        canCheck && primaryBlocker?.actionKind !== 'install_cli_recheck'
+          ? h('button', { type: 'button', className: 'pg-button', disabled: checking, onClick: onRunCheck },
             checking ? msg('正在体检…', 'Checking…') : diagnostics ? msg('重新体检', 'Re-check') : msg('一键体检', 'Run check'))
           : null,
-        canDismiss && expanded
-          ? h('button', { type: 'button', className: 'pg-button pg-health-action pg-health-dismiss', onClick: dismiss },
+        canDismiss
+          ? h('button', { type: 'button', className: 'pg-button pg-health-dismiss', onClick: dismiss },
             msg('暂不处理', 'Dismiss'))
           : null,
         h('button', {
           type: 'button',
-          className: 'pg-button pg-health-action',
+          className: 'pg-button',
           'aria-expanded': expanded,
-          onClick: toggleExpanded,
+          onClick: () => setExpanded((value) => !value),
         }, expanded ? msg('收起', 'Collapse') : msg('展开详情', 'Details')))),
     expanded
-      ? h('div', { className: 'pg-health-panel' },
+      ? h('div', { className: 'pg-home-work-health-panel' },
         h(EnvironmentHealthList, {
           summary,
-          layout: 'grid',
+          layout: 'compact',
           checking,
           onOpenAccount: actions?.settings,
           onOpenUpdates: actions?.versions,
           onSelectWorkspace: actions?.focusWorkspace,
           onRecheckSubagent: actions?.recheck,
-          onRunCheck: runCheck,
+          onRunCheck,
           onCheckCli: checkCli,
         }))
       : null);

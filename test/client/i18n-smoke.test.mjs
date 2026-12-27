@@ -365,7 +365,7 @@ test('HomePanel renders cleanly in English with zero unintended CJK leaks', asyn
     authStatus: 'unauthenticated',
   }, 'home-readiness'));
   const readinessCopy = assertNoUnintendedCjk(readinessTree, { label: 'HomePanel (readiness)' });
-  for (const phrase of ['Start with a real research challenge', 'Environment check', 'DSH host compatibility', 'Codex / Subagents', 'Playground CLI', 'Account & credential alignment', 'Dismiss', 'Readiness check', 'Ongoing competitions', 'Latest challenges', 'Live activity', 'Saved challenges']) {
+  for (const phrase of ['Start with a real research challenge', 'Run check', 'Environment check', 'DSH host compatibility', 'Codex / Subagents', 'Playground CLI (optional)', 'Account & credential alignment (optional)', 'Readiness check', 'Ongoing competitions', 'Latest challenges', 'Live activity', 'Saved challenges']) {
     assert.ok(readinessCopy.includes(phrase), `missing HomePanel phrase: ${phrase}`);
   }
 
@@ -571,9 +571,9 @@ test('SettingsPage renders cleanly in English with only intentional language-pic
   // Only the Chinese language selector option ('中文') is intentionally CJK in English mode.
   const settingsCopy = assertNoUnintendedCjk(settingsTree, { allow: ['中文'], label: 'SettingsPage' });
   for (const phrase of [
-    'Settings', 'Back to workbench', 'Account and token', 'Playground CLI',
-    'API address', 'Appearance and alerts', 'Interface language', 'Interface theme',
-    'Version and updates', 'Diagnostics and feedback', 'DSH host compatibility',
+    'Settings', 'Back to workbench', 'Account and token', 'Environment health & diagnostics',
+    'Playground CLI', 'API address', 'Appearance and alerts', 'Interface language',
+    'Interface theme', 'Version and updates', 'DSH host compatibility',
     'Codex / Subagents', 'Account & credential alignment', 'Copy diagnostics',
   ]) {
     assert.ok(settingsCopy.includes(phrase), `missing SettingsPage phrase: ${phrase}`);

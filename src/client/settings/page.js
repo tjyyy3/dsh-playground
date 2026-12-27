@@ -21,11 +21,11 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResu
   const cliAdvisory = visibleCliAdvisory(cliUpdate, cliResult);
   const labels = {
     account: msg('账号与令牌', 'Account and token'),
+    diagnostics: msg('环境体检与诊断', 'Environment health & diagnostics'),
     cli: msg('Playground CLI', 'Playground CLI'),
     api: msg('API 地址', 'API address'),
     prefs: msg('外观与提醒', 'Appearance and alerts'),
     updates: msg('版本与更新', 'Version and updates'),
-    diagnostics: msg('诊断与反馈', 'Diagnostics and feedback'),
   };
   const attention = {
     account: credentialDrift?.status === 'account_mismatch' ? ['warning', msg('DSH 与 CLI 账号不一致', 'DSH and CLI accounts differ')] : null,
@@ -56,13 +56,14 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResu
     // Keep a clicked section selected when its heading cannot reach the top.
     if (navigationOffset.current === scrollTop) return;
     navigationOffset.current = null;
+    const keys = Object.keys(labels);
     if (scrollTop > 0 && scrollHeight - clientHeight - scrollTop <= 1) {
-      setSelected('diagnostics');
+      setSelected(keys.at(-1));
       return;
     }
     const threshold = currentTarget.getBoundingClientRect().top + sectionScrollMargin + 1;
-    let visible = 'account';
-    for (const key of Object.keys(labels)) {
+    let visible = keys[0];
+    for (const key of keys) {
       if (sections.current.get(key)?.getBoundingClientRect().top <= threshold) visible = key;
     }
     setSelected(visible);
@@ -109,6 +110,12 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResu
       h('div', { className: 'pg-settings-content' },
         section('account', auth),
         active ? h(React.Fragment, null,
+          section('diagnostics', h(DiagnosticsPanel, { diagnostics, configuredBase, query, cliResult, cliUpdate, checkCli, credentialDrift,
+            authStatus: authStatus === 'unauthenticated' && ['rejected', 'forbidden'].includes(authReason) ? 'invalid' : authStatus,
+            authReason, workspace, inspection, diagnosticsResult, onDiagnosticsResult, onRecheckSubagent, onSelectWorkspace,
+            onOpenAccount: () => revealSection('account', true),
+            onOpenUpdates: () => revealSection('updates', true),
+            releaseInfo: diagnosticRelease?.info, releaseStatus: diagnosticRelease?.status })),
           section('cli', h(CliSettings, { advisory: cliAdvisory, result: cliResult, check: checkCli })),
           section('api',
             h('label', { className: 'pg-settings-field' },
@@ -116,11 +123,5 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResu
               h('input', { className: 'pg-input', type: 'url', value: configuredBase ?? '', readOnly: true,
                 placeholder: msg('地址暂不可用', 'Address unavailable') }))),
           section('prefs', h(PreferenceSetting, { kind: 'language' }), h(PreferenceSetting, { kind: 'theme' }), notices),
-          section('updates', release),
-          section('diagnostics', h(DiagnosticsPanel, { diagnostics, configuredBase, query, cliResult, cliUpdate, checkCli, credentialDrift,
-            authStatus: authStatus === 'unauthenticated' && ['rejected', 'forbidden'].includes(authReason) ? 'invalid' : authStatus,
-            authReason, workspace, inspection, diagnosticsResult, onDiagnosticsResult, onRecheckSubagent, onSelectWorkspace,
-            onOpenAccount: () => revealSection('account', true),
-            onOpenUpdates: () => revealSection('updates', true),
-            releaseInfo: diagnosticRelease?.info, releaseStatus: diagnosticRelease?.status }))) : null))));
+          section('updates', release)) : null))));
 }

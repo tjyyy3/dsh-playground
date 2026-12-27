@@ -285,7 +285,7 @@ test('[home] displays all home blocks and opens the existing challenge details d
   assert.equal(drawer.props.challenge.id, 'fixture-maps');
 });
 
-test('[home] keeps entry points and all five readiness steps available when all public sources fail', async (t) => {
+test('[home] keeps entry points and all six unified readiness steps available when all public sources fail', async (t) => {
   const page = await homeFixture(t, Error('offline'));
   const tree = await page.mount();
   assert.match(text(tree), /浏览赛题.*创建主控.*我的工作.*准备就绪检查/);
@@ -296,7 +296,7 @@ test('[home] keeps entry points and all five readiness steps available when all 
   assert.equal(findAll(tree, (node) => node.type === 'button' && text(node) === '重试').length, 0);
   assert.ok(overviewRefresh(page));
   const readiness = page.f.find(tree, (node) => node.props?.className === 'pg-home-readiness');
-  assert.equal(findAll(readiness, (node) => node.type === 'li').length, 5);
+  assert.equal(findAll(readiness, (node) => node.type === 'li').length, 6);
   buttonLabeled(page.f, tree, '创建主控').props.onClick();
   assert.ok(page.f.find(page.render(), (node) => node.props?.role === 'tab' && text(node) === '主控').props['aria-selected']);
 });
@@ -879,15 +879,17 @@ test('[home-heatmap] HomePanel preserves original layout and renders GitHub heat
   assert.match(text(tree), /出题工坊/);
 });
 
-test('[G1] Home adaptive health-check strip handles all-pass collapse, optional dismissal, blocking auto-reappear, and inline actions', async (t) => {
+test('[G1] Home removes top health banner and unifies environment checks inside My work for both uninitialized and initialized states', async (t) => {
   const storage = new Map();
   let copied;
+  const queries = [];
   t.mock.getter(globalThis, 'navigator', () => ({ platform: 'Linux x86_64', clipboard: { writeText: async (value) => { copied = value; } } }));
   const page = await homeFixture(t, undefined, {
     controllerSelection: { view: 'home', workspaceId: 'ws' },
     useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Lab' }] }),
     inspectController: async () => ({ kind: 'absent', codex: 'unavailable', delegation: 'unavailable' }),
     query: async (input) => {
+      queries.push(input.action);
       if (input.action === 'diagnostics') {
         return {
           ok: true,
@@ -908,103 +910,134 @@ test('[G1] Home adaptive health-check strip handles all-pass collapse, optional 
     removeItem: (key) => storage.delete(key),
   };
 
-  const renderStrip = (overrides = {}) => {
-    const homeTree = page.renderHome(overrides);
-    const stripEl = page.f.find(homeTree, (node) => node.type?.name === 'HomeHealthStrip');
-    assert.ok(stripEl, 'HomePanel renders HomeHealthStrip at the top');
-    return page.f.expand(page.f.render(stripEl.type, stripEl.props), ['EnvironmentHealthList']);
-  };
-
-  // 1. Optional-only state (signed out + missing CLI + unverified subagent): auto-expands with Dismiss button.
-  const optionalTree = renderStrip({
+  // 1. Uninitialized Home: zero top-level health banner above hero; unified 6-step checklist + 一键体检 live inside My work.
+  const uninitTree = page.renderHome({
     workspace: { workspaceId: 'ws', title: 'Lab' },
     inspection: { kind: 'absent', codex: 'unavailable' },
     cliResult: { status: 'not_found' },
     authStatus: 'unauthenticated',
   });
-  assert.equal(optionalTree.props['data-expanded'], 'true');
-  assert.equal(optionalTree.props['data-tone'], 'optional');
-  assert.ok(buttonLabeled(page.f, optionalTree, '暂不处理'), 'optional-only state shows Dismiss button');
-  assert.ok(buttonLabeled(page.f, optionalTree, '去登录'), 'signed-out account item offers 1-click Sign in');
+  const topChildren = uninitTree.props.children.flat(Infinity).filter((node) => node && node.type !== 'style');
+  assert.equal(topChildren[0].props.className, 'pg-home-top', 'hero + My work stay at the very top with no banner above them');
+  assert.equal(page.f.find(uninitTree, (node) => node.type?.name === 'HomeHealthStrip' || node.props?.className === 'pg-health-strip'), undefined);
 
-  // Copy CLI install command works inline and never suggests @paper2arm/playground-cli.
-  await buttonLabeled(page.f, optionalTree, '复制安装命令').props.onClick();
+  const workCard = page.f.find(uninitTree, (node) => node.props?.className === 'pg-home-work');
+  assert.ok(buttonLabeled(page.f, workCard, '一键体检'), 'uninitialized My work header exposes compact 一键体检 button');
+  const readiness = page.f.find(workCard, (node) => node.props?.className === 'pg-home-readiness');
+  assert.deepEqual(
+    findAll(readiness, (node) => node.type === 'li').map((node) => node.props['data-check']),
+    ['host', 'subagent', 'workspace', 'controller', 'cli', 'account'],
+  );
+
+  // Inline 1-click copy install command works inside readiness and never suggests @paper2arm/playground-cli.
+  await buttonLabeled(page.f, workCard, '复制安装命令').props.onClick();
   assert.equal(copied, 'curl -fsSL https://play.bohrium.com/install.sh | bash');
 
-  // Clicking 去登录 opens Settings -> Account.
-  buttonLabeled(page.f, optionalTree, '去登录').props.onClick();
+  // Clicking 用 API 令牌登录 opens Settings -> Account.
+  buttonLabeled(page.f, workCard, '用 API 令牌登录').props.onClick();
   assert.equal(page.f.find(page.render(), (node) => node.type?.name === 'SettingsPage').props.active, true);
-  // Switch back to Home tab.
   page.f.find(page.render(), (node) => node.props?.role === 'tab' && text(node) === '首页').props.onClick();
 
-  // Clicking 暂不处理 persists dismissal to localStorage and collapses the strip.
-  buttonLabeled(page.f, renderStrip({
-    workspace: { workspaceId: 'ws', title: 'Lab' },
-    inspection: { kind: 'absent', codex: 'unavailable' },
-    cliResult: { status: 'not_found' },
-    authStatus: 'unauthenticated',
-  }), '暂不处理').props.onClick();
-  assert.equal(storage.get('dsh-playground.health-check-dismissed.v1'), '1');
-  const dismissedTree = renderStrip({
-    workspace: { workspaceId: 'ws', title: 'Lab' },
-    inspection: { kind: 'absent', codex: 'unavailable' },
-    cliResult: { status: 'not_found' },
-    authStatus: 'unauthenticated',
-  });
-  assert.equal(dismissedTree.props['data-expanded'], 'false');
-
-  // 2. Blocking error (invalid/rejected token or credential drift) auto-reappears even after Dismiss and hides Dismiss.
-  const blockingTree = renderStrip({
+  // Blocking invalid token highlights account row in readiness with 1-click 前往账号设置.
+  const uninitBlocking = page.renderHome({
     workspace: { workspaceId: 'ws', title: 'Lab' },
     inspection: { kind: 'absent', codex: 'registered' },
     cliResult: { status: 'runnable', version: '0.1.48' },
     authStatus: 'unauthenticated',
     authReason: 'rejected',
   });
-  assert.equal(blockingTree.props['data-expanded'], 'true');
-  assert.equal(blockingTree.props['data-tone'], 'fail');
-  assert.equal(buttonLabeled(page.f, blockingTree, '暂不处理'), undefined, 'blocking errors cannot be dismissed');
-  assert.ok(buttonLabeled(page.f, blockingTree, '前往账号设置'));
+  const accountRow = page.f.find(uninitBlocking, (node) => node.props?.['data-check'] === 'account');
+  assert.equal(accountRow.props['data-status'], 'fail');
+  assert.ok(buttonLabeled(page.f, accountRow, '前往账号设置'));
 
-  // 3. When all 4 items pass, auto-collapses into compact green summary row 环境就绪 · 4/4 with expand + re-check.
-  const readyTree = renderStrip({
+  // 2. Initialized Home (controllerId present): compact inline MyWorkHealth inside My work card.
+  const renderWorkHealth = (overrides = {}) => {
+    const homeTree = page.renderHome({ controllerId: 'ctrl-1', ...overrides });
+    const card = page.f.find(homeTree, (node) => node.props?.className === 'pg-home-work');
+    const healthEl = page.f.find(card, (node) => node.type?.name === 'MyWorkHealth');
+    assert.ok(healthEl, 'initialized My work renders compact inline MyWorkHealth');
+    return page.f.expand(page.f.render(healthEl.type, healthEl.props), ['EnvironmentHealthList']);
+  };
+
+  // 2a. Optional-only state: compact 1-line summary with Dismiss + expand inline.
+  const optionalHealth = renderWorkHealth({
+    workspace: { workspaceId: 'ws', title: 'Lab' },
+    inspection: { kind: 'existing', codex: 'unavailable' },
+    cliResult: { status: 'not_found' },
+    authStatus: 'unauthenticated',
+  });
+  assert.equal(optionalHealth.props['data-tone'], 'optional');
+  assert.equal(optionalHealth.props['data-expanded'], 'false');
+  assert.ok(buttonLabeled(page.f, optionalHealth, '暂不处理'), 'optional-only state shows Dismiss button');
+
+  buttonLabeled(page.f, optionalHealth, '暂不处理').props.onClick();
+  assert.equal(storage.get('dsh-playground.health-check-dismissed.v1'), '1');
+  const dismissedHealth = renderWorkHealth({
+    workspace: { workspaceId: 'ws', title: 'Lab' },
+    inspection: { kind: 'existing', codex: 'unavailable' },
+    cliResult: { status: 'not_found' },
+    authStatus: 'unauthenticated',
+  });
+  assert.equal(dismissedHealth.props['data-dismissed'], 'true');
+  assert.equal(buttonLabeled(page.f, dismissedHealth, '暂不处理'), undefined);
+
+  // 2b. Blocking error (invalid token): high-contrast alert row inside My work with inline 1-click repair button, never dismissible.
+  const blockingHealth = renderWorkHealth({
+    workspace: { workspaceId: 'ws', title: 'Lab' },
+    inspection: { kind: 'existing', codex: 'registered' },
+    cliResult: { status: 'runnable', version: '0.1.48' },
+    authStatus: 'unauthenticated',
+    authReason: 'rejected',
+  });
+  assert.equal(blockingHealth.props['data-tone'], 'fail');
+  assert.equal(blockingHealth.props['data-blocking'], 'true');
+  assert.equal(buttonLabeled(page.f, blockingHealth, '暂不处理'), undefined, 'blocking errors cannot be dismissed');
+  assert.ok(buttonLabeled(page.f, blockingHealth, '前往账号设置'), 'blocking alert row offers inline 1-click repair');
+
+  // 2c. All 4 pass: compact green single-line pill 环境就绪 · 4/4 with expand + re-check.
+  const readyProps = {
     workspace: { workspaceId: 'ws', title: 'Lab' },
     inspection: { kind: 'existing', codex: 'registered' },
     cliResult: { status: 'runnable', version: '0.1.48' },
     authStatus: 'authenticated',
     credentialDrift: { status: 'aligned' },
     diagnosticsResult: { hostVersion: '0.2.1-rc.5', hostCompatible: true, hostMinimum: '>=0.2.1-rc.5', cliVersion: '0.1.48', cliStatus: 'runnable', hasDrift: true, credentialDrift: { status: 'aligned' } },
-  });
-  assert.equal(readyTree.props['data-tone'], 'pass');
-  assert.equal(readyTree.props['data-expanded'], 'false');
-  assert.match(text(readyTree), /环境就绪 · 4\/4/);
-  buttonLabeled(page.f, readyTree, '展开详情').props.onClick();
-  const expandedReady = renderStrip({
-    workspace: { workspaceId: 'ws', title: 'Lab' },
-    inspection: { kind: 'existing', codex: 'registered' },
-    cliResult: { status: 'runnable', version: '0.1.48' },
-    authStatus: 'authenticated',
-    credentialDrift: { status: 'aligned' },
-    diagnosticsResult: { hostVersion: '0.2.1-rc.5', hostCompatible: true, hostMinimum: '>=0.2.1-rc.5', cliVersion: '0.1.48', cliStatus: 'runnable', hasDrift: true, credentialDrift: { status: 'aligned' } },
-  });
+  };
+  const readyHealth = renderWorkHealth(readyProps);
+  assert.equal(readyHealth.props['data-tone'], 'pass');
+  assert.equal(readyHealth.props['data-expanded'], 'false');
+  assert.match(text(readyHealth), /环境就绪 · 4\/4/);
+  buttonLabeled(page.f, readyHealth, '展开详情').props.onClick();
+  const expandedReady = renderWorkHealth(readyProps);
   assert.equal(expandedReady.props['data-expanded'], 'true');
   assert.equal(findAll(expandedReady, (node) => node.props?.className === 'pg-health-item').length, 4);
 
-  // 4. Unverified host (hostCompatible: null, even with an old version) MUST NOT produce 4/4 ready.
-  const unverifiedHostTree = renderStrip({
-    workspace: { workspaceId: 'ws', title: 'Lab' },
-    inspection: { kind: 'existing', codex: 'registered' },
-    cliResult: { status: 'runnable', version: '0.1.48' },
-    authStatus: 'authenticated',
-    credentialDrift: { status: 'aligned' },
+  // 2d. Unverified host (hostCompatible: null, even with an old version) MUST NOT produce 4/4 ready.
+  const unverifiedHost = renderWorkHealth({
+    ...readyProps,
     diagnosticsResult: { hostVersion: '0.1.9', hostCompatible: null, hostMinimum: '>=0.2.1-rc.5', cliVersion: '0.1.48', cliStatus: 'runnable', hasDrift: true, credentialDrift: { status: 'aligned' } },
   });
-  assert.notEqual(unverifiedHostTree.props['data-tone'], 'pass');
-  assert.doesNotMatch(text(unverifiedHostTree), /环境就绪 · 4\/4/);
-  assert.match(text(unverifiedHostTree), /环境体检 · 3\/4/);
+  assert.notEqual(unverifiedHost.props['data-tone'], 'pass');
+  assert.doesNotMatch(text(unverifiedHost), /环境就绪 · 4\/4/);
+  assert.match(text(unverifiedHost), /环境体检 · 3\/4/);
+
+  // 3. Clicking 一键体检 in uninitialized My work queries diagnostics on demand and updates host row to pass.
+  await buttonLabeled(page.f, page.renderHome({
+    workspace: { workspaceId: 'ws', title: 'Lab' },
+    inspection: { kind: 'absent', codex: 'unavailable' },
+    authStatus: 'unauthenticated',
+  }), '一键体检').props.onClick();
+  assert.ok(queries.includes('diagnostics'));
+  const checkedTree = page.renderHome({
+    workspace: { workspaceId: 'ws', title: 'Lab' },
+    inspection: { kind: 'absent', codex: 'unavailable' },
+    authStatus: 'unauthenticated',
+  });
+  assert.equal(page.f.find(checkedTree, (node) => node.props?.['data-check'] === 'host').props['data-status'], 'pass');
+  assert.match(text(checkedTree), /0\.2\.1-rc\.5/);
 });
 
-test('[G1] Home health strip separates non-blocking account_mismatch advisory, preserves dismiss across inspect/collapse, and tolerates SecurityError localStorage', async (t) => {
+test('[G1] MyWorkHealth separates non-blocking account_mismatch advisory, preserves dismiss across inspect/collapse, and tolerates SecurityError localStorage', async (t) => {
   const storage = new Map();
   const page = await homeFixture(t, undefined, {
     controllerSelection: { view: 'home', workspaceId: 'ws' },
@@ -1016,10 +1049,10 @@ test('[G1] Home health strip separates non-blocking account_mismatch advisory, p
     removeItem: (key) => storage.delete(key),
   };
 
-  const renderStrip = (overrides = {}) => {
-    const homeTree = page.renderHome(overrides);
-    const stripEl = page.f.find(homeTree, (node) => node.type?.name === 'HomeHealthStrip');
-    return page.f.expand(page.f.render(stripEl.type, stripEl.props), ['EnvironmentHealthList']);
+  const renderWorkHealth = (overrides = {}) => {
+    const homeTree = page.renderHome({ controllerId: 'ctrl-1', ...overrides });
+    const healthEl = page.f.find(homeTree, (node) => node.type?.name === 'MyWorkHealth');
+    return page.f.expand(page.f.render(healthEl.type, healthEl.props), ['EnvironmentHealthList']);
   };
 
   const mismatchProps = {
@@ -1031,38 +1064,40 @@ test('[G1] Home health strip separates non-blocking account_mismatch advisory, p
     diagnosticsResult: { hostVersion: '0.2.2-rc.5', hostCompatible: true, hostMinimum: '>=0.2.1-rc.5', cliVersion: '0.1.48', cliStatus: 'runnable', hasDrift: true, credentialDrift: { status: 'account_mismatch' } },
   };
 
-  // Non-blocking account_mismatch keeps warning tone and repair link, AND stays dismissible on Home.
-  const mismatchTree = renderStrip(mismatchProps);
+  // Non-blocking account_mismatch keeps warning tone and stays dismissible on Home.
+  const mismatchTree = renderWorkHealth(mismatchProps);
   assert.equal(mismatchTree.props['data-tone'], 'warn');
-  assert.equal(mismatchTree.props['data-expanded'], 'true');
-  assert.ok(buttonLabeled(page.f, mismatchTree, '前往账号设置'), 'account_mismatch keeps repair link');
+  assert.equal(mismatchTree.props['data-blocking'], 'false');
   const dismissBtn = buttonLabeled(page.f, mismatchTree, '暂不处理');
-  assert.ok(dismissBtn, 'non-blocking account_mismatch stays dismissible on Home');
+  assert.ok(dismissBtn, 'non-blocking account_mismatch stays dismissible inside My work');
 
-  // Dismiss persists to localStorage and collapses the strip.
+  // Dismiss persists to localStorage and switches to quiet dismissed state.
   dismissBtn.props.onClick();
   assert.equal(storage.get('dsh-playground.health-check-dismissed.v1'), '1');
-  const collapsed = renderStrip(mismatchProps);
-  assert.equal(collapsed.props['data-expanded'], 'false');
+  const dismissed = renderWorkHealth(mismatchProps);
+  assert.equal(dismissed.props['data-dismissed'], 'true');
+  assert.equal(dismissed.props['data-expanded'], 'false');
 
-  // Expanding to inspect details and collapsing again preserves the persisted Dismiss preference!
-  buttonLabeled(page.f, collapsed, '展开详情').props.onClick();
+  // Expanding to inspect details shows 前往账号设置 and collapsing again preserves the persisted Dismiss preference!
+  buttonLabeled(page.f, dismissed, '展开详情').props.onClick();
   assert.equal(storage.get('dsh-playground.health-check-dismissed.v1'), '1', 'expanding details must not erase persisted dismissal');
-  const inspected = renderStrip(mismatchProps);
+  const inspected = renderWorkHealth(mismatchProps);
   assert.equal(inspected.props['data-expanded'], 'true');
+  assert.ok(buttonLabeled(page.f, inspected, '前往账号设置'), 'account_mismatch keeps repair link when expanded');
   buttonLabeled(page.f, inspected, '收起').props.onClick();
   assert.equal(storage.get('dsh-playground.health-check-dismissed.v1'), '1', 'collapsing after inspect preserves persisted dismissal');
-  assert.equal(renderStrip(mismatchProps).props['data-expanded'], 'false');
+  assert.equal(renderWorkHealth(mismatchProps).props['data-expanded'], 'false');
 
-  // Operationally blocking cli_token_invalid auto-expands and cannot be dismissed.
-  const cliInvalidTree = renderStrip({
+  // Operationally blocking cli_token_invalid surfaces high-contrast blocking row with inline repair and cannot be dismissed.
+  const cliInvalidTree = renderWorkHealth({
     ...mismatchProps,
     credentialDrift: { status: 'cli_token_invalid' },
     diagnosticsResult: { ...mismatchProps.diagnosticsResult, credentialDrift: { status: 'cli_token_invalid' } },
   });
   assert.equal(cliInvalidTree.props['data-tone'], 'warn');
-  assert.equal(cliInvalidTree.props['data-expanded'], 'true');
+  assert.equal(cliInvalidTree.props['data-blocking'], 'true');
   assert.equal(buttonLabeled(page.f, cliInvalidTree, '暂不处理'), undefined, 'cli_token_invalid is blocking and cannot be dismissed');
+  assert.ok(buttonLabeled(page.f, cliInvalidTree, '前往账号设置'), 'cli_token_invalid offers inline repair button');
 
   // SecurityError from window.localStorage getter never throws during render or dismiss.
   const securePage = await homeFixture(t, undefined, {
@@ -1073,9 +1108,9 @@ test('[G1] Home health strip separates non-blocking account_mismatch advisory, p
     configurable: true,
     get() { throw new DOMException('Access denied', 'SecurityError'); },
   });
-  const homeTree = securePage.renderHome({ authStatus: 'unauthenticated' });
-  const stripEl = securePage.f.find(homeTree, (node) => node.type?.name === 'HomeHealthStrip');
-  const secureStrip = securePage.f.expand(securePage.f.render(stripEl.type, stripEl.props), ['EnvironmentHealthList']);
-  assert.equal(secureStrip.props['data-expanded'], 'true');
-  assert.doesNotThrow(() => buttonLabeled(securePage.f, secureStrip, '暂不处理').props.onClick());
+  const homeTree = securePage.renderHome({ controllerId: 'ctrl-1', authStatus: 'unauthenticated' });
+  const healthEl = securePage.f.find(homeTree, (node) => node.type?.name === 'MyWorkHealth');
+  const secureHealth = securePage.f.expand(securePage.f.render(healthEl.type, healthEl.props), ['EnvironmentHealthList']);
+  assert.equal(secureHealth.props['data-dismissed'], 'false');
+  assert.doesNotThrow(() => buttonLabeled(securePage.f, secureHealth, '暂不处理').props.onClick());
 });

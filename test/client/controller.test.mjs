@@ -1846,13 +1846,13 @@ test('[G1] failed diagnostics re-check persists when switching between Home and 
     const settingsTree = f.render(settingsEl.type, settingsEl.props);
     // Verify healthCheckCss is mounted once in ControllerPanel, NOT duplicated in SettingsPage.
     const settingsStyle = f.find(settingsTree, (n) => n.type === 'style');
-    assert.equal(styleText(settingsStyle).includes('.pg-health-strip'), false);
+    assert.equal(styleText(settingsStyle).includes('.pg-home-work-health'), false);
     const diagEl = f.find(settingsTree, (n) => n.type?.name === 'DiagnosticsPanel');
     return f.expand(f.render(diagEl.type, diagEl.props), ['EnvironmentHealthList']);
   };
 
   const mainStyle = f.find(renderMain(), (n) => n.type === 'style');
-  assert.ok(styleText(mainStyle).includes('.pg-health-strip'), 'ControllerPanel mounts healthCheckCss once');
+  assert.ok(styleText(mainStyle).includes('.pg-home-work-health'), 'ControllerPanel mounts healthCheckCss once');
 
   // 1. Succeed on Settings with CLI 0.1.48.
   await f.find(renderSettingsDiag(), (n) => n.type === 'button' && text(n) === '检测环境').props.onClick();
@@ -1863,17 +1863,17 @@ test('[G1] failed diagnostics re-check persists when switching between Home and 
   await f.find(renderSettingsDiag(), (n) => n.type === 'button' && text(n) === '检测环境').props.onClick();
   assert.match(text(renderSettingsDiag()), /无法运行本机 Playground CLI/);
 
-  // 3. Switch to Home -> HomeHealthStrip must show the failed re-check, NOT revert to 0.1.48!
+  // 3. Switch to Home -> My work readiness must show the failed re-check, NOT revert to 0.1.48!
   f.find(renderMain(), (n) => n.type?.name === 'SettingsPage').props.onBack();
   const homeEl = f.find(renderMain(), (n) => n.type?.name === 'HomePanel');
   const homeTree = f.render(homeEl.type, homeEl.props);
   const homeStyle = f.find(homeTree, (n) => n.type === 'style');
-  assert.equal(styleText(homeStyle).includes('.pg-health-strip'), false, 'HomePanel must not duplicate healthCheckCss');
-  const stripEl = f.find(homeTree, (n) => n.type?.name === 'HomeHealthStrip');
-  const stripTree = f.expand(f.render(stripEl.type, stripEl.props), ['EnvironmentHealthList']);
-  assert.equal(f.find(stripTree, (n) => n.props?.['data-check'] === 'cli').props['data-status'], 'warn');
-  assert.match(text(stripTree), /无法运行本机 Playground CLI/);
-  assert.doesNotMatch(text(stripTree), /0\.1\.48/);
+  assert.equal(styleText(homeStyle).includes('.pg-home-work-health'), false, 'HomePanel must not duplicate healthCheckCss');
+  assert.equal(f.find(homeTree, (n) => n.type?.name === 'HomeHealthStrip'), undefined, 'no separate top Home health banner');
+  const workCard = f.find(homeTree, (n) => n.props?.className === 'pg-home-work');
+  assert.equal(f.find(workCard, (n) => n.props?.['data-check'] === 'cli').props['data-status'], 'warn');
+  assert.match(text(workCard), /无法运行本机 Playground CLI/);
+  assert.doesNotMatch(text(workCard), /0\.1\.48/);
 });
 
 test('[G1] concurrent full diagnostics and standalone CLI checks never let an older observation overwrite a newer one', async (t) => {
