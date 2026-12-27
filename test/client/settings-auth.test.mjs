@@ -14,6 +14,7 @@ import {
   codexSidebarFixture,
   deferred,
   diagnosticsFixture,
+  fakeDocument,
   findAll,
   findButton,
   historyFixture,
@@ -1212,4 +1213,199 @@ test('Settings and Connection status show non-blocking bilingual credential drif
     assert.match(panel.text(), language === 'zh' ? /当前令牌来自CLI 凭据文件。/ : /comes from the CLI credentials file\./);
     if (language === 'en') assert.doesNotMatch(panel.text(), /[\u4e00-\u9fff]/);
   }
+});
+
+test('auth check auto-retries up to 2 times on transient failures and recovers automatically; never retries rejected/forbidden/no_token', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_700_000_000_000 });
+  const doc = fakeDocument(t);
+
+  const mountAuth = async (responses) => {
+    let authCalls = 0;
+    const statuses = [];
+    const f = await clientFixture(t, {
+      connection: {
+        rpc: {
+          call: async () => {
+            const next = typeof responses === 'function' ? responses(authCalls++) : responses[Math.min(authCalls++, responses.length - 1)];
+            if (next instanceof Error) throw next;
+            return { ok: true, value: next };
+          },
+        },
+      },
+    });
+    const authElement = f.workbench(undefined).auth;
+    const element = { ...authElement, props: { ...authElement.props, onStatusChange: (status, user) => statuses.push([status, user?.id]) } };
+    const mounted = renderWithEffects(f, element, (node) => f.render(node.type, node.props));
+    t.after(() => mounted.unmount());
+    mounted.update();
+    await settle();
+    return { f, mounted, statuses, calls: () => authCalls };
+  };
+
+  // 1. Transient network -> thrown error -> recovers on 2nd auto-retry (2500ms, then 6000ms)
+  const recovered = await mountAuth([
+    { authenticated: false, reason: 'network' },
+    new Error('TLS handshake timeout'),
+    { authenticated: true, tokenSource: 'dsh', user: { id: 'u-1', name: 'Ada' } },
+  ]);
+  assert.equal(recovered.calls(), 1);
+  assert.deepEqual(recovered.statuses, [['checking', undefined], ['unavailable', undefined]]);
+
+  t.mock.timers.tick(2499);
+  await settle();
+  assert.equal(recovered.calls(), 1, 'first retry waits full 2500ms');
+
+  t.mock.timers.tick(1);
+  await settle();
+  assert.equal(recovered.calls(), 2, 'first auto-retry fires at 2500ms');
+  assert.deepEqual(recovered.statuses.at(-1), ['unavailable', undefined]);
+
+  t.mock.timers.tick(5999);
+  await settle();
+  assert.equal(recovered.calls(), 2, 'second retry waits full 6000ms');
+
+  t.mock.timers.tick(1);
+  await settle();
+  assert.equal(recovered.calls(), 3, 'second auto-retry fires at +6000ms and recovers');
+  assert.deepEqual(recovered.statuses.at(-1), ['authenticated', 'u-1']);
+  assert.match(text(recovered.mounted.update()), /已登录.*Ada/);
+
+  t.mock.timers.tick(60_000);
+  await settle();
+  assert.equal(recovered.calls(), 3, 'no further retries after recovery');
+
+  // 2. Persistent unavailable failure stops after 2 auto-retries; manual Check again resets budget
+  let persistentMode = 'fail';
+  const bounded = await mountAuth(() => persistentMode === 'fail'
+    ? { authenticated: false, reason: 'unavailable' }
+    : { authenticated: true, tokenSource: 'dsh', user: { id: 'u-2', name: 'Grace' } });
+  assert.equal(bounded.calls(), 1);
+  t.mock.timers.tick(2500);
+  await settle();
+  assert.equal(bounded.calls(), 2);
+  t.mock.timers.tick(6000);
+  await settle();
+  assert.equal(bounded.calls(), 3);
+  t.mock.timers.tick(60_000);
+  await settle();
+  assert.equal(bounded.calls(), 3, 'bounded to at most 2 automatic retries');
+
+  // Manual click resets retry counter so a subsequent transient failure gets a fresh retry budget
+  const recheckBtn = bounded.f.find(bounded.mounted.update(), (n) => n.type === 'button' && text(n).trim() === '重新检测');
+  await recheckBtn.props.onClick();
+  assert.equal(bounded.calls(), 4);
+  persistentMode = 'ok';
+  t.mock.timers.tick(2500);
+  await settle();
+  assert.equal(bounded.calls(), 5, 'manual click reset retry budget');
+  assert.deepEqual(bounded.statuses.at(-1), ['authenticated', 'u-2']);
+
+  // 3. Non-transient failures NEVER auto-retry
+  for (const reason of ['rejected', 'forbidden', 'no_token']) {
+    const terminal = await mountAuth([{ authenticated: false, reason, tokenSource: reason === 'no_token' ? 'none' : 'dsh' }]);
+    assert.equal(terminal.calls(), 1, reason);
+    t.mock.timers.tick(60_000);
+    await settle();
+    assert.equal(terminal.calls(), 1, `${reason} must never auto-retry`);
+  }
+
+  // 4. Hidden document skips firing pending auto-retry; unmount cancels pending timer cleanly
+  doc.visibilityState = 'visible';
+  const unmounted = await mountAuth([{ authenticated: false, reason: 'network' }]);
+  assert.equal(unmounted.calls(), 1);
+  unmounted.mounted.unmount();
+  t.mock.timers.tick(60_000);
+  await settle();
+  assert.equal(unmounted.calls(), 1, 'unmount cancels scheduled retry timer');
+});
+
+test('auth check recovers on window online and document visibilitychange only when transiently unavailable, with 10s throttle and clean teardown', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_700_000_000_000 });
+  const doc = fakeDocument(t);
+  const onlineListeners = new Set();
+  const browser = {
+    addEventListener: (type, listener) => { if (type === 'online') onlineListeners.add(listener); },
+    removeEventListener: (type, listener) => { if (type === 'online') onlineListeners.delete(listener); },
+  };
+  const fireOnline = () => { [...onlineListeners].forEach((listener) => listener()); };
+
+  let authCalls = 0;
+  let reply = { authenticated: false, reason: 'network' };
+  const statuses = [];
+  const f = await clientFixture(t, {
+    connection: { rpc: { call: async () => { authCalls += 1; return { ok: true, value: await reply }; } } },
+  }, browser);
+  const authElement = f.workbench(undefined).auth;
+  const element = { ...authElement, props: { ...authElement.props, onStatusChange: (status, user) => statuses.push([status, user?.id]) } };
+  const mounted = renderWithEffects(f, element, (node) => f.render(node.type, node.props));
+  t.after(() => mounted.unmount());
+
+  // Start hidden so mount settles as transient unavailable without scheduling timers
+  doc.visibilityState = 'hidden';
+  mounted.update();
+  await settle();
+  assert.equal(authCalls, 1);
+  assert.equal(onlineListeners.size, 1);
+  assert.equal(doc.listeners.size, 1);
+
+  // While hidden, online event does not fire background checks
+  fireOnline();
+  await settle();
+  assert.equal(authCalls, 1);
+
+  // Becoming visible triggers throttled recovery check immediately
+  doc.setVisibility('visible');
+  await settle();
+  assert.equal(authCalls, 2);
+
+  // Exhaust the 2 bounded auto-retries while still failing
+  t.mock.timers.tick(2500);
+  await settle();
+  t.mock.timers.tick(6000);
+  await settle();
+  assert.equal(authCalls, 4);
+
+  // Within 10s of the last event recovery (only 8.5s elapsed), online is throttled
+  fireOnline();
+  await settle();
+  assert.equal(authCalls, 4, 'recovery is throttled within 10s');
+
+  // After 10s elapsed, online triggers recovery and restores the signed-in account
+  t.mock.timers.tick(1500);
+  reply = { authenticated: true, tokenSource: 'dsh', user: { id: 'recovered-1', name: 'Recovered' } };
+  fireOnline();
+  await settle();
+  assert.equal(authCalls, 5);
+  assert.deepEqual(statuses.at(-1), ['authenticated', 'recovered-1']);
+
+  // Once authenticated, online and visibilitychange do NOT trigger extra auth checks
+  t.mock.timers.tick(20_000);
+  fireOnline();
+  doc.setVisibility('hidden');
+  doc.setVisibility('visible');
+  await settle();
+  assert.equal(authCalls, 5, 'signed-in status ignores online and visibilitychange');
+
+  // Listeners are cleaned up on unmount
+  mounted.unmount();
+  assert.equal(onlineListeners.size, 0, 'online listener removed on unmount');
+  assert.equal(doc.listeners.size, 0, 'visibilitychange listener removed on unmount');
+
+  // Non-transient rejected status ignores online and visibilitychange too
+  let rejectedCalls = 0;
+  const f2 = await clientFixture(t, {
+    connection: { rpc: { call: async () => { rejectedCalls += 1; return { ok: true, value: { authenticated: false, reason: 'rejected', tokenSource: 'dsh' } }; } } },
+  }, browser);
+  const el2 = f2.workbench(undefined).auth;
+  const mounted2 = renderWithEffects(f2, el2, (node) => f2.render(node.type, node.props));
+  t.after(() => mounted2.unmount());
+  mounted2.update();
+  await settle();
+  assert.equal(rejectedCalls, 1);
+  t.mock.timers.tick(20_000);
+  fireOnline();
+  doc.setVisibility('hidden');
+  doc.setVisibility('visible');
+  await settle();
+  assert.equal(rejectedCalls, 1, 'rejected status never auto-recovers on online/visibilitychange');
 });

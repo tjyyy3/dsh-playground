@@ -1777,3 +1777,188 @@ test('[starfield] stars and rail rows fall back to score scale progress ring and
   const rowUnscored = f.find(tree, (n) => n.props?.['data-challenge-id'] === 'unscored' && n.props?.className === 'pg-sf-row');
   assert.equal(f.find(rowUnscored, (n) => n.props?.className === 'pg-sf-bar'), undefined);
 });
+
+test('[starfield] my_attempts failure auto-retries once, surfaces bilingual inline notice with Retry button, and recovers on retry', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_700_000_000_000 });
+  const workspaceTasks = [
+    { childId: 'w1', state: 'ended', challenge: { id: 'local-1', title: 'Local 1', baseUrl: railBase } },
+    { childId: 'w2', state: 'running', challenge: { id: 'local-2', title: 'Local 2', baseUrl: railBase } },
+  ];
+
+  for (const [language, expectedNotice, expectedRetry] of [
+    ['zh', /全账号提交读取失败，当前仅显示本地任务/, '重试加载'],
+    ['en', /Could not load account submissions; showing local tasks only/, 'Retry'],
+  ]) {
+    let attemptsCalls = 0;
+    const f = await submitFixture(t, {
+      account: railAccount,
+      platformBase: railBase,
+      browser: { localStorage: { getItem: (k) => (k === 'dsh-playground.ui-language' ? language : null), setItem: () => {} } },
+      query: async ({ action }) => {
+        if (action === 'atlas_schedules') return { ok: true, memberships: {} };
+        if (action === 'my_attempts') {
+          attemptsCalls += 1;
+          if (attemptsCalls === 1) throw new Error('network timeout');
+          if (attemptsCalls === 2) return { ok: false, error: { code: 'network', message: 'timeout' } };
+          return {
+            ok: true,
+            baseUrl: railBase,
+            attemptEvidence: [
+              { id: 901, challengeId: 'remote-cli-9', challengeTitle: 'Remote CLI', challengeTitleZh: '终端远端赛题', score: 88, scoringState: { scoreIsFinal: true } },
+            ],
+          };
+        }
+        return { ok: true, challenges: { items: [] } };
+      },
+    });
+    f.find(f.renderElement(f.page), (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+    const view = f.component(f.renderElement(f.page), 'StarfieldView');
+    const mounted = renderWithEffects(f, view, (node) => f.expand(f.renderElement(node, { workspaceTasks }),
+      ['StarfieldQuickSearch', 'StarfieldInspectorRail', 'OfficialProgressChart'], `starfield-err-${language}`));
+    t.after(() => mounted.unmount());
+
+    mounted.update();
+    await settle();
+    let tree = mounted.update();
+    assert.equal(attemptsCalls, 1);
+
+    // Inline notice appears alongside the 2 local tasks while account-wide scope is active
+    const notice = f.find(tree, (n) => n.props?.['data-account-evidence-notice'] === 'true');
+    assert.ok(notice, `${language}: renders inline account-evidence error notice`);
+    assert.equal(notice.props['data-fallback-mode'], 'local');
+    assert.match(text(notice), expectedNotice);
+    if (language === 'en') assert.doesNotMatch(text(notice), /[\u4e00-\u9fff]/);
+    assert.ok(f.find(tree, (n) => n.props?.['data-challenge-id'] === 'local-1' && n.props?.['data-star']));
+    assert.equal(f.find(tree, (n) => n.props?.['data-challenge-id'] === 'remote-cli-9' && n.props?.['data-star']), undefined);
+
+    // Automatically retries once after ~2000ms, then stops auto-retrying
+    t.mock.timers.tick(2000);
+    await settle();
+    tree = mounted.update();
+    assert.equal(attemptsCalls, 2, 'auto-retries once at 2000ms');
+    t.mock.timers.tick(20_000);
+    await settle();
+    assert.equal(attemptsCalls, 2, 'never auto-retries more than once');
+
+    // Switching to workspace-only hides the notice; switching back restores it
+    f.find(tree, (n) => n.props?.['data-scope-btn'] === 'workspace').props.onClick();
+    tree = mounted.update();
+    assert.equal(f.find(tree, (n) => n.props?.['data-account-evidence-notice'] === 'true'), undefined);
+    f.find(tree, (n) => n.props?.['data-scope-btn'] === 'account').props.onClick();
+    tree = mounted.update();
+
+    // Clicking manual Retry recovers and displays the full account-wide star
+    const retryBtn = f.find(tree, (n) => n.props?.['data-action'] === 'retry-account-evidence');
+    assert.ok(retryBtn);
+    assert.equal(text(retryBtn).trim(), expectedRetry);
+    retryBtn.props.onClick();
+    mounted.update();
+    await settle();
+    tree = mounted.update();
+    assert.equal(attemptsCalls, 3);
+    assert.equal(f.find(tree, (n) => n.props?.['data-account-evidence-notice'] === 'true'), undefined, 'notice clears on recovery');
+    assert.ok(f.find(tree, (n) => n.props?.['data-challenge-id'] === 'remote-cli-9' && n.props?.['data-star']), 'recovered account-wide star renders');
+  }
+});
+
+test('[starfield] preserves stale localStorage fallback (<=7d) on refresh error and uses SubmitPage historyItems immediately while loading', async (t) => {
+  const now = 1_700_000_000_000;
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now });
+  const authScope = JSON.stringify([railBase, railAccount]);
+  const staleItems = [
+    { id: 801, challengeId: 'stale-remote-1', challengeTitle: 'Cached Challenge', challengeTitleZh: '缓存远端赛题', baseUrl: railBase, score: 91, scoringState: { scoreIsFinal: true } },
+  ];
+  const workspaceTasks = [
+    { childId: 'w1', state: 'ended', challenge: { id: 'local-only-1', title: 'Local Only', baseUrl: railBase } },
+  ];
+
+  // 1. Stale cache (6 hours old: > 4h TTL, <= 7d stale limit) is preserved on transient refresh error
+  for (const [language, expectedNotice] of [
+    ['zh', /全账号战绩刷新失败，当前显示上次缓存/],
+    ['en', /Refresh failed; showing cached account submissions/],
+  ]) {
+    const store = new Map([
+      ['dsh-playground.ui-language', language],
+      ['playground.starfield.accountEvidence.v1', JSON.stringify({ authScope, items: staleItems, savedAt: now - 6 * 60 * 60 * 1000 })],
+    ]);
+    const f = await submitFixture(t, {
+      account: railAccount,
+      platformBase: railBase,
+      browser: { localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) } },
+      query: async ({ action }) => {
+        if (action === 'atlas_schedules') return { ok: true, memberships: {} };
+        if (action === 'my_attempts') return { ok: false, error: { code: 'unavailable' } };
+        return { ok: true, challenges: { items: [] } };
+      },
+    });
+    f.find(f.renderElement(f.page), (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+    const view = f.component(f.renderElement(f.page), 'StarfieldView');
+    const mounted = renderWithEffects(f, view, (node) => f.expand(f.renderElement(node, { workspaceTasks }),
+      ['StarfieldQuickSearch', 'StarfieldInspectorRail', 'OfficialProgressChart'], `starfield-stale-${language}`));
+    t.after(() => mounted.unmount());
+
+    mounted.update();
+    await settle();
+    const tree = mounted.update();
+    assert.ok(f.find(tree, (n) => n.props?.['data-challenge-id'] === 'stale-remote-1' && n.props?.['data-star']), 'stale account star is preserved on error');
+    const notice = f.find(tree, (n) => n.props?.['data-account-evidence-notice'] === 'true');
+    assert.ok(notice);
+    assert.equal(notice.props['data-fallback-mode'], 'cached');
+    assert.match(text(notice), expectedNotice);
+    if (language === 'en') assert.doesNotMatch(text(notice), /[\u4e00-\u9fff]/);
+  }
+
+  // 2. Cache older than 7 days is discarded and falls back to local tasks + local-only notice
+  const expiredStore = new Map([
+    ['playground.starfield.accountEvidence.v1', JSON.stringify({ authScope, items: staleItems, savedAt: now - 8 * 24 * 60 * 60 * 1000 })],
+  ]);
+  const fExpired = await submitFixture(t, {
+    account: railAccount,
+    platformBase: railBase,
+    browser: { localStorage: { getItem: (k) => expiredStore.get(k) ?? null, setItem: (k, v) => expiredStore.set(k, v) } },
+    query: async ({ action }) => {
+      if (action === 'atlas_schedules') return { ok: true, memberships: {} };
+      if (action === 'my_attempts') return { ok: false, error: { code: 'unavailable' } };
+      return { ok: true, challenges: { items: [] } };
+    },
+  });
+  fExpired.find(fExpired.renderElement(fExpired.page), (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+  const expiredView = fExpired.component(fExpired.renderElement(fExpired.page), 'StarfieldView');
+  const mountedExpired = renderWithEffects(fExpired, expiredView, (node) => fExpired.expand(fExpired.renderElement(node, { workspaceTasks }),
+    ['StarfieldQuickSearch', 'StarfieldInspectorRail', 'OfficialProgressChart'], 'starfield-expired'));
+  t.after(() => mountedExpired.unmount());
+  mountedExpired.update();
+  await settle();
+  const expiredTree = mountedExpired.update();
+  assert.equal(fExpired.find(expiredTree, (n) => n.props?.['data-challenge-id'] === 'stale-remote-1' && n.props?.['data-star']), undefined);
+  assert.equal(fExpired.find(expiredTree, (n) => n.props?.['data-account-evidence-notice'] === 'true')?.props['data-fallback-mode'], 'local');
+
+  // 3. SubmitPage historyItems acts as an immediate fallback while my_attempts is still pending
+  const pendingAttempts = deferred();
+  const fFallback = await submitFixture(t, {
+    account: railAccount,
+    platformBase: railBase,
+    query: async ({ action }) => {
+      if (action === 'atlas_schedules') return { ok: true, memberships: {} };
+      if (action === 'my_attempts') return pendingAttempts.promise;
+      return { ok: true, challenges: { items: [] } };
+    },
+  });
+  fFallback.find(fFallback.renderElement(fFallback.page), (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+  const fallbackView = fFallback.component(fFallback.renderElement(fFallback.page), 'StarfieldView');
+  const historyItems = [
+    { id: 812, challengeId: 'history-fallback-1', challengeTitle: 'From History', challengeTitleZh: '提交页已有记录', baseUrl: railBase, score: 77, scoringState: { scoreIsFinal: true } },
+  ];
+  const mountedFallback = renderWithEffects(fFallback, fallbackView, (node) => fFallback.expand(fFallback.renderElement(node, { workspaceTasks, historyItems }),
+    ['StarfieldQuickSearch', 'StarfieldInspectorRail', 'OfficialProgressChart'], 'starfield-history-fallback'));
+  t.after(() => mountedFallback.unmount());
+  mountedFallback.update();
+  await settle();
+  const fallbackTree = mountedFallback.update();
+  assert.equal(fFallback.find(fallbackTree, (n) => n.props?.['data-starfield-loading'] === 'true'), undefined, 'skips loading gate when historyItems is already loaded');
+  assert.ok(fFallback.find(fallbackTree, (n) => n.props?.['data-challenge-id'] === 'history-fallback-1' && n.props?.['data-star']), 'renders historyItems immediately while my_attempts loads');
+  pendingAttempts.resolve({ ok: true, baseUrl: railBase, attemptEvidence: staleItems });
+  await settle();
+  const refreshedTree = mountedFallback.update();
+  assert.ok(fFallback.find(refreshedTree, (n) => n.props?.['data-challenge-id'] === 'stale-remote-1' && n.props?.['data-star']), 'replaces fallback once full my_attempts resolves');
+});
