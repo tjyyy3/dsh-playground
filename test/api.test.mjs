@@ -1851,3 +1851,61 @@ test('[A9] ordinary API request cancels independent chunked ReadableStream immed
     assert.equal(streamCancelled, true, `independent stream must be cancelled on ${mode}`);
   }
 });
+
+test('[A9] pre-stream and mid-stream abort reject promptly even when reader.cancel() returns a never-settling promise', async () => {
+  // 1. Pre-stream abort: signal aborts right before fetch resolves with a stream whose cancel() never settles.
+  let preCancelCalled = false;
+  const fetchGate = Promise.withResolvers();
+  const preClient = createPlaygroundClient({
+    baseUrl: 'https://example.test/api',
+    fetchImpl: async () => {
+      await fetchGate.promise;
+      return new Response(new ReadableStream({
+        pull() {},
+        cancel() {
+          preCancelCalled = true;
+          return new Promise(() => {});
+        },
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    },
+  });
+  const preAbort = new AbortController();
+  const prePending = preClient.listChallenges({}, { signal: preAbort.signal });
+  preAbort.abort(Object.assign(new Error('pre-stream-cancelled'), { name: 'AbortError' }));
+  fetchGate.resolve();
+  const preRace = await Promise.race([
+    prePending.then(() => 'resolved', (error) => ({ rejected: error })),
+    new Promise((resolve) => setTimeout(() => resolve('hung'), 500)),
+  ]);
+  assert.notEqual(preRace, 'hung', 'pre-stream abort must not hang on pending reader.cancel()');
+  assert.ok(preRace.rejected instanceof PlaygroundApiError && preRace.rejected.code === 'cancelled');
+  assert.equal(preCancelCalled, true);
+
+  // 2. Mid-stream abort: reader.cancel() never settles after reading the first chunk.
+  let midCancelCalled = false;
+  const chunkReady = Promise.withResolvers();
+  const midClient = createPlaygroundClient({
+    baseUrl: 'https://example.test/api',
+    fetchImpl: async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"items":['));
+        chunkReady.resolve();
+      },
+      cancel() {
+        midCancelCalled = true;
+        return new Promise(() => {});
+      },
+    }), { status: 200, headers: { 'content-type': 'application/json' } }),
+  });
+  const midAbort = new AbortController();
+  const midPending = midClient.listChallenges({}, { signal: midAbort.signal });
+  await chunkReady.promise;
+  midAbort.abort(Object.assign(new Error('mid-stream-cancelled'), { name: 'AbortError' }));
+  const midRace = await Promise.race([
+    midPending.then(() => 'resolved', (error) => ({ rejected: error })),
+    new Promise((resolve) => setTimeout(() => resolve('hung'), 500)),
+  ]);
+  assert.notEqual(midRace, 'hung', 'mid-stream abort must not hang on pending reader.cancel()');
+  assert.ok(midRace.rejected instanceof PlaygroundApiError && midRace.rejected.code === 'cancelled');
+  assert.equal(midCancelCalled, true);
+});
