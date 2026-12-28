@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildGroups, buildTrail, computeScoreChartGeometry } from '../../src/client/shared/score-history.js';
+import {
+  buildGroups,
+  buildScoreHistoryFromAttempts,
+  buildTrail,
+  computeScoreChartGeometry,
+  resolveScoreHistoryCompleteness,
+} from '../../src/client/shared/score-history.js';
 import { submitCss } from '../../src/client/tasks/submit-styles.js';
 import { deferred, findAll, renderWithEffects, settle, submitFixture, text } from './harness.mjs';
 
@@ -921,4 +927,66 @@ test('[pr258] connected tree: mobile direct-entry Back restores focus to matchin
     assert.equal(lastFocused.tagName, 'INPUT');
     assert.equal(lastFocused.type, 'search', 'falls back to search input when list has no items');
   }
+});
+
+test('[R05][B05][B06] shared buildScoreHistoryFromAttempts merges fresher scores, filters other challenges, respects partial flag, and resolves completeness safely', () => {
+  const attempts = [
+    { ...makeAttempt(101, 'F05', 50, '2026-12-20T08:00:00Z', 100), updatedAt: '2026-12-20T08:00:00Z' },
+    { ...makeAttempt(102, 'F05', 60, '2026-12-22T08:00:00Z', 100), updatedAt: '2026-12-22T08:00:00Z' },
+    { ...makeAttempt(102, 'F05', 65, '2026-12-22T08:00:00Z', 100), updatedAt: '2026-12-22T09:00:00Z' },
+    makeAttempt(999, 'OTHER', 99, '2026-12-23T08:00:00Z', 100),
+    { id: 103, challengeId: 'F05', status: 'evaluating', score: 0, scoringState: { state: 'evaluating', scoreIsFinal: false }, createdAt: '2026-12-24T08:00:00Z' },
+  ];
+
+  // Without currentAttempt: deduplicates #102 by latest revision (65), skips unscored #103, keeps all challenges.
+  const withoutCurrent = buildScoreHistoryFromAttempts(attempts);
+  assert.deepEqual(
+    withoutCurrent.map((pt) => [pt.id, pt.score, pt.label]),
+    [[101, 50, 'R1'], [102, 65, 'R2'], [999, 99, 'R3']],
+  );
+
+  // With refreshed higher-score currentAttempt (#102 -> 88.5): filters out OTHER, updates #102 in place and keeps date.
+  const refreshed = {
+    ...makeAttempt(102, 'F05', 88.5, undefined, 100),
+    updatedAt: '2026-12-25T10:00:00Z',
+  };
+  const merged = buildScoreHistoryFromAttempts(attempts, refreshed);
+  assert.deepEqual(
+    merged.map((pt) => [pt.id, pt.score, pt.label, pt.date]),
+    [
+      [101, 50, 'R1', '12.20'],
+      [102, 88.5, 'R2', '12.22'],
+    ],
+  );
+
+  // Partial history omits fabricated R1..Rn round labels.
+  const partialMerged = buildScoreHistoryFromAttempts(attempts, refreshed, { partial: true });
+  assert.deepEqual(
+    partialMerged.map((pt) => [pt.id, pt.score, pt.label, pt.date]),
+    [
+      [101, 50, '', '12.20'],
+      [102, 88.5, '', '12.22'],
+    ],
+  );
+
+  // Lightweight pre-formatted history points preserve chronological order when updated by currentAttempt.
+  const lightweight = [
+    { id: 101, score: 50, date: '12.20' },
+    { id: 102, score: 60, date: '12.22' },
+  ];
+  const updatedLightweight = buildScoreHistoryFromAttempts(lightweight, {
+    ...makeAttempt(102, 'F05', 84, '2026-12-22T08:00:00Z', 100),
+  });
+  assert.deepEqual(
+    updatedLightweight.map((pt) => [pt.id, pt.score, pt.date]),
+    [[101, 50, '12.20'], [102, 84, '12.22']],
+  );
+
+  // Completeness resolver: explicit partial/incomplete wins, explicit complete enables complete wording, omitted defaults to unknown.
+  assert.equal(resolveScoreHistoryCompleteness(), 'unknown');
+  assert.equal(resolveScoreHistoryCompleteness({ scoreHistoryPartial: true }), 'partial');
+  assert.equal(resolveScoreHistoryCompleteness({ historyComplete: false }), 'partial');
+  assert.equal(resolveScoreHistoryCompleteness({ scoreHistoryPartial: false, historyComplete: false }), 'partial');
+  assert.equal(resolveScoreHistoryCompleteness({ scoreHistoryPartial: false }), 'complete');
+  assert.equal(resolveScoreHistoryCompleteness({ historyComplete: true }), 'complete');
 });

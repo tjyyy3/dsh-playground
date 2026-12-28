@@ -1405,21 +1405,33 @@ test('[B4] continuously active Starfield refreshes expired SOTA scores automatic
     await settle();
     mounted.update();
   };
+  // [B04] Partial batch failure (ttl-ch fails, other succeeds) must preserve the 5-minute retry
+  // for missing/failed challenges instead of clearing sotaRetryAt and waiting a full hour.
   failures = ['ttl-ch'];
   await advance(60);
   assert.equal(sotaCalls, 3);
   assert.equal(otherCalls, 3);
   failures = [];
-  await advance(60);
-  assert.equal(sotaCalls, 4, 'partial failure retries on next automatic expiry');
+  await advance(5);
+  assert.equal(sotaCalls, 4, 'partial failure retries failed challenge after 5 minutes');
+  assert.equal(otherCalls, 3, 'healthy challenge from partial batch is not refetched at 5 minutes');
+  // Once the failed challenge recovers, sotaRetryAt clears so no extra 5-minute retry fires.
+  await advance(5);
+  assert.equal(sotaCalls, 4, 'cleared retry schedule does not trigger extra calls');
+  assert.equal(otherCalls, 3);
+  // After remaining 50 minutes (total 60m since other succeeded), other refreshes on normal 1h TTL.
+  await advance(50);
   assert.equal(otherCalls, 4);
+  // Advance 5 more minutes so ttl-ch also hits its 1h TTL, then test total failure 5-minute retry.
+  await advance(5);
+  assert.equal(sotaCalls, 5);
   failures = 'all';
   await advance(60);
-  assert.equal(sotaCalls, 5);
+  assert.equal(sotaCalls, 6);
   assert.equal(otherCalls, 5);
   failures = [];
   await advance(5);
-  assert.equal(sotaCalls, 6, 'total failure schedules a five-minute retry');
+  assert.equal(sotaCalls, 7, 'total failure schedules a five-minute retry');
   assert.equal(otherCalls, 6);
 });
 
@@ -2414,4 +2426,241 @@ test('[B02][B03] Starfield purges persisted cache and keeps rejection across rem
   const liveTree = second.update({ authRevision: 2 });
   assert.equal(f.find(liveTree, (n) => n.props?.['data-account-evidence-notice'] === 'true'), undefined);
   assert.ok(f.find(liveTree, (n) => n.props?.['data-challenge-id'] === 'star-205-oldest' && n.props?.['data-star']), 'keeps 205th authoritative attempt without 200-item truncation');
+});
+
+test('[B04] cold-start partial SOTA failure keeps 5-minute retry across consecutive failures until resolved', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.UTC(2026, 11, 22, 10, 0, 0) });
+  const counts = { okCh: 0, flakyCh: 0 };
+  let flakyFailuresLeft = 2;
+  const f = await submitFixture(t, {
+    account: 'acct-b04-cold',
+    platformBase: railBase,
+    sessions: [],
+    query: async (input) => {
+      if (input.action === 'atlas_schedules') return { ok: true, memberships: {} };
+      if (input.action === 'my_attempts') {
+        const items = [
+          { id: 1, challengeId: 'okCh', challengeTitle: 'OK', baseUrl: railBase, score: 70, scoringState: { scoreIsFinal: true } },
+          { id: 2, challengeId: 'flakyCh', challengeTitle: 'Flaky', baseUrl: railBase, score: 65, scoringState: { scoreIsFinal: true } },
+        ];
+        return { ok: true, baseUrl: railBase, items, attemptEvidence: items };
+      }
+      if (input.action === 'challenge_leaderboard') {
+        if (input.challengeId in counts) counts[input.challengeId] += 1;
+        if (input.challengeId === 'flakyCh' && flakyFailuresLeft > 0) {
+          flakyFailuresLeft -= 1;
+          throw new Error('transient timeout');
+        }
+        return { ok: true, sota: { score: input.challengeId === 'okCh' ? 90 : 88 } };
+      }
+      return { ok: true };
+    },
+  });
+  const mounted = renderWithEffects(
+    f,
+    f.page,
+    (node, extra) => f.expand(
+      f.render(node.type, { ...node.props, active: true, ...extra }),
+      ['SubmitPage', 'StarfieldView', 'StarfieldInspectorRail', 'OfficialProgressChart'],
+      'starfield-b04-cold',
+    ),
+  );
+  t.after(() => mounted.unmount());
+
+  let tree = mounted.update();
+  f.find(tree, (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+  mounted.update();
+  await settle();
+  mounted.update();
+  await settle();
+  mounted.update();
+  assert.deepEqual(counts, { okCh: 1, flakyCh: 1 }, 'initial batch queries both challenges');
+
+  // 5 minutes later: flakyCh retries (2nd failure), okCh is untouched.
+  t.mock.timers.tick(5 * 60 * 1000 + 1);
+  mounted.update();
+  await settle();
+  mounted.update();
+  assert.deepEqual(counts, { okCh: 1, flakyCh: 2 }, 'first 5m retry only retries failed challenge');
+
+  // Another 5 minutes later: flakyCh retries and succeeds!
+  t.mock.timers.tick(5 * 60 * 1000 + 1);
+  mounted.update();
+  await settle();
+  tree = mounted.update();
+  assert.deepEqual(counts, { okCh: 1, flakyCh: 3 }, 'second 5m retry recovers flakyCh');
+  assert.match(text(f.find(tree, (n) => n.props?.['data-challenge-id'] === 'flakyCh' && n.props?.className === 'pg-sf-row')), /65\s+\/\s+88/);
+
+  // Another 5 minutes later: retry schedule is cleared, no extra calls.
+  t.mock.timers.tick(5 * 60 * 1000 + 1);
+  mounted.update();
+  await settle();
+  assert.deepEqual(counts, { okCh: 1, flakyCh: 3 }, 'no spurious retry after all entries succeed');
+});
+
+test('[B05][R05][B06][B07] Starfield Share reactively updates curve & delta on refreshed higher score and propagates history completeness', async (t) => {
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  let drawnTexts = [];
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      activeElement: null,
+      documentElement: { lang: 'zh-CN', className: '', hasAttribute: () => false, getAttribute: () => null, style: {} },
+      body: { hasAttribute: () => false, getAttribute: () => null, appendChild() {}, removeChild() {} },
+      addEventListener() {},
+      removeEventListener() {},
+      createElement(tag) {
+        if (tag === 'canvas') {
+          const ctx = {
+            font: '12px sans-serif', fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt',
+            textAlign: 'left', textBaseline: 'top',
+            save() {}, restore() {}, translate() {}, setTransform() {}, scale() {}, clip() {}, setLineDash() {},
+            createRadialGradient() { return { addColorStop() {} }; },
+            createLinearGradient() { return { addColorStop() {} }; },
+            beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, bezierCurveTo() {}, quadraticCurveTo() {},
+            strokeRect() {}, fillRect() {}, fill() {}, stroke() {},
+            fillText(v) { drawnTexts.push(String(v)); },
+            measureText(v) { return { width: Array.from(String(v)).length * 8 }; },
+          };
+          return {
+            width: 0, height: 0, style: {},
+            getContext: (kind) => (kind === '2d' ? ctx : null),
+            toBlob: (cb, type) => cb(new Blob(['png'], { type: type || 'image/png' })),
+            toDataURL: () => 'data:image/png;base64,AAAA',
+          };
+        }
+        throw new Error(`Unexpected tag ${tag}`);
+      },
+    },
+  });
+  t.after(() => {
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc);
+    else delete globalThis.document;
+  });
+
+  // 1. B05 + R05: Opening Share from Starfield and receiving a refreshed higher score updates
+  // headline score, curve point, best marker, and improvement delta consistently.
+  {
+    const detailGate = deferred();
+    const attempts = [
+      { id: 201, challengeId: 'refresh-ch', challengeTitle: 'Refresh Bench', challengeTitleZh: '刷新提分赛题', baseUrl: railBase, score: 50, createdAt: '2026-12-20T08:00:00Z', updatedAt: '2026-12-20T08:00:00Z', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 50, scoreMax: 100 } },
+      { id: 202, challengeId: 'refresh-ch', challengeTitle: 'Refresh Bench', challengeTitleZh: '刷新提分赛题', baseUrl: railBase, score: 62, createdAt: '2026-12-22T08:00:00Z', updatedAt: '2026-12-22T08:00:00Z', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 62, scoreMax: 100 } },
+    ];
+    const f = await submitFixture(t, {
+      account: railAccount,
+      platformBase: railBase,
+      sessions: [],
+      query: async (input) => {
+        if (input.action === 'atlas_schedules') return { ok: true, memberships: {} };
+        if (input.action === 'my_attempts') return { ok: true, baseUrl: railBase, items: attempts, attemptEvidence: attempts };
+        if (input.action === 'challenge_leaderboard') return { ok: true, sota: { score: 95 } };
+        if (input.action === 'attempt') return detailGate.promise;
+        return { ok: true };
+      },
+    });
+    f.find(f.renderElement(f.page), (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+    const view = f.component(f.renderElement(f.page), 'StarfieldView');
+    const mounted = renderWithEffects(f, view, (node) => f.expand(f.renderElement(node, { workspaceTasks: [] }),
+      ['StarfieldQuickSearch', 'StarfieldInspectorRail', 'OfficialProgressChart'], 'starfield-b05'));
+    t.after(() => mounted.unmount());
+    mounted.update();
+    await settle();
+    mounted.update();
+    await settle();
+    let tree = mounted.update();
+
+    f.find(tree, (n) => n.props?.['data-challenge-id'] === 'refresh-ch' && n.props?.className === 'pg-star-group').props.onClick();
+    tree = mounted.update();
+    f.find(tree, (n) => n.props?.['data-action'] === 'share-challenge').props.onClick();
+    tree = mounted.update();
+
+    let modalEl = f.component(tree, 'ShareCardModal');
+    assert.ok(modalEl);
+    drawnTexts = [];
+    const beforeCanvas = modalEl.props.renderCanvas({ theme: 'dark' });
+    assert.equal(beforeCanvas.model.score, 62);
+    assert.deepEqual(beforeCanvas.model.scoreHistory.map((pt) => pt.score), [50, 62]);
+    assert.equal(beforeCanvas.model.improvement, 12);
+    const beforeKey = modalEl.props.renderKey;
+
+    // Resolve attempt detail with a higher refreshed score (88.5).
+    detailGate.resolve({
+      ...attempts[1],
+      score: 88.5,
+      updatedAt: '2026-12-23T08:00:00Z',
+      scoringState: { state: 'final', scoreIsFinal: true, displayScore: 88.5, scoreMax: 100 },
+    });
+    await settle();
+    tree = mounted.update();
+    modalEl = f.component(tree, 'ShareCardModal');
+    assert.notEqual(modalEl.props.renderKey, beforeKey, 'renderKey updates when refreshed score changes');
+    drawnTexts = [];
+    const afterCanvas = modalEl.props.renderCanvas({ theme: 'dark' });
+    assert.equal(afterCanvas.model.score, 88.5);
+    assert.deepEqual(afterCanvas.model.scoreHistory.map((pt) => [pt.id, pt.score, pt.best]), [
+      [201, 50, false],
+      [202, 88.5, true],
+    ]);
+    assert.equal(afterCanvas.model.improvement, 38.5);
+    const afterText = drawnTexts.join('\n');
+    assert.match(afterText, /88\.5/);
+    assert.match(afterText, /2 轮迭代 · \+38\.5/);
+    assert.doesNotMatch(afterText, /\b62\b/, 'stale score 62 does not linger on refreshed poster');
+  }
+
+  // 2. B06 / B07: Complete vs partial/paginated history propagates cleanly from Starfield to Share poster.
+  for (const [label, extraPayload, expectedZh, forbiddenZh] of [
+    ['complete', {}, /首轮验证出分/, /已加载最早得分/],
+    ['partial-flag', { partial: { reasons: ['history_incomplete'] } }, /已加载最早得分/, /首轮验证出分/],
+    ['next-cursor', { nextCursor: 'cursor-page-2' }, /已加载最早得分/, /首轮验证出分/],
+    ['has-more', { hasMore: true }, /已加载最早得分/, /首轮验证出分/],
+  ]) {
+    const single = {
+      id: 301,
+      challengeId: `comp-${label}`,
+      challengeTitle: 'Single Point Bench',
+      challengeTitleZh: '单点验分赛题',
+      baseUrl: railBase,
+      score: 71.5,
+      createdAt: '2026-12-25T08:00:00Z',
+      scoringState: { state: 'final', scoreIsFinal: true, displayScore: 71.5, scoreMax: 100 },
+    };
+    const f = await submitFixture(t, {
+      account: `acct-${label}`,
+      platformBase: railBase,
+      sessions: [],
+      query: async (input) => {
+        if (input.action === 'atlas_schedules') return { ok: true, memberships: {} };
+        if (input.action === 'my_attempts') {
+          return { ok: true, baseUrl: railBase, items: [single], attemptEvidence: [single], ...extraPayload };
+        }
+        if (input.action === 'challenge_leaderboard') return { ok: true, sota: { score: 90 } };
+        if (input.action === 'attempt') return single;
+        return { ok: true };
+      },
+    });
+    f.find(f.renderElement(f.page), (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+    const view = f.component(f.renderElement(f.page), 'StarfieldView');
+    const mounted = renderWithEffects(f, view, (node) => f.expand(f.renderElement(node, { workspaceTasks: [] }),
+      ['StarfieldQuickSearch', 'StarfieldInspectorRail', 'OfficialProgressChart'], `starfield-b06-${label}`));
+    t.after(() => mounted.unmount());
+    mounted.update();
+    await settle();
+    mounted.update();
+    await settle();
+    let tree = mounted.update();
+
+    f.find(tree, (n) => n.props?.['data-challenge-id'] === `comp-${label}` && n.props?.className === 'pg-star-group').props.onClick();
+    tree = mounted.update();
+    f.find(tree, (n) => n.props?.['data-action'] === 'share-challenge').props.onClick();
+    tree = mounted.update();
+
+    const modalEl = f.component(tree, 'ShareCardModal');
+    assert.ok(modalEl, `${label}: ShareCardModal opens`);
+    drawnTexts = [];
+    modalEl.props.renderCanvas({ theme: 'light' });
+    const joined = drawnTexts.join('\n');
+    assert.match(joined, expectedZh, `${label}: renders accurate history completeness copy`);
+    assert.doesNotMatch(joined, forbiddenZh, `${label}: avoids misleading copy`);
+  }
 });

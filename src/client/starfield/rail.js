@@ -221,7 +221,6 @@ export function StarfieldInspectorRail({
             onClick: () => {
               const namedSeries = series.filter((nb) => !nb.isOther);
               const competitionName = namedSeries.length ? namedSeries.map(nebulaName).filter(Boolean).join(' · ') : '';
-              const frontier = computeProgressFrontier(metrics.attempts, { sota: metrics.sota, scoreMax: metrics.scoreMax });
               onShareChallenge({
                 starKey: focusedStar.key,
                 challenge: ch,
@@ -236,7 +235,7 @@ export function StarfieldInspectorRail({
                 competitionName,
                 topScore: metrics.sota,
                 scoreMax: metrics.scoreMax,
-                scoreHistory: frontier.points,
+                submissionCount: metrics.submissionCount,
               });
             },
           }, msg('分享战绩', 'Share result')) : null)),

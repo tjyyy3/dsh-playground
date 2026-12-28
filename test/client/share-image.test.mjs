@@ -616,6 +616,7 @@ test('renderScorecardShareCanvas renders V3 NEW SOTA gold state, single-point SO
       },
       topScore: 74.10,
       scoreHistory: [{ id: 185214, score: 68.48, date: '12.28' }],
+      historyComplete: true,
     },
     { theme: 'light', dpr: 2, documentRef: dialEnv.documentRef, windowRef: dialEnv.windowRef },
   );
@@ -723,4 +724,132 @@ test('[B01] buildResultSummaryText strips embedded relative paths and secrets co
   }, 90);
   assert.match(summary, /Model \/ Harness: gpt-test · runner/);
   assert.doesNotMatch(summary, /\.\.\/|\.\/|private|secret|weights\.bin|run\.json|alice@|已隐藏|路径|邮箱/i);
+});
+
+test('[B05][R05] renderScorecardShareCanvas reconciles refreshed higher headline score into stale scoreHistory curve and delta', async (t) => {
+  const { scorecard } = await loadShareModules(t, 'zh');
+  const env = createMockCanvasEnv();
+
+  const refreshedAttempt = {
+    id: 185540,
+    challengeId: 'husihan-hsh-qi-0001-66e37f38',
+    challengeTitleZh: '为量子运算备齐原子',
+    createdAt: '2026-12-28T04:00:00Z',
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 84.5, scoreMax: 100 },
+  };
+  // Stale snapshot still holds the pre-refresh score (60.67) for #185540.
+  const staleScoreHistory = [
+    { id: 185501, label: 'R1', score: 56.5, date: '12.26' },
+    { id: 185540, label: 'R2', score: 60.67, date: '12.28' },
+  ];
+
+  const rendered = scorecard.renderScorecardShareCanvas(
+    {
+      attempt: refreshedAttempt,
+      topScore: 90,
+      scoreHistory: staleScoreHistory,
+      historyComplete: true,
+    },
+    { theme: 'dark', dpr: 2, documentRef: env.documentRef, windowRef: env.windowRef },
+  );
+
+  assert.equal(rendered.model.score, 84.5);
+  assert.deepEqual(rendered.model.scoreHistory.map((pt) => [pt.id, pt.score, pt.best]), [
+    [185501, 56.5, false],
+    [185540, 84.5, true],
+  ]);
+  assert.equal(rendered.model.improvement, 28);
+
+  const joined = rendered.canvas.ctx.texts.map((item) => item.text).join('\n');
+  assert.match(joined, /84\.5/);
+  assert.match(joined, /2 轮迭代 · \+28/);
+  assert.doesNotMatch(joined, /60\.67/, 'stale pre-refresh score must not remain on curve');
+});
+
+test('[B06][B07] share poster distinguishes complete, partial, and unknown history completeness in zh and en without false First verified claims', async (t) => {
+  const { scorecard, prefs } = await loadShareModules(t, 'zh');
+  const singleAttempt = {
+    id: 185214,
+    challengeId: 'reduce-t-count-while-preserving-the-exact-phase-fu-8598d4b7',
+    challengeTitle: 'Fault-Tolerant Gate Reduction',
+    challengeTitleZh: '减少容错量子计算的门开销',
+    createdAt: '2026-12-28T06:00:00Z',
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 68.48, scoreMax: 100 },
+  };
+  const multiHistory = [
+    { id: 185200, label: 'R1', score: 58.48, date: '12.26' },
+    { id: 185214, label: 'R2', score: 68.48, date: '12.28' },
+  ];
+
+  // 1. Unknown completeness (default when omitted) must NOT falsely claim "首轮验证出分" / "First verified score".
+  for (const [lang, expected, forbidden] of [
+    ['zh', /已验证得分/, /首轮验证出分/],
+    ['en', /Verified score/, /First verified score/],
+  ]) {
+    prefs.setPreference('language', lang);
+    const env = createMockCanvasEnv();
+    const out = scorecard.renderScorecardShareCanvas(
+      { attempt: singleAttempt, topScore: 74.1, scoreHistory: [{ id: 185214, score: 68.48, date: '12.28' }] },
+      { theme: 'light', dpr: 2, documentRef: env.documentRef, windowRef: env.windowRef },
+    );
+    const joined = out.canvas.ctx.texts.map((item) => item.text).join('\n');
+    assert.equal(out.model.historyComplete, false);
+    assert.equal(out.model.scoreHistoryPartial, true);
+    assert.match(joined, expected);
+    assert.doesNotMatch(joined, forbidden);
+    if (lang === 'en') assert.doesNotMatch(joined, /[\u4e00-\u9fff]/, 'English unknown-history poster has zero CJK leaks');
+  }
+
+  // 2. Explicit partial history (scoreHistoryPartial: true or historyComplete: false) uses accurate wording for single & multi-point.
+  for (const [lang, singleExpected, multiExpected, forbidden] of [
+    ['zh', /已加载最早得分/, /已加载 2 轮 · \+10/, /首轮验证出分/],
+    ['en', /Earliest loaded score/, /2 loaded · \+10/, /First verified score/],
+  ]) {
+    prefs.setPreference('language', lang);
+    const singleEnv = createMockCanvasEnv();
+    const singleModalProps = scorecard.buildScorecardShareModalProps({
+      attempt: singleAttempt,
+      topScore: 74.1,
+      scoreHistory: [{ id: 185214, score: 68.48, date: '12.28' }],
+      scoreHistoryPartial: true,
+    });
+    const singleOut = scorecard.renderScorecardShareCanvas(
+      { attempt: singleAttempt, topScore: 74.1, scoreHistory: [{ id: 185214, score: 68.48, date: '12.28' }], scoreHistoryPartial: true },
+      { theme: 'dark', dpr: 2, documentRef: singleEnv.documentRef, windowRef: singleEnv.windowRef },
+    );
+    const singleJoined = singleOut.canvas.ctx.texts.map((item) => item.text).join('\n');
+    assert.equal(typeof singleModalProps.renderCanvas, 'function');
+    assert.match(singleJoined, singleExpected);
+    assert.doesNotMatch(singleJoined, forbidden);
+    if (lang === 'en') assert.doesNotMatch(singleJoined, /[\u4e00-\u9fff]/, 'English partial single-point poster has zero CJK leaks');
+
+    const multiEnv = createMockCanvasEnv();
+    const multiOut = scorecard.renderScorecardShareCanvas(
+      { attempt: singleAttempt, topScore: 74.1, scoreHistory: multiHistory, historyComplete: false },
+      { theme: 'dark', dpr: 2, documentRef: multiEnv.documentRef, windowRef: multiEnv.windowRef },
+    );
+    const multiJoined = multiOut.canvas.ctx.texts.map((item) => item.text).join('\n');
+    assert.match(multiJoined, multiExpected);
+    assert.doesNotMatch(multiJoined, /\bR1\b/, 'partial multi-point curve must not fabricate R1 round label');
+    assert.match(multiJoined, /12\.26/, 'partial multi-point curve preserves date tick');
+    if (lang === 'en') assert.doesNotMatch(multiJoined, /[\u4e00-\u9fff]/, 'English partial multi-point poster has zero CJK leaks');
+  }
+
+  // 3. Explicit complete history (scoreHistoryPartial: false / historyComplete: true) retains "首轮验证出分" / "First verified score".
+  for (const [lang, expected] of [
+    ['zh', /首轮验证出分/],
+    ['en', /First verified score/],
+  ]) {
+    prefs.setPreference('language', lang);
+    const env = createMockCanvasEnv();
+    const out = scorecard.renderScorecardShareCanvas(
+      { attempt: singleAttempt, topScore: 74.1, scoreHistory: [{ id: 185214, score: 68.48, date: '12.28' }], scoreHistoryPartial: false },
+      { theme: 'light', dpr: 2, documentRef: env.documentRef, windowRef: env.windowRef },
+    );
+    const joined = out.canvas.ctx.texts.map((item) => item.text).join('\n');
+    assert.equal(out.model.historyComplete, true);
+    assert.equal(out.model.scoreHistoryPartial, false);
+    assert.match(joined, expected);
+    if (lang === 'en') assert.doesNotMatch(joined, /[\u4e00-\u9fff]/, 'English complete poster has zero CJK leaks');
+  }
 });

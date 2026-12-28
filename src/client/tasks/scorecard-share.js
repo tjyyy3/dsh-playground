@@ -3,6 +3,11 @@ import { cleanDetail } from '../../../lib/redaction.js';
 import { attemptScore, formatAttemptScore, parsePlatformTime } from '../../../lib/task/evidence.js';
 import { msg } from '../shared/preferences.js';
 import {
+  buildScoreHistoryFromAttempts,
+  formatBeijingShortDate,
+  resolveScoreHistoryCompleteness,
+} from '../shared/score-history.js';
+import {
   SHARE_FONT_MONO,
   SHARE_FONT_SANS,
   createHiDpiCanvas,
@@ -35,15 +40,6 @@ function formatBeijingDateDots(timestamp, fallbackNow = Date.now()) {
   const month = String(beijing.getUTCMonth() + 1).padStart(2, '0');
   const day = String(beijing.getUTCDate()).padStart(2, '0');
   return `${year}.${month}.${day}`;
-}
-
-function formatBeijingShortDate(timestamp) {
-  const parsed = parsePlatformTime(timestamp);
-  if (!Number.isFinite(parsed)) return '';
-  const beijing = new Date(parsed + 8 * 60 * 60 * 1000);
-  const month = String(beijing.getUTCMonth() + 1).padStart(2, '0');
-  const day = String(beijing.getUTCDate()).padStart(2, '0');
-  return `${month}.${day}`;
 }
 
 function formatJournalScore(value) {
@@ -118,79 +114,48 @@ export function buildResultSummaryText(attempt = {}, topScore) {
     challengeId ? `${msg('赛题链接：', 'Challenge link: ')}${publicChallengeUrl(webBase, challengeId)}` : null].filter(Boolean).join('\n');
 }
 
-/**
- * Derive chronological scored history points (oldest -> newest) for one challenge
- * from loaded submission history items, always including the current attempt when scored.
- */
-export function buildScoreHistoryFromAttempts(attempts = [], currentAttempt = null) {
-  const byId = new Map();
-  const anonymous = [];
-  const ingest = (item, priority = false) => {
-    if (!item || typeof item !== 'object') return;
-    if (currentAttempt?.challengeId && item.challengeId && String(item.challengeId) !== String(currentAttempt.challengeId)) return;
-    const { finalScore } = attemptScore(item);
-    if (!Number.isFinite(finalScore)) return;
-    const ts = parsePlatformTime(item.createdAt ?? item.updatedAt);
-    const point = {
-      id: item.id ?? null,
-      score: finalScore,
-      ts: Number.isFinite(ts) ? ts : null,
-      date: formatBeijingShortDate(item.createdAt ?? item.updatedAt),
-    };
-    if (point.id != null) {
-      if (priority || !byId.has(point.id)) byId.set(point.id, point);
-    } else {
-      anonymous.push(point);
-    }
-  };
-  for (const item of Array.isArray(attempts) ? attempts : []) ingest(item, false);
-  if (currentAttempt) ingest(currentAttempt, true);
+export { buildScoreHistoryFromAttempts };
 
-  const combined = [...byId.values(), ...anonymous];
-  combined.sort((a, b) => {
-    if (a.ts != null && b.ts != null && a.ts !== b.ts) return a.ts - b.ts;
-    if (Number.isFinite(a.id) && Number.isFinite(b.id) && a.id !== b.id) return a.id - b.id;
-    return 0;
-  });
-  return combined.map((pt, idx) => ({
-    id: pt.id,
-    n: idx + 1,
-    label: `R${idx + 1}`,
-    score: pt.score,
-    date: pt.date,
-  }));
-}
-
-function normalizeHistoryPoints(rawHistory, currentAttempt, currentScore) {
+function normalizeHistoryPoints(rawHistory, currentAttempt, currentScore, { partial = false } = {}) {
   const raw = Array.isArray(rawHistory) ? rawHistory : [];
   const points = [];
-  const seenIds = new Set();
+  const indexById = new Map();
+  const currentIdKey = currentAttempt?.id != null ? String(currentAttempt.id) : null;
 
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
-    const numericScore = Number.isFinite(item.score)
-      ? item.score
-      : attemptScore(item).finalScore;
+    const idKey = item.id != null ? String(item.id) : null;
+    const isCurrent = Boolean(idKey != null && currentIdKey != null && idKey === currentIdKey);
+    const numericScore = isCurrent && Number.isFinite(currentScore)
+      ? currentScore
+      : (Number.isFinite(item.score) ? item.score : attemptScore(item).finalScore);
     if (!Number.isFinite(numericScore)) continue;
-    if (item.id != null) {
-      if (seenIds.has(item.id)) continue;
-      seenIds.add(item.id);
-    }
     const rawDate = typeof item.date === 'string' && item.date.trim()
-      ? item.date.trim().replace(/-/g, '.')
-      : formatBeijingShortDate(item.createdAt ?? item.updatedAt);
-    points.push({
+      ? item.date.trim().replace(/[-/]/g, '.')
+      : formatBeijingShortDate(item.createdAt ?? item.updatedAt ?? (isCurrent ? (currentAttempt?.createdAt ?? currentAttempt?.updatedAt) : undefined));
+    const entry = {
       id: item.id ?? null,
       score: numericScore,
       date: sanitizeShareText(rawDate, { maxChars: 12 }),
       rawLabel: typeof item.label === 'string' ? sanitizeShareText(item.label, { maxChars: 10 }) : '',
       ts: parsePlatformTime(item.createdAt ?? item.updatedAt),
-    });
+    };
+    if (idKey != null) {
+      if (indexById.has(idKey)) {
+        if (isCurrent && Number.isFinite(currentScore)) {
+          const idx = indexById.get(idKey);
+          points[idx] = { ...points[idx], score: currentScore, date: entry.date || points[idx].date };
+        }
+        continue;
+      }
+      indexById.set(idKey, points.length);
+    }
+    points.push(entry);
   }
 
   // Ensure current attempt is represented if scored and not yet in the list.
-  if (Number.isFinite(currentScore) && (currentAttempt?.id == null || !seenIds.has(currentAttempt.id))) {
-    if (!points.length || currentAttempt?.id != null) {
+  if (Number.isFinite(currentScore) && (currentIdKey == null || !indexById.has(currentIdKey))) {
+    if (!points.length || currentIdKey != null) {
       points.push({
         id: currentAttempt?.id ?? null,
         score: currentScore,
@@ -211,10 +176,17 @@ function normalizeHistoryPoints(rawHistory, currentAttempt, currentScore) {
     : null;
 
   // Assign round labels before thinning so labels match real iteration order.
-  const labeled = points.map((pt, idx) => ({
-    ...pt,
-    label: pt.rawLabel || `R${idx + 1}`,
-  }));
+  // When history is partial/truncated, avoid fabricating false R1..Rn round indices.
+  const labeled = points.map((pt, idx) => {
+    let label;
+    if (partial) {
+      const explicitLabel = pt.rawLabel && !/^R\d+$/i.test(pt.rawLabel) ? pt.rawLabel : '';
+      label = explicitLabel || (pt.date ? '' : (pt.id != null ? `#${pt.id}` : ''));
+    } else {
+      label = pt.rawLabel || `R${idx + 1}`;
+    }
+    return { ...pt, label };
+  });
 
   // Thin long histories (> 8 rounds) while always keeping first, best, and latest points.
   let display = labeled;
@@ -251,7 +223,16 @@ function normalizeHistoryPoints(rawHistory, currentAttempt, currentScore) {
   return { points: finalPoints, totalRounds, improvement };
 }
 
-export function buildScorecardShareModel({ attempt = {}, topScore, competitionName, liveMemberships, scoreHistory = [], now } = {}) {
+export function buildScorecardShareModel({
+  attempt = {},
+  topScore,
+  competitionName,
+  liveMemberships,
+  scoreHistory = [],
+  scoreHistoryPartial,
+  historyComplete,
+  now,
+} = {}) {
   const { finalScore, referenceScore, scoreIsFinal, scoring } = attemptScore(attempt);
   const score = Number.isFinite(finalScore) ? finalScore : referenceScore;
   const isFinal = Number.isFinite(finalScore) || scoreIsFinal;
@@ -314,7 +295,15 @@ export function buildScorecardShareModel({ attempt = {}, topScore, competitionNa
     };
   }
 
-  const { points: historyPoints, totalRounds, improvement } = normalizeHistoryPoints(scoreHistory, attempt, score);
+  const historyCompleteness = resolveScoreHistoryCompleteness({ scoreHistoryPartial, historyComplete });
+  const isHistoryPartial = historyCompleteness === 'partial';
+  const isHistoryComplete = historyCompleteness === 'complete';
+  const { points: historyPoints, totalRounds, improvement } = normalizeHistoryPoints(
+    scoreHistory,
+    attempt,
+    score,
+    { partial: isHistoryPartial },
+  );
   const deltaText = improvement ? formatSignedDelta(improvement) : '';
 
   const rows = [];
@@ -361,13 +350,34 @@ export function buildScorecardShareModel({ attempt = {}, topScore, competitionNa
     });
   }
 
+  let trajectoryValue;
+  if (totalRounds > 1) {
+    if (isHistoryPartial) {
+      trajectoryValue = deltaText
+        ? msg(`已加载 ${totalRounds} 轮 · ${deltaText}`, `${totalRounds} loaded · ${deltaText}`)
+        : msg(`已加载 ${totalRounds} 轮`, `${totalRounds} loaded`);
+    } else {
+      trajectoryValue = deltaText
+        ? msg(`${totalRounds} 轮迭代 · ${deltaText}`, `${totalRounds} rounds · ${deltaText}`)
+        : msg(`${totalRounds} 轮迭代`, `${totalRounds} rounds`);
+    }
+  } else if (isFinal) {
+    if (isHistoryComplete) {
+      trajectoryValue = msg('首轮验证出分', 'First verified score');
+    } else if (isHistoryPartial) {
+      trajectoryValue = msg('已加载最早得分', 'Earliest loaded score');
+    } else {
+      trajectoryValue = msg('已验证得分', 'Verified score');
+    }
+  } else {
+    trajectoryValue = isHistoryPartial
+      ? msg('已加载评测记录', 'Loaded evaluation record')
+      : msg('评测记录', 'Evaluation record');
+  }
+
   rows.push({
     label: msg('冲榜历程', 'Trajectory'),
-    value: totalRounds > 1
-      ? (deltaText
-        ? msg(`${totalRounds} 轮迭代 · ${deltaText}`, `${totalRounds} rounds · ${deltaText}`)
-        : msg(`${totalRounds} 轮迭代`, `${totalRounds} rounds`))
-      : (isFinal ? msg('首轮验证出分', 'First verified score') : msg('评测记录', 'Evaluation record')),
+    value: trajectoryValue,
     tone: 'ink',
   });
 
@@ -397,6 +407,8 @@ export function buildScorecardShareModel({ attempt = {}, topScore, competitionNa
     achievementBadge,
     rows,
     scoreHistory: historyPoints,
+    scoreHistoryPartial: !isHistoryComplete,
+    historyComplete: isHistoryComplete,
     totalRounds,
     improvement,
     visualMode,
@@ -530,8 +542,8 @@ function drawClimbChart(ctx, x, y, w, h, palette, model) {
       ctx.textBaseline = 'top';
       ctx.fillStyle = palette.inkFaint;
       ctx.font = `500 10.5px ${SHARE_FONT_MONO}`;
-      const tickLabel = p.date ? `${p.label} · ${p.date}` : p.label;
-      ctx.fillText(tickLabel, p.px, y + h - 2);
+      const tickLabel = p.label && p.date ? `${p.label} · ${p.date}` : (p.date || p.label);
+      if (tickLabel) ctx.fillText(tickLabel, p.px, y + h - 2);
     }
   });
   ctx.restore();
@@ -818,6 +830,8 @@ export function buildScorecardShareModalProps({
   competitionName,
   liveMemberships,
   scoreHistory,
+  scoreHistoryPartial,
+  historyComplete,
   subtitle,
   loading = false,
   renderKey,
@@ -837,6 +851,8 @@ export function buildScorecardShareModalProps({
       competitionName,
       liveMemberships,
       scoreHistory,
+      ...(scoreHistoryPartial !== undefined ? { scoreHistoryPartial } : {}),
+      ...(historyComplete !== undefined ? { historyComplete } : {}),
     }, { theme }),
   };
 }

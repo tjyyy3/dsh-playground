@@ -10,9 +10,12 @@ import {
   findAll,
   homeSectionReply,
   localizedFixture,
+  railBase,
   releaseReply,
+  renderWithEffects,
   settle,
   starfieldFixture,
+  submitFixture,
   text,
   withReceipt,
 } from './harness.mjs';
@@ -1168,4 +1171,111 @@ test('Starfield ShareCardModal renders cleanly in English with zero CJK leaks', 
   for (const phrase of ['Share result', 'Light', 'Dark', 'Copy image', 'Download PNG', 'Copy text summary', 'Redacted automatically']) {
     assert.ok(copy.includes(phrase), `missing ShareCardModal English phrase: ${phrase}`);
   }
+
+  // Verify rendered poster canvas strings for both complete and partial history in English have zero CJK leaks.
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  let drawnTexts = [];
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      documentElement: { lang: 'en-US', className: '', hasAttribute: () => false, getAttribute: () => null, style: {} },
+      body: { hasAttribute: () => false, getAttribute: () => null, appendChild() {}, removeChild() {} },
+      createElement(tag) {
+        if (tag === 'canvas') {
+          const ctx = {
+            font: '12px sans-serif', fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt',
+            textAlign: 'left', textBaseline: 'top',
+            save() {}, restore() {}, translate() {}, setTransform() {}, scale() {}, clip() {}, setLineDash() {},
+            createRadialGradient() { return { addColorStop() {} }; },
+            createLinearGradient() { return { addColorStop() {} }; },
+            beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, bezierCurveTo() {}, quadraticCurveTo() {},
+            strokeRect() {}, fillRect() {}, fill() {}, stroke() {},
+            fillText(v) { drawnTexts.push(String(v)); },
+            measureText(v) { return { width: Array.from(String(v)).length * 8 }; },
+          };
+          return {
+            width: 0, height: 0, style: {},
+            getContext: (kind) => (kind === '2d' ? ctx : null),
+            toBlob: (cb, type) => cb(new Blob(['png'], { type: type || 'image/png' })),
+            toDataURL: () => 'data:image/png;base64,AAAA',
+          };
+        }
+        throw new Error(`Unexpected tag ${tag}`);
+      },
+    },
+  });
+  t.after(() => {
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc);
+    else delete globalThis.document;
+  });
+
+  drawnTexts = [];
+  modalEl.props.renderCanvas({ theme: 'dark' });
+  const completeCanvasCopy = drawnTexts.join('\n');
+  assert.match(completeCanvasCopy, /First verified score/);
+  assert.doesNotMatch(completeCanvasCopy, CJK_LEAK_RE, 'complete English Starfield poster has zero CJK leaks');
+
+  const partialAttempt = {
+    id: 78,
+    challengeId: 'lit-partial',
+    challengeTitle: 'Spectra Partial',
+    challengeTitleZh: '光谱分页',
+    baseUrl: railBase,
+    score: 88,
+    createdAt: '2026-12-25T00:00:00Z',
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 88, scoreMax: 100 },
+  };
+  const partialFixture = await submitFixture(t, {
+    account: 'acct-i18n-partial',
+    platformBase: railBase,
+    browser: englishBrowser('en'),
+    sessions: [],
+    query: async (input) => {
+      if (input.action === 'atlas_schedules') {
+        return {
+          ok: true,
+          memberships: {
+            'bohr-product': { periods: [{ slug: '2026-12', labelZh: '2026-12期', challengeIds: ['lit-partial'] }] },
+          },
+        };
+      }
+      if (input.action === 'my_attempts') {
+        return {
+          ok: true,
+          baseUrl: railBase,
+          items: [partialAttempt],
+          attemptEvidence: [partialAttempt],
+          nextCursor: 'page-2',
+        };
+      }
+      if (input.action === 'challenge_leaderboard') return { ok: true, sota: { score: 95 } };
+      if (input.action === 'attempt') return partialAttempt;
+      return { ok: true };
+    },
+  });
+  partialFixture.find(partialFixture.renderElement(partialFixture.page), (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+  const partialView = partialFixture.component(partialFixture.renderElement(partialFixture.page), 'StarfieldView');
+  const partialMounted = renderWithEffects(partialFixture, partialView, (node) => partialFixture.expand(
+    partialFixture.renderElement(node, { workspaceTasks: [] }),
+    ['StarfieldQuickSearch', 'StarfieldInspectorRail', 'OfficialProgressChart'],
+    'i18n-partial-starfield',
+  ));
+  t.after(() => partialMounted.unmount());
+  partialMounted.update();
+  await settle();
+  partialMounted.update();
+  await settle();
+  let pTree = partialMounted.update();
+  partialFixture.find(pTree, (n) => n.props?.['data-challenge-id'] === 'lit-partial' && n.props?.className === 'pg-star-group').props.onClick();
+  pTree = partialMounted.update();
+  partialFixture.find(pTree, (n) => n.props?.['data-action'] === 'share-challenge').props.onClick();
+  pTree = partialMounted.update();
+  const partialModalEl = partialFixture.component(pTree, 'ShareCardModal');
+  assert.ok(partialModalEl);
+  drawnTexts = [];
+  partialModalEl.props.renderCanvas({ theme: 'dark' });
+  const partialCanvasCopy = drawnTexts.join('\n');
+  assert.match(partialCanvasCopy, /Earliest loaded score/);
+  assert.doesNotMatch(partialCanvasCopy, /First verified score/);
+  assert.doesNotMatch(partialCanvasCopy, CJK_LEAK_RE, 'partial English Starfield poster has zero CJK leaks');
 });
