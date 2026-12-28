@@ -1,4 +1,3 @@
-import * as React from 'react';
 import { h } from '../shared/react.js';
 import { msg } from '../shared/preferences.js';
 import { compactScore, ScoreChart } from '../shared/score-chart.js';
@@ -73,9 +72,11 @@ function buildLaneCards(lane, { partial, sota, onSelect }) {
     const signed = `${gain >= 0 ? '+' : ''}${compactScore(gain, 2)}`;
     cards.push({
       key: 'gain',
-      label: msg('较首次提升', 'Gain since first'),
+      label: partial ? msg('较最早可见提升', 'Gain since earliest shown') : msg('较首次提升', 'Gain since first'),
       value: h('span', null, h('strong', { className: gain > 0 ? 'pg-trail-gain' : undefined }, signed)),
-      sub: msg(`首次 ${compactScore(first.score)} · #${first.id} ↗`, `First ${compactScore(first.score)} · #${first.id} ↗`),
+      sub: partial
+        ? msg(`最早 ${compactScore(first.score)} · #${first.id} ↗`, `Earliest ${compactScore(first.score)} · #${first.id} ↗`)
+        : msg(`首次 ${compactScore(first.score)} · #${first.id} ↗`, `First ${compactScore(first.score)} · #${first.id} ↗`),
       subClass: 'pg-trail-id',
       title: formatAttemptScore(first.score, scoreMax),
       onClick: () => onSelect(first.row),
@@ -83,7 +84,7 @@ function buildLaneCards(lane, { partial, sota, onSelect }) {
   } else {
     cards.push({
       key: 'count',
-      label: msg('有效评分', 'Scored attempts'),
+      label: msg('有效评分', 'Scored submissions'),
       value: h('span', null, h('strong', null, points.length), h('small', null, ' ', msg('次', 'scored'))),
       sub: `#${best.id}`,
       subClass: 'pg-trail-meta',
