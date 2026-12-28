@@ -186,6 +186,7 @@ async function readHomeAndCatalogProgress(t, { participation = false } = {}) {
     query: async (input) => {
       queries.push(input);
       if (input.action === 'home_cache' || input.action === 'home_section') return homeSectionReply(homeReply, input);
+      if (input.action === 'diagnostics') return { ok: true };
       if (input.action === 'catalog') return { ok: true, webBase, challenges: { items: [challenge] } };
       if (input.action === 'challenge') return { ...challengeDetail(), id: challenge.id };
       if (input.action === 'my_attempts') return { ok: true, items: [{ id: 101, challengeId: challenge.id, authorId: account }] };
@@ -285,7 +286,7 @@ test('[home] displays all home blocks and opens the existing challenge details d
   assert.equal(drawer.props.challenge.id, 'fixture-maps');
 });
 
-test('[home] keeps entry points and all five readiness steps available when all public sources fail', async (t) => {
+test('[home] keeps entry points and all six unified readiness steps available when all public sources fail', async (t) => {
   const page = await homeFixture(t, Error('offline'));
   const tree = await page.mount();
   assert.match(text(tree), /浏览赛题.*创建主控.*我的工作.*准备就绪检查/);
@@ -296,7 +297,7 @@ test('[home] keeps entry points and all five readiness steps available when all 
   assert.equal(findAll(tree, (node) => node.type === 'button' && text(node) === '重试').length, 0);
   assert.ok(overviewRefresh(page));
   const readiness = page.f.find(tree, (node) => node.props?.className === 'pg-home-readiness');
-  assert.equal(findAll(readiness, (node) => node.type === 'li').length, 5);
+  assert.equal(findAll(readiness, (node) => node.type === 'li').length, 6);
   buttonLabeled(page.f, tree, '创建主控').props.onClick();
   assert.ok(page.f.find(page.render(), (node) => node.props?.role === 'tab' && text(node) === '主控').props['aria-selected']);
 });
@@ -566,15 +567,15 @@ test('[home] refreshes all public sections at five minutes and stops when home i
   } });
   await page.mount();
   t.mock.timers.tick(299999);
-  assert.deepEqual(reads, ['home_cache', ...homeSections]);
+  assert.deepEqual(reads, ['home_cache', ...homeSections, 'diagnostics']);
   t.mock.timers.tick(1);
   await settle();
-  assert.deepEqual(reads, ['home_cache', ...homeSections, ...homeSections]);
+  assert.deepEqual(reads, ['home_cache', ...homeSections, 'diagnostics', ...homeSections]);
   page.home().props.actions.browse();
   page.commit();
   assert.equal(page.home(), undefined);
   t.mock.timers.tick(300000);
-  assert.deepEqual(reads, ['home_cache', ...homeSections, ...homeSections]);
+  assert.deepEqual(reads, ['home_cache', ...homeSections, 'diagnostics', ...homeSections]);
 });
 
 test('[home-progressive] a refresh supersedes a pending section without letting its old result replace the newer one', async (t) => {
@@ -669,8 +670,8 @@ test('signed-out Home and its challenge details use only public reads without op
   const page = await homeFixture(t, undefined, { query: async (input) => {
     reads.push(input.action);
     if (input.action === 'challenge') return challengeDetail({ id: 'fixture-maps' });
-    assert.ok(['home_cache', 'home_section'].includes(input.action));
-    return homeSectionReply(homeReply, input);
+    assert.ok(['home_cache', 'home_section', 'diagnostics'].includes(input.action));
+    return input.action === 'diagnostics' ? { ok: true } : homeSectionReply(homeReply, input);
   } });
   const auth = page.f.find(page.render(), (node) => node.type?.name === 'AuthStatusPanel');
   auth.props.onStatusChange('unauthenticated');
@@ -877,4 +878,316 @@ test('[home-heatmap] HomePanel preserves original layout and renders GitHub heat
   assert.match(text(tree), /已点亮赛题 1.*累计提交 2/);
   assert.match(text(heatmapTree), /少.*多/);
   assert.match(text(tree), /出题工坊/);
+});
+
+test('[G1] Home removes top health banner and unifies environment checks inside My work for both uninitialized and initialized states', async (t) => {
+  const storage = new Map();
+  let copied;
+  const queries = [];
+  t.mock.getter(globalThis, 'navigator', () => ({ platform: 'Linux x86_64', clipboard: { writeText: async (value) => { copied = value; } } }));
+  const page = await homeFixture(t, undefined, {
+    controllerSelection: { view: 'home', workspaceId: 'ws' },
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Lab' }] }),
+    inspectController: async () => ({ kind: 'absent', codex: 'unavailable', delegation: 'unavailable' }),
+    query: async (input) => {
+      queries.push(input.action);
+      if (input.action === 'diagnostics') {
+        return {
+          ok: true,
+          hostVersion: '0.2.1-rc.5',
+          hostCompatible: true,
+          hostMinimum: '>=0.2.1-rc.5',
+          cliVersion: 'not_found',
+          cliStatus: 'not_found',
+          auth: { authenticated: false, reason: 'no_token' },
+        };
+      }
+      return homeSectionReply(homeReply, input);
+    },
+  });
+  globalThis.window.localStorage = {
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: (key) => storage.delete(key),
+  };
+
+  // 1. Uninitialized Home: zero top-level health banner above hero; unified 6-step checklist + 一键体检 live inside My work.
+  const uninitTree = page.renderHome({
+    workspace: { workspaceId: 'ws', title: 'Lab' },
+    inspection: { kind: 'absent', codex: 'unavailable' },
+    cliResult: { status: 'not_found' },
+    authStatus: 'unauthenticated',
+  });
+  const topChildren = uninitTree.props.children.flat(Infinity).filter((node) => node && node.type !== 'style');
+  assert.equal(topChildren[0].props.className, 'pg-home-top', 'hero + My work stay at the very top with no banner above them');
+  assert.equal(page.f.find(uninitTree, (node) => node.type?.name === 'HomeHealthStrip' || node.props?.className === 'pg-health-strip'), undefined);
+
+  const workCard = page.f.find(uninitTree, (node) => node.props?.className === 'pg-home-work');
+  assert.ok(buttonLabeled(page.f, workCard, '一键体检'), 'uninitialized My work header exposes compact 一键体检 button');
+  const readiness = page.f.find(workCard, (node) => node.props?.className === 'pg-home-readiness');
+  const readinessRows = findAll(readiness, (node) => node.type === 'li');
+  assert.deepEqual(
+    readinessRows.map((node) => node.props['data-check']),
+    ['host', 'workspace', 'controller', 'cli', 'account', 'subagent'],
+    'required steps (host, workspace, controller) precede optional steps with Codex/subagent at the bottom',
+  );
+  assert.deepEqual(
+    readinessRows.map((node) => Boolean(node.props['data-optional'])),
+    [false, false, false, true, true, true],
+  );
+  assert.deepEqual(
+    readinessRows.slice(0, 3).map((node) => text(page.f.find(node, (child) => child.props?.className === 'pg-home-step'))),
+    ['01', '✓', '03'],
+  );
+
+  // Inline 1-click copy install command works inside readiness and never suggests @paper2arm/playground-cli.
+  await buttonLabeled(page.f, workCard, '复制安装命令').props.onClick();
+  assert.equal(copied, 'curl -fsSL https://play.bohrium.com/install.sh | bash');
+
+  // Clicking 用 API 令牌登录 opens Settings -> Account.
+  buttonLabeled(page.f, workCard, '用 API 令牌登录').props.onClick();
+  assert.equal(page.f.find(page.render(), (node) => node.type?.name === 'SettingsPage').props.active, true);
+  page.f.find(page.render(), (node) => node.props?.role === 'tab' && text(node) === '首页').props.onClick();
+
+  // Blocking invalid token highlights account row in readiness with 1-click 前往账号设置.
+  const uninitBlocking = page.renderHome({
+    workspace: { workspaceId: 'ws', title: 'Lab' },
+    inspection: { kind: 'absent', codex: 'registered' },
+    cliResult: { status: 'runnable', version: '0.1.48' },
+    authStatus: 'unauthenticated',
+    authReason: 'rejected',
+  });
+  const accountRow = page.f.find(uninitBlocking, (node) => node.props?.['data-check'] === 'account');
+  assert.equal(accountRow.props['data-status'], 'fail');
+  assert.ok(buttonLabeled(page.f, accountRow, '前往账号设置'));
+
+  // 2. Initialized Home (controllerId present): compact inline MyWorkHealth inside My work card.
+  const renderWorkHealth = (overrides = {}) => {
+    const homeTree = page.renderHome({ controllerId: 'ctrl-1', ...overrides });
+    const card = page.f.find(homeTree, (node) => node.props?.className === 'pg-home-work');
+    const healthEl = page.f.find(card, (node) => node.type?.name === 'MyWorkHealth');
+    assert.ok(healthEl, 'initialized My work renders compact inline MyWorkHealth');
+    return page.f.expand(page.f.render(healthEl.type, healthEl.props), ['EnvironmentHealthList']);
+  };
+
+  // 2a. Optional-only state: compact 1-line summary with Dismiss + expand inline.
+  const optionalHealth = renderWorkHealth({
+    workspace: { workspaceId: 'ws', title: 'Lab' },
+    inspection: { kind: 'existing', codex: 'unavailable' },
+    cliResult: { status: 'not_found' },
+    authStatus: 'unauthenticated',
+  });
+  assert.equal(optionalHealth.props['data-tone'], 'optional');
+  assert.equal(optionalHealth.props['data-expanded'], 'false');
+  assert.ok(buttonLabeled(page.f, optionalHealth, '暂不处理'), 'optional-only state shows Dismiss button');
+
+  buttonLabeled(page.f, optionalHealth, '暂不处理').props.onClick();
+  assert.equal(storage.get('dsh-playground.health-check-dismissed.v1'), '1');
+  const dismissedHealth = renderWorkHealth({
+    workspace: { workspaceId: 'ws', title: 'Lab' },
+    inspection: { kind: 'existing', codex: 'unavailable' },
+    cliResult: { status: 'not_found' },
+    authStatus: 'unauthenticated',
+  });
+  assert.equal(dismissedHealth.props['data-dismissed'], 'true');
+  assert.equal(buttonLabeled(page.f, dismissedHealth, '暂不处理'), undefined);
+
+  // 2b. Blocking error (invalid token): high-contrast alert row inside My work with inline 1-click repair button, never dismissible.
+  const blockingHealth = renderWorkHealth({
+    workspace: { workspaceId: 'ws', title: 'Lab' },
+    inspection: { kind: 'existing', codex: 'registered' },
+    cliResult: { status: 'runnable', version: '0.1.48' },
+    authStatus: 'unauthenticated',
+    authReason: 'rejected',
+  });
+  assert.equal(blockingHealth.props['data-tone'], 'fail');
+  assert.equal(blockingHealth.props['data-blocking'], 'true');
+  assert.equal(buttonLabeled(page.f, blockingHealth, '暂不处理'), undefined, 'blocking errors cannot be dismissed');
+  assert.ok(buttonLabeled(page.f, blockingHealth, '前往账号设置'), 'blocking alert row offers inline 1-click repair');
+
+  // 2c. All 4 pass: compact green single-line pill 环境就绪 · 4/4 with expand + re-check.
+  const readyProps = {
+    workspace: { workspaceId: 'ws', title: 'Lab' },
+    inspection: { kind: 'existing', codex: 'registered' },
+    cliResult: { status: 'runnable', version: '0.1.48' },
+    authStatus: 'authenticated',
+    credentialDrift: { status: 'aligned' },
+    diagnosticsResult: { hostVersion: '0.2.1-rc.5', hostCompatible: true, hostMinimum: '>=0.2.1-rc.5', cliVersion: '0.1.48', cliStatus: 'runnable', hasDrift: true, credentialDrift: { status: 'aligned' } },
+  };
+  const readyHealth = renderWorkHealth(readyProps);
+  assert.equal(readyHealth.props['data-tone'], 'pass');
+  assert.equal(readyHealth.props['data-expanded'], 'false');
+  assert.match(text(readyHealth), /环境就绪 · 4\/4/);
+  buttonLabeled(page.f, readyHealth, '展开详情').props.onClick();
+  const expandedReady = renderWorkHealth(readyProps);
+  assert.equal(expandedReady.props['data-expanded'], 'true');
+  assert.equal(findAll(expandedReady, (node) => node.props?.className === 'pg-health-item').length, 4);
+
+  // 2d. Unverified host (hostCompatible: null, even with an old version) MUST NOT produce 4/4 ready.
+  const unverifiedHost = renderWorkHealth({
+    ...readyProps,
+    diagnosticsResult: { hostVersion: '0.1.9', hostCompatible: null, hostMinimum: '>=0.2.1-rc.5', cliVersion: '0.1.48', cliStatus: 'runnable', hasDrift: true, credentialDrift: { status: 'aligned' } },
+  });
+  assert.notEqual(unverifiedHost.props['data-tone'], 'pass');
+  assert.doesNotMatch(text(unverifiedHost), /环境就绪 · 4\/4/);
+  assert.match(text(unverifiedHost), /环境体检 · 3\/4/);
+
+  // 3. Clicking 一键体检 in uninitialized My work queries diagnostics on demand and updates host row to pass.
+  await buttonLabeled(page.f, page.renderHome({
+    workspace: { workspaceId: 'ws', title: 'Lab' },
+    inspection: { kind: 'absent', codex: 'unavailable' },
+    authStatus: 'unauthenticated',
+  }), '一键体检').props.onClick();
+  assert.ok(queries.includes('diagnostics'));
+  const checkedTree = page.renderHome({
+    workspace: { workspaceId: 'ws', title: 'Lab' },
+    inspection: { kind: 'absent', codex: 'unavailable' },
+    authStatus: 'unauthenticated',
+  });
+  assert.equal(page.f.find(checkedTree, (node) => node.props?.['data-check'] === 'host').props['data-status'], 'pass');
+  assert.match(text(checkedTree), /0\.2\.1-rc\.5/);
+});
+
+test('[G1] MyWorkHealth separates non-blocking account_mismatch advisory, preserves dismiss across inspect/collapse, and tolerates SecurityError localStorage', async (t) => {
+  const storage = new Map();
+  const page = await homeFixture(t, undefined, {
+    controllerSelection: { view: 'home', workspaceId: 'ws' },
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Lab' }] }),
+  });
+  globalThis.window.localStorage = {
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: (key) => storage.delete(key),
+  };
+
+  const renderWorkHealth = (overrides = {}) => {
+    const homeTree = page.renderHome({ controllerId: 'ctrl-1', ...overrides });
+    const healthEl = page.f.find(homeTree, (node) => node.type?.name === 'MyWorkHealth');
+    return page.f.expand(page.f.render(healthEl.type, healthEl.props), ['EnvironmentHealthList']);
+  };
+
+  const mismatchProps = {
+    workspace: { workspaceId: 'ws', title: 'Lab' },
+    inspection: { kind: 'existing', codex: 'registered' },
+    cliResult: { status: 'runnable', version: '0.1.48' },
+    authStatus: 'authenticated',
+    credentialDrift: { status: 'account_mismatch' },
+    diagnosticsResult: { hostVersion: '0.2.2-rc.5', hostCompatible: true, hostMinimum: '>=0.2.1-rc.5', cliVersion: '0.1.48', cliStatus: 'runnable', hasDrift: true, credentialDrift: { status: 'account_mismatch' } },
+  };
+
+  // Non-blocking account_mismatch keeps warning tone and stays dismissible on Home.
+  const mismatchTree = renderWorkHealth(mismatchProps);
+  assert.equal(mismatchTree.props['data-tone'], 'warn');
+  assert.equal(mismatchTree.props['data-blocking'], 'false');
+  const dismissBtn = buttonLabeled(page.f, mismatchTree, '暂不处理');
+  assert.ok(dismissBtn, 'non-blocking account_mismatch stays dismissible inside My work');
+
+  // Dismiss persists to localStorage and switches to quiet dismissed state.
+  dismissBtn.props.onClick();
+  assert.equal(storage.get('dsh-playground.health-check-dismissed.v1'), '1');
+  const dismissed = renderWorkHealth(mismatchProps);
+  assert.equal(dismissed.props['data-dismissed'], 'true');
+  assert.equal(dismissed.props['data-expanded'], 'false');
+
+  // Expanding to inspect details shows 前往账号设置 and collapsing again preserves the persisted Dismiss preference!
+  buttonLabeled(page.f, dismissed, '展开详情').props.onClick();
+  assert.equal(storage.get('dsh-playground.health-check-dismissed.v1'), '1', 'expanding details must not erase persisted dismissal');
+  const inspected = renderWorkHealth(mismatchProps);
+  assert.equal(inspected.props['data-expanded'], 'true');
+  assert.ok(buttonLabeled(page.f, inspected, '前往账号设置'), 'account_mismatch keeps repair link when expanded');
+  buttonLabeled(page.f, inspected, '收起').props.onClick();
+  assert.equal(storage.get('dsh-playground.health-check-dismissed.v1'), '1', 'collapsing after inspect preserves persisted dismissal');
+  assert.equal(renderWorkHealth(mismatchProps).props['data-expanded'], 'false');
+
+  // Operationally blocking cli_token_invalid surfaces high-contrast blocking row with inline repair and cannot be dismissed.
+  const cliInvalidTree = renderWorkHealth({
+    ...mismatchProps,
+    credentialDrift: { status: 'cli_token_invalid' },
+    diagnosticsResult: { ...mismatchProps.diagnosticsResult, credentialDrift: { status: 'cli_token_invalid' } },
+  });
+  assert.equal(cliInvalidTree.props['data-tone'], 'warn');
+  assert.equal(cliInvalidTree.props['data-blocking'], 'true');
+  assert.equal(buttonLabeled(page.f, cliInvalidTree, '暂不处理'), undefined, 'cli_token_invalid is blocking and cannot be dismissed');
+  assert.ok(buttonLabeled(page.f, cliInvalidTree, '前往账号设置'), 'cli_token_invalid offers inline repair button');
+
+  // SecurityError from window.localStorage getter never throws during render or dismiss.
+  const securePage = await homeFixture(t, undefined, {
+    controllerSelection: { view: 'home', workspaceId: 'ws' },
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Lab' }] }),
+  });
+  Object.defineProperty(globalThis.window, 'localStorage', {
+    configurable: true,
+    get() { throw new DOMException('Access denied', 'SecurityError'); },
+  });
+  const homeTree = securePage.renderHome({ controllerId: 'ctrl-1', authStatus: 'unauthenticated' });
+  const healthEl = securePage.f.find(homeTree, (node) => node.type?.name === 'MyWorkHealth');
+  const secureHealth = securePage.f.expand(securePage.f.render(healthEl.type, healthEl.props), ['EnvironmentHealthList']);
+  assert.equal(secureHealth.props['data-dismissed'], 'false');
+  assert.doesNotThrow(() => buttonLabeled(securePage.f, secureHealth, '暂不处理').props.onClick());
+});
+
+test('[G1] Workbench auto-runs diagnostics once on cold mount, shares results across Home and Settings, and never loops or polls', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  let diagnosticsCalls = 0;
+  let diagReply = {
+    ok: true,
+    hostVersion: '0.2.2-rc.5',
+    hostCompatible: true,
+    hostMinimum: '>=0.2.1-rc.5',
+    cliVersion: '0.1.61',
+    cliStatus: 'runnable',
+    credentialDrift: { status: 'aligned' },
+    auth: { authenticated: true },
+  };
+  const page = await homeFixture(t, undefined, {
+    controllerSelection: { view: 'home', workspaceId: 'ws' },
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Lab' }] }),
+    inspectController: async () => ({ kind: 'absent', codex: 'registered', delegation: 'available' }),
+    query: async (input) => {
+      if (input.action === 'diagnostics') {
+        diagnosticsCalls += 1;
+        return diagReply;
+      }
+      return homeSectionReply(homeReply, input);
+    },
+  });
+
+  // Cold mount triggers exactly one automatic diagnostics call and populates Home immediately.
+  const mountedTree = await page.mount();
+  assert.equal(diagnosticsCalls, 1, 'cold mount runs action: diagnostics exactly once');
+  const workCard = page.f.find(mountedTree, (node) => node.props?.className === 'pg-home-work');
+  assert.match(text(workCard), /0\.2\.2-rc\.5/);
+  assert.match(text(workCard), /0\.1\.61/);
+  assert.ok(buttonLabeled(page.f, workCard, '重新体检'), 'after cold-mount check, button switches to 重新体检');
+
+  // Re-rendering, state updates, and 5-minute interval ticks must NOT re-trigger diagnostics.
+  page.commit();
+  await settle();
+  t.mock.timers.tick(5 * 60 * 1000);
+  await settle();
+  assert.equal(diagnosticsCalls, 1, 'diagnostics never loops on re-render or polls on timer');
+
+  // Opening Settings immediately shares the auto-fetched diagnostics snapshot without re-fetching.
+  page.f.find(page.render(), (node) => node.props?.title === '连接设置').props.onClick();
+  page.commit();
+  await settle();
+  assert.equal(diagnosticsCalls, 1, 'opening Settings reuses the shared diagnostics snapshot');
+  const settingsEl = page.f.find(page.render(), (node) => node.type?.name === 'SettingsPage');
+  const settingsTree = page.f.render(settingsEl.type, settingsEl.props);
+  const diagEl = page.f.find(settingsTree, (node) => node.type?.name === 'DiagnosticsPanel');
+  const diagTree = page.f.expand(page.f.render(diagEl.type, diagEl.props), ['EnvironmentHealthList']);
+  assert.match(text(diagTree), /0\.2\.2-rc\.5/);
+  assert.match(text(diagTree), /0\.1\.61/);
+  const recheckBtn = buttonLabeled(page.f, diagTree, '重新体检');
+  assert.ok(recheckBtn, 'Settings exposes 重新体检 after auto-check');
+
+  // Clicking 重新体检 in Settings manually refreshes diagnostics and updates both Settings and Home.
+  diagReply = { ...diagReply, cliVersion: '0.1.62' };
+  await recheckBtn.props.onClick();
+  assert.equal(diagnosticsCalls, 2, 'explicit manual refresh runs diagnostics again');
+  page.f.find(page.render(), (node) => node.type?.name === 'SettingsPage').props.onBack();
+  page.commit();
+  await settle();
+  assert.equal(diagnosticsCalls, 2, 'returning to Home does not trigger another auto-run');
+  assert.match(text(page.renderHome()), /0\.1\.62/);
 });

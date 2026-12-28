@@ -31,6 +31,8 @@ export const settingsCss = `
   .pg-settings-section[data-section=account],.pg-settings-auth { display:grid; gap:14px }
   .pg-settings-section:is([data-section=api],[data-section=diagnostics]) { gap:10px }
   .pg-settings-diagnostics { display:grid; gap:12px; padding:14px 16px; border:1px solid var(--pg-line); border-radius:var(--pg-r10) }
+  .pg-settings-diagnostics .pg-health-list { padding-bottom:12px; border-bottom:1px solid var(--pg-line) }
+  .pg-settings-diagnostics .pg-health-action.pg-button { min-height:28px; padding:2px 9px; font-size:11.5px }
   .pg-settings-diagnostics-checks { display:grid; gap:6px; margin:0; padding-bottom:10px; border-bottom:1px solid var(--pg-line); font-size:12.5px }
   .pg-settings-diagnostics-item { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:6px 12px }
   .pg-settings-diagnostics-item dt { color:var(--pg-muted) }

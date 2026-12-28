@@ -1,7 +1,13 @@
 import * as React from 'react';
 import { currentLanguage, msg, usePluginLanguage } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
-import { subagentCheck } from '../shared/subagent-check.js';
+import {
+  CLI_GUIDE_URL,
+  evaluateHealthCheck,
+  healthSummaryHeadline,
+  MyWorkHealth,
+  useEnvironmentDiagnostics,
+} from '../shared/health-check.js';
 import { removeBookmark, useBookmarks } from '../shared/bookmarks.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { ChallengeDetailDrawer } from '../catalog/detail.js';
@@ -195,35 +201,153 @@ export function useHomeSections(query) {
   return [sections, refreshHome, refreshing, refreshing && !retryable, revision];
 }
 
-function readiness({ workspace, inspection, authStatus, actions }) {
-  const agent = subagentCheck(workspace, inspection);
-  const signedIn = authStatus === 'authenticated';
-  const steps = [
-    [true, msg('插件已加载', 'Plugin loaded'), msg('Playground 工作台已就绪', 'Playground Workbench is ready'),
-      msg('查看版本', 'View version'), actions.versions],
-    [agent.ready, msg('子智能体检查', 'Subagent check'), agent.detail,
-      msg('检查子智能体', 'Check subagents'), workspace ? actions.recheck : actions.focusWorkspace, agent.status],
-    [Boolean(workspace), msg('选择工作区', 'Choose a workspace'),
-      [workspace?.title, msg('在 DSH 中登记、用于存放比赛文件的文件夹。', 'A folder registered in DSH for your competition files.')].filter(Boolean).join(' · '),
-      msg('选择工作区', 'Choose workspace'), actions.focusWorkspace],
-    [false, msg('创建主控对话', 'Create a controller chat'),
-      msg('主控会在选定工作区协调赛题工作', 'The controller coordinates challenges in your workspace'),
-      msg('创建主控对话', 'Set up controller'), actions.controller],
-    [signedIn, msg('登录 Playground（可选）', 'Sign in to Playground (optional)'),
-      msg('查看个人提交和请求评测时需要', 'For viewing your submissions and requesting evaluation'),
-      signedIn ? msg('查看账号', 'View account') : msg('用 API 令牌登录', 'Sign in with an API token'), actions.settings],
-  ];
-  const next = steps.findIndex(([done], index) => !done && index > 1);
-  return h('div', null, h('h3', null, msg('准备就绪检查', 'Readiness check')),
-    h('ol', { className: 'pg-home-readiness' }, steps.map(([done, title, detail, label, run, status], index) =>
-      h('li', { key: index, 'data-state': done ? 'done' : index === next ? 'next' : 'todo' },
-        h('span', { className: 'pg-home-step', 'aria-hidden': true }, done ? '✓' : String(index + 1).padStart(2, '0')),
-        h('div', null, h('strong', null, title), h('small', null, detail)),
-        h('span', { className: 'pg-home-step-status' }, status ?? (done ? msg('就绪', 'Ready') : msg('待完成', 'Pending'))),
-        homeAction(label, run)))));
+function stepGlyph(status, done, index) {
+  if (done || status === 'pass') return '✓';
+  if (status === 'fail') return '×';
+  if (status === 'warn') return '!';
+  if (status === 'checking') return '…';
+  return String(index + 1).padStart(2, '0');
 }
 
-function myWork({ workspace, inspection, controllerId, taskRows, authStatus, latest, activity, now, actions, savedList }) {
+function readiness({ workspace, health, checking, canCheck, runCheck, checkCli, copyState, copyInstallCommand, actions }) {
+  const byId = Object.fromEntries(health.items.map((item) => [item.id, item]));
+  const hostItem = byId.host;
+  const subagentItem = byId.subagent;
+  const cliItem = byId.cli;
+  const accountItem = byId.account;
+
+  const hostDetail = ['fail', 'checking'].includes(hostItem.status)
+    ? hostItem.detail
+    : msg('插件已加载 · ', 'Plugin loaded · ') + hostItem.detail;
+
+  const cliAction = () => {
+    if (cliItem.actionKind === 'check_cli' && canCheck) {
+      return h('button', { type: 'button', className: 'pg-button', disabled: checking, onClick: runCheck || checkCli },
+        msg('检测 CLI', 'Check CLI'));
+    }
+    if (cliItem.actionKind === 'install_cli') {
+      return h('button', { type: 'button', className: 'pg-button', onClick: copyInstallCommand },
+        copyState?.status === 'copied' ? msg('已复制', 'Copied') : health.installCopy.buttonLabel);
+    }
+    if (cliItem.actionKind === 'install_cli_recheck') {
+      return h('span', { className: 'pg-home-readiness-actions' },
+        canCheck ? h('button', { type: 'button', className: 'pg-button', disabled: checking, onClick: runCheck || checkCli },
+          msg('重新检测', 'Re-check')) : null,
+        h('button', { type: 'button', className: 'pg-button', onClick: copyInstallCommand },
+          copyState?.status === 'copied' ? msg('已复制', 'Copied') : health.installCopy.buttonLabel));
+    }
+    if (cliItem.actionKind === 'cli_guide') {
+      return h('a', { className: 'pg-button', href: CLI_GUIDE_URL, target: '_blank', rel: 'noopener noreferrer' },
+        msg('更新指南', 'Update guide'));
+    }
+    return null;
+  };
+
+  const cliExtra = (cliItem.actionKind === 'install_cli' || cliItem.actionKind === 'install_cli_recheck')
+    ? (copyState?.status === 'copied'
+      ? h('span', { className: 'pg-health-copy-status', role: 'status' }, msg('已复制到剪贴板', 'Copied to clipboard'))
+      : copyState?.status === 'fallback'
+        ? h('code', { className: 'pg-health-copy-fallback', role: 'status' }, copyState.value)
+        : null)
+    : null;
+
+  const accountActionLabel = accountItem.status === 'pass'
+    ? msg('查看账号', 'View account')
+    : accountItem.actionKind === 'account'
+      ? msg('前往账号设置', 'Account settings')
+      : msg('用 API 令牌登录', 'Sign in with an API token');
+
+  const steps = [
+    {
+      id: 'host',
+      done: hostItem.status === 'pass',
+      status: hostItem.status,
+      title: hostItem.title,
+      detail: hostDetail,
+      statusLabel: hostItem.statusLabel,
+      control: homeAction(msg('查看版本', 'View version'), actions.versions),
+    },
+    {
+      id: 'workspace',
+      done: Boolean(workspace),
+      status: workspace ? 'pass' : 'todo',
+      title: msg('选择工作区', 'Choose a workspace'),
+      detail: [workspace?.title, msg('在 DSH 中登记、用于存放比赛文件的文件夹。', 'A folder registered in DSH for your competition files.')].filter(Boolean).join(' · '),
+      statusLabel: workspace ? msg('已就绪', 'Ready') : msg('待完成', 'Pending'),
+      control: homeAction(msg('选择工作区', 'Choose workspace'), actions.focusWorkspace),
+    },
+    {
+      id: 'controller',
+      done: false,
+      status: 'todo',
+      title: msg('创建主控对话', 'Create a controller chat'),
+      detail: msg('主控会在选定工作区协调赛题工作', 'The controller coordinates challenges in your workspace'),
+      statusLabel: msg('待完成', 'Pending'),
+      control: homeAction(msg('创建主控对话', 'Set up controller'), actions.controller),
+    },
+    {
+      id: 'cli',
+      optional: true,
+      done: cliItem.status === 'pass',
+      status: cliItem.status,
+      title: cliItem.status === 'pass' || cliItem.status === 'warn'
+        ? msg('Playground CLI', 'Playground CLI')
+        : msg('Playground CLI（可选）', 'Playground CLI (optional)'),
+      detail: cliItem.detail,
+      extra: cliExtra,
+      statusLabel: cliItem.statusLabel,
+      control: cliAction(),
+    },
+    {
+      id: 'account',
+      optional: true,
+      done: accountItem.status === 'pass',
+      status: accountItem.status,
+      title: accountItem.status === 'optional'
+        ? msg('账号与凭据一致性（可选）', 'Account & credential alignment (optional)')
+        : msg('账号与凭据一致性', 'Account & credential alignment'),
+      detail: accountItem.detail,
+      statusLabel: accountItem.statusLabel,
+      control: homeAction(accountActionLabel, actions.settings),
+    },
+    {
+      id: 'subagent',
+      optional: true,
+      done: subagentItem.status === 'pass',
+      status: subagentItem.status,
+      title: subagentItem.status === 'pass'
+        ? subagentItem.title
+        : msg('Codex / 子智能体（可选）', 'Codex / Subagents (optional)'),
+      detail: subagentItem.detail,
+      statusLabel: subagentItem.statusLabel,
+      control: homeAction(
+        workspace ? msg('检查子智能体', 'Check subagents') : msg('选择工作区', 'Choose workspace'),
+        workspace ? actions.recheck : actions.focusWorkspace,
+      ),
+    },
+  ];
+  const nextId = workspace ? 'controller' : 'workspace';
+  return h('div', null,
+    h('div', { className: 'pg-home-readiness-head' },
+      h('h3', null, msg('准备就绪检查', 'Readiness check')),
+      h('span', { className: 'pg-home-readiness-summary', 'data-tone': health.overallTone },
+        h('span', { className: 'pg-health-dot', 'data-tone': health.overallTone, 'aria-hidden': true }),
+        healthSummaryHeadline(health))),
+    h('ol', { className: 'pg-home-readiness' }, steps.map((step, index) =>
+      h('li', {
+        key: step.id,
+        'data-check': step.id,
+        'data-optional': step.optional ? 'true' : undefined,
+        'data-state': step.done ? 'done' : step.id === nextId ? 'next' : 'todo',
+        'data-status': step.status,
+      },
+      h('span', { className: 'pg-home-step', 'aria-hidden': true }, stepGlyph(step.status, step.done, index)),
+      h('div', null, h('strong', null, step.title), h('small', null, step.detail), step.extra || null),
+      h('span', { className: 'pg-home-step-status' }, step.statusLabel),
+      step.control || h('span', null)))));
+}
+
+function myWork({ workspace, health, diagnostics, checking, canCheck, runCheck, checkCli, copyState, copyInstallCommand, controllerId, taskRows, authStatus, latest, activity, now, actions, savedList }) {
   const running = taskRows?.filter((row) => row.state === 'running').length ?? 0;
   const { finalScore, referenceScore, scoring } = attemptScore(latest);
   const score = formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax);
@@ -241,7 +365,14 @@ function myWork({ workspace, inspection, controllerId, taskRows, authStatus, lat
       controllerId
         ? h('span', { className: 'pg-home-ready', 'data-running': running > 0 ? 'true' : undefined },
           running > 0 ? msg(`已初始化 · ${running} 运行中`, `Initialized · ${running} running`) : msg('已初始化', 'Initialized'))
-        : null),
+        : canCheck
+          ? h('button', {
+            type: 'button',
+            className: 'pg-button pg-home-health-trigger',
+            disabled: checking,
+            onClick: runCheck,
+          }, checking ? msg('正在体检…', 'Checking…') : diagnostics ? msg('重新体检', 'Re-check') : msg('一键体检', 'Run check'))
+          : null),
     controllerId
       ? h(React.Fragment, null,
         h('dl', { className: 'pg-home-work-kpis' },
@@ -256,11 +387,20 @@ function myWork({ workspace, inspection, controllerId, taskRows, authStatus, lat
           ? h(ContributionHeatmap, { days: activity && !activity.failed ? activity.days : null, now, onOpenStarfield: actions.submissions })
           : h('p', { className: 'pg-note pg-home-heatmap-signed-out' },
             msg('登录 Playground 后展示近 26 周解题热力图。', 'Sign in to Playground to see your 26-week activity heatmap.')),
+        h(MyWorkHealth, {
+          summary: health,
+          diagnostics,
+          checking,
+          canCheck,
+          onRunCheck: runCheck,
+          checkCli,
+          actions,
+        }),
         h('div', { className: 'pg-home-actions' },
           homeAction(msg('打开主控', 'Open controller'), actions.controller, true),
           homeAction(msg('看提交', 'View submissions'), actions.submissions),
           actions.authoring ? homeAction(msg('出题工坊', 'Authoring Studio'), actions.authoring) : null))
-      : readiness({ workspace, inspection, authStatus, actions }), savedList);
+      : readiness({ workspace, health, checking, canCheck, runCheck, checkCli, copyState, copyInstallCommand, actions }), savedList);
 }
 
 function competitionsSection(block, now, actions) {
@@ -314,13 +454,52 @@ function latestAttempt(result, account) {
       ? item : latest, undefined);
 }
 
-export function HomePanel({ active = true, sections, revision = 0, query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask, renderFactorySlot }) {
+export function HomePanel({ active = true, sections, revision = 0, query, account, authStatus, authReason, credentialDrift, cliResult, cliUpdate, checkCli, diagnosticsResult, diagnosticsChecking, onRunDiagnostics, diagnosticsQuery, onDiagnosticsResult, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask, renderFactorySlot }) {
   usePluginLanguage();
   const bookmarks = useBookmarks();
   const [attempt, setAttempt] = React.useState(null);
   const [detail, setDetail] = React.useState(null);
+  const [copyState, setCopyState] = React.useState(null);
+  const copyScope = useRequestScope([]);
   const heading = React.useRef(null);
   const entries = React.useRef(new Map());
+  const { diagnostics, checking, runCheck } = useEnvironmentDiagnostics({
+    query,
+    checkCli,
+    externalResult: diagnosticsResult,
+    externalChecking: diagnosticsChecking,
+    externalRunCheck: onRunDiagnostics,
+    externalQuery: diagnosticsQuery,
+    onResult: onDiagnosticsResult,
+    autoRun: active && typeof onRunDiagnostics !== 'function',
+  });
+  const health = evaluateHealthCheck({
+    diagnostics,
+    checkingDiagnostics: checking,
+    workspace,
+    inspection,
+    cliResult,
+    cliUpdate,
+    authStatus,
+    authReason,
+    credentialDrift,
+  });
+  const canCheck = typeof query === 'function' || typeof checkCli === 'function';
+  const copyInstallCommand = async () => {
+    const request = copyScope.begin('copy-install');
+    if (!request) return;
+    const { command } = health.installCopy;
+    setCopyState(null);
+    try {
+      if (!globalThis.navigator?.clipboard?.writeText) throw new Error('clipboard unavailable');
+      await globalThis.navigator.clipboard.writeText(command);
+      if (request.isCurrent()) setCopyState({ status: 'copied' });
+    } catch {
+      if (request.isCurrent()) setCopyState({ status: 'fallback', value: command });
+    } finally {
+      request.finish();
+    }
+  };
 
   React.useEffect(() => {
     setAttempt(null);
@@ -381,7 +560,8 @@ export function HomePanel({ active = true, sections, revision = 0, query, accoun
           actions.authoring ? homeAction(msg('出题工坊', 'Authoring Studio'), actions.authoring) : null),
         h('p', { className: 'pg-note pg-home-browse-hint' }, msg('浏览公开赛题无需登录。', 'Browse public challenges without signing in.')),
         statsRow(sections)),
-      myWork({ workspace, inspection, controllerId, taskRows, authStatus, now,
+      myWork({ workspace, health, diagnostics, checking, canCheck, runCheck, checkCli, copyState, copyInstallCommand,
+        controllerId, taskRows, authStatus, now,
         latest: authStatus === 'authenticated' && attempt?.account === account && attempt?.webBase === webBase ? attempt?.value : undefined,
         activity: authStatus === 'authenticated' && attempt?.account === account && attempt?.webBase === webBase ? attempt?.activity : undefined,
         actions, savedList })),
