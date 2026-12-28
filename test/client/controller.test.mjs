@@ -1743,3 +1743,280 @@ test('[B3][A8] same-workspace explicit controllerTarget invalidates an in-flight
   assert.equal(openedChats.includes('ctrl-stale-new'), false, 'same-workspace controllerTarget must invalidate prior mutation');
   assert.equal(selection.sessionId, 'ctrl-b');
 });
+
+test('[G1] credential repair in the same Settings session immediately clears stale diagnostics auth failure', async (t) => {
+  // Freeze Date.now() to prove monotonic revisions beat equal timestamps.
+  t.mock.method(Date, 'now', () => 1700000000000);
+  const f = await clientFixture(t);
+  const Main = f.registrations.get('main').Component;
+  const selection = { view: 'settings', workspaceId: 'ws-1' };
+  const props = {
+    ...f.registrations.get('main').definition.inject(),
+    controllerSelection: selection,
+    useControllerTarget: (fn) => fn(null),
+    useWorkspaces: (fn) => fn({ phase: 'ready', items: [{ workspaceId: 'ws-1', title: 'Lab 1' }, { workspaceId: 'ws-2', title: 'Lab 2' }] }),
+    useSessions: (fn) => fn({ ids: [], byId: {} }),
+    inspectController: async () => ({ kind: 'existing', sessionId: 'c1', codex: 'registered' }),
+    query: async (input) => {
+      if (input.action === 'diagnostics') {
+        return {
+          ok: true,
+          hostVersion: '0.2.2-rc.5',
+          hostCompatible: true,
+          hostMinimum: '>=0.2.1-rc.5',
+          cliVersion: '0.1.48',
+          cliStatus: 'runnable',
+          auth: { authenticated: false, reason: 'rejected' },
+        };
+      }
+      return { ok: true };
+    },
+    renderSlot: () => null,
+  };
+
+  const renderMain = () => f.render(Main, props);
+  const renderSettingsDiag = () => {
+    const mainTree = renderMain();
+    const settingsEl = f.find(mainTree, (n) => n.type?.name === 'SettingsPage');
+    const settingsTree = f.render(settingsEl.type, settingsEl.props);
+    const diagEl = f.find(settingsTree, (n) => n.type?.name === 'DiagnosticsPanel');
+    return {
+      mainTree,
+      diagTree: f.expand(f.render(diagEl.type, diagEl.props), ['EnvironmentHealthList']),
+    };
+  };
+
+  // Start from a settled rejected auth state (as in a real Settings session), then run diagnostics.
+  const authPanel = f.find(renderMain(), (n) => n.type?.name === 'AuthStatusPanel');
+  authPanel.props.onStatusChange('unauthenticated', null, 'https://play.bohrium.com', undefined, 'rejected', null);
+  const initial = renderSettingsDiag();
+  await f.find(initial.diagTree, (n) => n.type === 'button' && text(n) === '检测环境').props.onClick();
+  const afterDiag = renderSettingsDiag();
+  assert.equal(f.find(afterDiag.diagTree, (n) => n.props?.['data-check'] === 'account').props['data-status'], 'fail');
+  assert.match(text(afterDiag.diagTree), /凭据失效/);
+
+  // AuthStatusPanel starts checking after user saves a repaired token -> must clear '凭据失效' immediately.
+  authPanel.props.onStatusChange('checking');
+  const whileChecking = renderSettingsDiag();
+  assert.equal(f.find(whileChecking.diagTree, (n) => n.props?.['data-check'] === 'account').props['data-status'], 'checking');
+  assert.doesNotMatch(text(whileChecking.diagTree), /凭据失效/);
+
+  // AuthStatusPanel settles as authenticated -> must immediately show Ready without remount or another diagnostics click.
+  authPanel.props.onStatusChange('authenticated', { id: 'u1', name: 'Alice' }, 'https://play.bohrium.com', undefined, '', { status: 'aligned' });
+  const repaired = renderSettingsDiag();
+  assert.equal(f.find(repaired.diagTree, (n) => n.props?.['data-check'] === 'account').props['data-status'], 'pass');
+  assert.doesNotMatch(text(repaired.diagTree), /凭据失效/);
+  assert.match(text(repaired.diagTree), /已一致/);
+});
+
+test('[G1] failed diagnostics re-check persists when switching between Home and Settings and never duplicates health CSS', async (t) => {
+  const f = await clientFixture(t);
+  const Main = f.registrations.get('main').Component;
+  const selection = { view: 'settings', workspaceId: 'ws-1' };
+  let shouldFail = false;
+  const props = {
+    ...f.registrations.get('main').definition.inject(),
+    controllerSelection: selection,
+    useControllerTarget: (fn) => fn(null),
+    useWorkspaces: (fn) => fn({ phase: 'ready', items: [{ workspaceId: 'ws-1', title: 'Lab 1' }, { workspaceId: 'ws-2', title: 'Lab 2' }] }),
+    useSessions: (fn) => fn({ ids: [], byId: {} }),
+    inspectController: async () => ({ kind: 'existing', sessionId: 'c1', codex: 'registered' }),
+    query: async (input) => {
+      if (input.action === 'diagnostics') {
+        if (shouldFail) return { ok: false, error: 'failed' };
+        return {
+          ok: true,
+          hostVersion: '0.2.2-rc.5',
+          hostCompatible: true,
+          hostMinimum: '>=0.2.1-rc.5',
+          cliVersion: '0.1.48',
+          cliStatus: 'runnable',
+          cliObservedAt: 100,
+        };
+      }
+      return { ok: true, sections: {} };
+    },
+    renderSlot: () => null,
+  };
+
+  const styleText = (node) => (node?.props?.children || []).flat(Infinity).join('');
+  const renderMain = () => f.render(Main, props);
+  const renderSettingsDiag = () => {
+    const settingsEl = f.find(renderMain(), (n) => n.type?.name === 'SettingsPage');
+    const settingsTree = f.render(settingsEl.type, settingsEl.props);
+    // Verify healthCheckCss is mounted once in ControllerPanel, NOT duplicated in SettingsPage.
+    const settingsStyle = f.find(settingsTree, (n) => n.type === 'style');
+    assert.equal(styleText(settingsStyle).includes('.pg-home-work-health'), false);
+    const diagEl = f.find(settingsTree, (n) => n.type?.name === 'DiagnosticsPanel');
+    return f.expand(f.render(diagEl.type, diagEl.props), ['EnvironmentHealthList']);
+  };
+
+  const mainStyle = f.find(renderMain(), (n) => n.type === 'style');
+  assert.ok(styleText(mainStyle).includes('.pg-home-work-health'), 'ControllerPanel mounts healthCheckCss once');
+
+  // 1. Succeed on Settings with CLI 0.1.48.
+  await f.find(renderSettingsDiag(), (n) => n.type === 'button' && text(n) === '检测环境').props.onClick();
+  assert.match(text(renderSettingsDiag()), /可运行 · 0\.1\.48/);
+
+  // 2. Re-check fails on Settings.
+  shouldFail = true;
+  await f.find(renderSettingsDiag(), (n) => n.type === 'button' && text(n) === '重新体检').props.onClick();
+  assert.match(text(renderSettingsDiag()), /无法运行本机 Playground CLI/);
+
+  // 3. Switch to Home -> My work readiness must show the failed re-check, NOT revert to 0.1.48!
+  f.find(renderMain(), (n) => n.type?.name === 'SettingsPage').props.onBack();
+  const homeEl = f.find(renderMain(), (n) => n.type?.name === 'HomePanel');
+  const homeTree = f.render(homeEl.type, homeEl.props);
+  const homeStyle = f.find(homeTree, (n) => n.type === 'style');
+  assert.equal(styleText(homeStyle).includes('.pg-home-work-health'), false, 'HomePanel must not duplicate healthCheckCss');
+  assert.equal(f.find(homeTree, (n) => n.type?.name === 'HomeHealthStrip'), undefined, 'no separate top Home health banner');
+  const workCard = f.find(homeTree, (n) => n.props?.className === 'pg-home-work');
+  assert.equal(f.find(workCard, (n) => n.props?.['data-check'] === 'cli').props['data-status'], 'warn');
+  assert.match(text(workCard), /无法运行本机 Playground CLI/);
+  assert.doesNotMatch(text(workCard), /0\.1\.48/);
+});
+
+test('[G1] concurrent full diagnostics and standalone CLI checks never let an older observation overwrite a newer one', async (t) => {
+  const f = await clientFixture(t);
+  const Main = f.registrations.get('main').Component;
+  const selection = { view: 'settings', workspaceId: 'ws-1' };
+  const diagGate = deferred();
+  const cliGate = deferred();
+  const props = {
+    ...f.registrations.get('main').definition.inject(),
+    controllerSelection: selection,
+    useControllerTarget: (fn) => fn(null),
+    useWorkspaces: (fn) => fn({ phase: 'ready', items: [{ workspaceId: 'ws-1', title: 'Lab 1' }, { workspaceId: 'ws-2', title: 'Lab 2' }] }),
+    useSessions: (fn) => fn({ ids: [], byId: {} }),
+    query: async (input) => {
+      if (input.action === 'diagnostics') return diagGate.promise;
+      if (input.action === 'cli_version') return cliGate.promise;
+      return { ok: true };
+    },
+    renderSlot: () => null,
+  };
+
+  const mounted = renderWithEffects(f, { type: Main, props }, (node) => f.render(node.type, node.props));
+  t.after(() => mounted.unmount());
+  const renderSettings = () => {
+    const mainTree = mounted.update();
+    const settingsEl = f.find(mainTree, (n) => n.type?.name === 'SettingsPage');
+    const settingsTree = f.render(settingsEl.type, settingsEl.props);
+    const diagEl = f.find(settingsTree, (n) => n.type?.name === 'DiagnosticsPanel');
+    const cliEl = f.find(settingsTree, (n) => n.type?.name === 'CliSettings');
+    return {
+      diagTree: f.expand(f.render(diagEl.type, diagEl.props), ['EnvironmentHealthList']),
+      cliTree: f.render(cliEl.type, cliEl.props),
+    };
+  };
+
+  // Cold mount automatically starts full diagnostics (waiting on diagGate), then start & finish a newer standalone CLI check.
+  renderSettings();
+  const initial = renderSettings();
+  assert.equal(f.find(initial.diagTree, (n) => n.type === 'button' && text(n) === '正在检测…').props.disabled, true);
+  const cliRun = f.find(renderSettings().cliTree, (n) => n.type === 'button' && text(n) === '检测本机 CLI').props.onClick();
+
+  cliGate.resolve({ status: 'runnable', version: '0.1.49', observedAt: 200 });
+  await cliRun;
+  assert.equal(selection.cliResult.version, '0.1.49');
+
+  // Now the older full diagnostics check finishes with stale CLI 0.1.47 (observedAt 100): must NOT overwrite 0.1.49!
+  diagGate.resolve({
+    ok: true,
+    hostVersion: '0.2.2-rc.5',
+    hostCompatible: true,
+    hostMinimum: '>=0.2.1-rc.5',
+    cliVersion: '0.1.47',
+    cliStatus: 'runnable',
+    cliObservedAt: 100,
+  });
+  await settle();
+
+  assert.equal(selection.cliResult.version, '0.1.49');
+  assert.equal(selection.diagnosticsResult.cliVersion, '0.1.49');
+  const settled = renderSettings();
+  assert.match(text(settled.cliTree), /0\.1\.49/);
+  assert.match(text(settled.diagTree), /可运行 · 0\.1\.49/);
+  assert.doesNotMatch(text(settled.diagTree), /0\.1\.47/);
+
+  // Reverse order: standalone CLI starts first, newer full diagnostics finishes (0.1.50), older standalone CLI settles last (0.1.46).
+  const cliGate2 = deferred();
+  const diagGate2 = deferred();
+  props.query = async (input) => {
+    if (input.action === 'diagnostics') return diagGate2.promise;
+    if (input.action === 'cli_version') return cliGate2.promise;
+    return { ok: true };
+  };
+  const beforeReverse = renderSettings();
+  const cliRun2 = f.find(beforeReverse.cliTree, (n) => n.type === 'button' && text(n) === '检测本机 CLI').props.onClick();
+  const diagRun2 = f.find(renderSettings().diagTree, (n) => n.type === 'button' && text(n) === '重新体检').props.onClick();
+  diagGate2.resolve({
+    ok: true,
+    hostVersion: '0.2.2-rc.5',
+    hostCompatible: true,
+    hostMinimum: '>=0.2.1-rc.5',
+    cliVersion: '0.1.50',
+    cliStatus: 'runnable',
+    cliObservedAt: 300,
+  });
+  await diagRun2;
+  cliGate2.resolve({ status: 'runnable', version: '0.1.46', observedAt: 50 });
+  await cliRun2;
+  assert.equal(selection.cliResult.version, '0.1.50');
+  assert.equal(selection.diagnosticsResult.cliVersion, '0.1.50');
+});
+
+test('[G1] Settings Choose workspace focuses workspacePicker after leaving Settings and suppresses opener restoration', async (t) => {
+  const f = await clientFixture(t);
+  const Main = f.registrations.get('main').Component;
+  const selection = { view: 'home', workspaceId: '' };
+  const props = {
+    ...f.registrations.get('main').definition.inject(),
+    controllerSelection: selection,
+    useControllerTarget: (fn) => fn(null),
+    useWorkspaces: (fn) => fn({ phase: 'ready', items: [{ workspaceId: 'ws-1', title: 'Lab 1' }, { workspaceId: 'ws-2', title: 'Lab 2' }] }),
+    useSessions: (fn) => fn({ ids: [], byId: {} }),
+    query: async () => ({ ok: true, sections: {} }),
+    renderSlot: () => null,
+  };
+
+  const mounted = renderWithEffects(f, { type: Main, props }, (node) => f.render(node.type, node.props));
+  t.after(() => mounted.unmount());
+
+  const focusLog = [];
+  const openerNode = { isConnected: true, focus: () => focusLog.push('opener') };
+  const pickerNode = { focus: () => focusLog.push('workspacePicker') };
+
+  const syncRefs = (tree) => {
+    const picker = f.find(tree, (n) => n.type === 'select' && n.props['aria-label'] === '工作区');
+    const conn = f.find(tree, (n) => n.props?.className === 'pg-controller-connection');
+    if (picker?.props.ref) picker.props.ref.current = pickerNode;
+    if (conn?.props.ref) conn.props.ref.current = openerNode;
+    return { picker, conn };
+  };
+
+  let tree = mounted.update();
+  const { conn } = syncRefs(tree);
+  // Open Settings from the connection button so settingsOpener is set.
+  conn.props.onClick({ currentTarget: openerNode });
+  tree = mounted.update();
+  syncRefs(tree);
+  const settingsEl = f.find(tree, (n) => n.type?.name === 'SettingsPage');
+  assert.equal(settingsEl.props.active, true);
+  assert.equal(f.find(tree, (n) => n.props?.className === 'pg-controller-bar').props.style?.display, 'none');
+
+  // Click Choose workspace from Settings diagnostics.
+  const settingsTree = f.render(settingsEl.type, settingsEl.props);
+  const diagEl = f.find(settingsTree, (n) => n.type?.name === 'DiagnosticsPanel');
+  const diagTree = f.expand(f.render(diagEl.type, diagEl.props), ['EnvironmentHealthList']);
+  f.find(diagTree, (n) => n.type === 'button' && text(n) === '选择工作区').props.onClick();
+
+  // Focus must NOT fire synchronously while topbar is still hidden!
+  assert.deepEqual(focusLog, []);
+
+  // Re-render & commit layout effects after leaving Settings: topbar is visible and workspacePicker gets focus, NOT opener!
+  tree = mounted.update();
+  syncRefs(tree);
+  assert.equal(f.find(tree, (n) => n.props?.className === 'pg-controller-bar').props.style?.display, undefined);
+  assert.deepEqual(focusLog, ['workspacePicker']);
+});

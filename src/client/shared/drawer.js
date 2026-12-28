@@ -60,8 +60,10 @@ function useDrawerFocus(fallback) {
       event.preventDefault?.();
       (items.length ? (event.shiftKey ? items.at(-1) : items[0]) : focus.title)?.focus?.();
     };
+    if (typeof document === 'undefined') return undefined;
     document.addEventListener('keydown', onKeyDown);
     return () => {
+      if (typeof document === 'undefined') return;
       document.removeEventListener('keydown', onKeyDown);
       const active = document.activeElement;
       if (!active || active === document.body) focus.restore();

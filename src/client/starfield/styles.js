@@ -27,6 +27,13 @@ export const starfieldCss = `
 .pg-starfield-crumb-btn:hover{background:var(--pg-hover);color:var(--pg-text)}
 .pg-starfield-crumb-btn[aria-current=location]{color:var(--pg-text);font-weight:600}
 .pg-starfield-crumb-sep{color:var(--pg-label);user-select:none}
+.pg-starfield-evidence-notice{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:6px 12px;border-inline:1px solid var(--pg-line);border-bottom:1px solid var(--pg-line);background:var(--pg-warning-soft);color:var(--pg-text);font-size:11.5px;line-height:1.4}
+.pg-starfield-evidence-notice-text{display:inline-flex;align-items:center;gap:7px;min-width:0}
+.pg-starfield-evidence-notice-dot{width:7px;height:7px;border-radius:999px;flex:none;background:var(--pg-warning)}
+.pg-starfield-evidence-retry{display:inline-flex;align-items:center;justify-content:center;min-height:24px;padding:2px 10px;border:1px solid var(--pg-control-line);border-radius:999px;background:var(--pg-control);color:var(--pg-text);font:500 11.5px var(--pg-font-body);cursor:pointer;white-space:nowrap}
+.pg-starfield-evidence-retry:hover:not(:disabled){background:var(--pg-hover);border-color:var(--pg-input-outline)}
+.pg-starfield-evidence-retry:focus-visible{outline:2px solid var(--pg-accent);outline-offset:1px}
+.pg-starfield-evidence-retry:disabled{opacity:.55;cursor:default}
 .pg-starfield-stage{
   --pg-atlas-arc:light-dark(rgba(138,109,59,0.14),rgba(226,200,145,0.11));
   --pg-star-card-bg:light-dark(#fffdf8,#0b1222);

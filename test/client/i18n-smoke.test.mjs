@@ -365,22 +365,26 @@ test('HomePanel renders cleanly in English with zero unintended CJK leaks', asyn
     authStatus: 'unauthenticated',
   }, 'home-readiness'));
   const readinessCopy = assertNoUnintendedCjk(readinessTree, { label: 'HomePanel (readiness)' });
-  for (const phrase of ['Start with a real research challenge', 'Readiness check', 'Ongoing competitions', 'Latest challenges', 'Live activity', 'Saved challenges']) {
+  for (const phrase of ['Start with a real research challenge', 'Run check', 'Environment check', 'DSH host compatibility', 'Codex / Subagents', 'Playground CLI (optional)', 'Account & credential alignment (optional)', 'Readiness check', 'Ongoing competitions', 'Latest challenges', 'Live activity', 'Saved challenges']) {
     assert.ok(readinessCopy.includes(phrase), `missing HomePanel phrase: ${phrase}`);
   }
 
-  // My work view (initialized controller + running task)
+  // My work view (initialized controller + running task + all 4 health checks passing)
   const myWorkTree = expandComponents(f, f.render(homeEl.type, {
     ...homeEl.props,
     sections,
     workspace: { workspaceId: 'ws', title: 'Lab Workspace' },
+    inspection: { kind: 'existing', codex: 'registered' },
+    cliResult: { status: 'runnable', version: '0.1.48' },
+    credentialDrift: { status: 'aligned' },
+    diagnosticsResult: { hostVersion: '0.2.1-rc.5', hostCompatible: true, hostMinimum: '>=0.2.1-rc.5' },
     controllerId: 'ctrl-1',
     taskRows: [{ childId: 'child-1', state: 'running' }],
     authStatus: 'authenticated',
     account: 'acct-1',
   }, 'home-my-work'));
   const myWorkCopy = assertNoUnintendedCjk(myWorkTree, { label: 'HomePanel (my work)' });
-  for (const phrase of ['My work', 'Initialized', 'Dispatched tasks', 'Open controller', 'View submissions']) {
+  for (const phrase of ['Environment ready · 4/4', 'My work', 'Initialized', 'Dispatched tasks', 'Open controller', 'View submissions']) {
     assert.ok(myWorkCopy.includes(phrase), `missing HomePanel my-work phrase: ${phrase}`);
   }
 });
@@ -567,9 +571,10 @@ test('SettingsPage renders cleanly in English with only intentional language-pic
   // Only the Chinese language selector option ('中文') is intentionally CJK in English mode.
   const settingsCopy = assertNoUnintendedCjk(settingsTree, { allow: ['中文'], label: 'SettingsPage' });
   for (const phrase of [
-    'Settings', 'Back to workbench', 'Account and token', 'Playground CLI',
-    'API address', 'Appearance and alerts', 'Interface language', 'Interface theme',
-    'Version and updates', 'Diagnostics and feedback', 'Copy diagnostics',
+    'Settings', 'Back to workbench', 'Account and token', 'Environment health & diagnostics',
+    'Playground CLI', 'API address', 'Appearance and alerts', 'Interface language',
+    'Interface theme', 'Version and updates', 'DSH host compatibility',
+    'Codex / Subagents', 'Account & credential alignment', 'Copy diagnostics',
   ]) {
     assert.ok(settingsCopy.includes(phrase), `missing SettingsPage phrase: ${phrase}`);
   }
@@ -1050,4 +1055,115 @@ test('[081] unstarted and closed challenge notices and submission confirmation r
   });
   assert.ok(taskDrawerCopy.includes('challenge is closed or past its deadline'));
   assert.ok(taskDrawerCopy.includes('Confirm submission anyway (closed)'));
+});
+
+test('[G2] Scorecard next-round optimization card and historical validation disclosure render cleanly in English with zero CJK leaks', async (t) => {
+  const f = await clientFixture(t, {
+    connection: {
+      rpc: {
+        call: async (_route, _method, { args: { input } }) => {
+          if (input.action === 'challenge_leaderboard') {
+            return { ok: true, value: { ok: true, challengeId: 'c-opt', baseUrl: 'https://play.bohrium.com', sampleCount: 4, topScore: 92 } };
+          }
+          if (input.action === 'attempt') {
+            return {
+              ok: true,
+              value: {
+                id: 31,
+                challengeId: 'c-opt',
+                challengeTitle: 'Optics Benchmark',
+                challengeTitleZh: '光学基准',
+                status: 'scored',
+                score: 74,
+                scoringState: { state: 'final', scoreIsFinal: true, displayScore: 74, scoreMax: 100 },
+                scorecard: JSON.stringify({ dimensions: { accuracy: 0.5, packaging: 1 } }),
+                scoringDetails: { summary: 'Missing edge check at /Users/alice/private/eval.py' },
+              },
+            };
+          }
+          return { ok: true, value: { ok: true, items: [] } };
+        },
+      },
+    },
+  }, englishBrowser('en'));
+  const lib = f.registrations.get('playground.library');
+  const attempt = {
+    id: 31,
+    challengeId: 'c-opt',
+    challengeTitle: 'Optics Benchmark',
+    challengeTitleZh: '光学基准',
+    baseUrl: 'https://play.bohrium.com',
+    status: 'scored',
+    score: 74,
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 74, scoreMax: 100 },
+    createdAt: '2026-12-20T00:00:00Z',
+  };
+  const page = f.find(f.render(lib.Component, {
+    ...lib.definition.inject(),
+    section: 'submissions',
+    active: true,
+    account: 'acct-1',
+    authStatus: 'authenticated',
+    platformBase: 'https://play.bohrium.com',
+    useSessions: (select) => select({ ids: [], byId: {}, projectionsBySession: {} }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [], archivedSessionIds: [] }),
+    useSessionAccess: () => true,
+    refreshProjections: async () => {},
+    handoff: { direct: { workspaceId: 'ws', workspaceName: 'Lab', sessionId: 'ctrl-1', controllerCount: 1 }, start: () => {} },
+    onAnalyzeScore: () => {},
+    validationFlow: {
+      scope: {},
+      enabled: true,
+      platformBase: 'https://play.bohrium.com',
+      entries: [{
+        id: 'legacy-1',
+        attemptId: 31,
+        challengeId: 'c-opt',
+        status: 'completed',
+        taskLabel: 'Old task',
+        plan: { summary: 'Verify sample', steps: ['Run script'] },
+        result: { summary: 'Verified sample', changes: [], outcome: 'Passed' },
+      }],
+    },
+  }), (node) => node.type?.name === 'SubmitPage');
+  const scoresEl = f.find(f.render(page.type, page.props), (node) => node.type?.name === 'ScoringPane');
+  const scorecardEl = f.find(f.render(scoresEl.type, { ...scoresEl.props, history: { items: [attempt] } }), (node) => node.type?.name === 'Scorecard');
+  const mounted = await f.mount(scorecardEl);
+  const fullTree = expandComponents(f, mounted);
+  const copy = assertNoUnintendedCjk(fullTree, { label: 'Scorecard (G2 optimization + legacy disclosure)' });
+  for (const phrase of [
+    'Next-round optimization',
+    'Dispatch to controller',
+    'Prefill draft',
+    'Historical validation record',
+    'Never auto-submits',
+  ]) {
+    assert.ok(copy.includes(phrase), `missing Scorecard phrase: ${phrase}`);
+  }
+});
+
+test('Starfield ShareCardModal renders cleanly in English with zero CJK leaks', async (t) => {
+  const f = await starfieldFixture(t, {
+    browser: englishBrowser(),
+    attempts: [
+      { id: 77, challengeId: 'lit', challengeTitle: 'Spectra Benchmark', challengeTitleZh: '光谱基准', score: 88, createdAt: '2026-12-25T00:00:00Z', scoringState: { scoreIsFinal: true, displayScore: 88, scoreMax: 100 } },
+    ],
+    periods: [{ slug: '2026-12', labelZh: '2026-12期', challengeIds: ['lit'] }],
+    sota: { lit: 95 },
+  });
+  let tree = f.renderStarfield();
+  f.find(tree, (n) => n.props?.['data-challenge-id'] === 'lit' && n.props?.className === 'pg-star-group').props.onClick();
+  tree = f.renderStarfield();
+  const shareBtn = f.find(tree, (n) => n.props?.['data-action'] === 'share-challenge');
+  assert.ok(shareBtn, 'Starfield rail renders English Share result button');
+  assert.equal(text(shareBtn), 'Share result');
+  shareBtn.props.onClick();
+  tree = f.renderStarfield();
+  const modalEl = f.component(tree, 'ShareCardModal');
+  assert.ok(modalEl);
+  const modalTree = expandComponents(f, f.render(modalEl.type, modalEl.props));
+  const copy = assertNoUnintendedCjk(modalTree, { label: 'ShareCardModal' });
+  for (const phrase of ['Share result', 'Light', 'Dark', 'Copy image', 'Download PNG', 'Copy text summary', 'Redacted automatically']) {
+    assert.ok(copy.includes(phrase), `missing ShareCardModal English phrase: ${phrase}`);
+  }
 });

@@ -3,12 +3,14 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } fro
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { apply } from '../index.js';
 import { createPlaygroundClient } from '../lib/api.js';
 import { createAuthoring } from '../lib/authoring.js';
 import { COMPETITION_IDS } from '../lib/competitions.js';
 import { registerWorkbenchQueries } from '../lib/queries.js';
+import { inspectHostEnvironment, sanitizeHostVersion } from '../lib/host/diagnostics.js';
 import { createWorkflow } from '../lib/workflow.js';
 import { credentialRecords, mountAccountHost } from './fixtures/account-credentials.mjs';
 
@@ -288,6 +290,66 @@ test('challenge dispatch admits only the exact workspace, session, challenge and
   assert.deepEqual(calls.at(-1), [{ ...input, notice }, signal]);
   await service.dispatchChallenge(schema.parse({ ...input, initialize: true }), signal);
   assert.deepEqual(calls.at(-1), [{ ...input, initialize: true }, signal]);
+  const optimization = {
+    attemptId: 21,
+    score: 71.5,
+    scoreMax: 100,
+    sotaScore: 85,
+    weakDimensions: [{ label: 'accuracy', score: 0.45, max: 1 }],
+    zeroReason: 'boundary timeout',
+    constraint: 'Keep architecture',
+    language: 'en',
+  };
+  await service.dispatchChallenge(schema.parse({ ...input, optimization }), signal);
+  assert.deepEqual(calls.at(-1), [{ ...input, optimization }, signal]);
+  const maxBoundaryOptimization = {
+    attemptId: 21,
+    score: 0,
+    scoreMax: 100,
+    sotaScore: 95.5,
+    challengeTitle: 'T'.repeat(160),
+    weakDimensions: [
+      { label: 'd'.repeat(120), score: 0, max: 1 },
+      { label: 'd2', score: -1 },
+      { label: 'd3', score: 0.5, max: 10 },
+    ],
+    zeroReason: 'z'.repeat(240),
+    nonScoredSubtype: 's'.repeat(120),
+    unachievedMilestones: Array.from({ length: 5 }, (_, i) => `M${i}${'x'.repeat(178)}`),
+    rubricHighlights: Array.from({ length: 4 }, (_, i) => `R${i}${'y'.repeat(238)}`),
+    constraint: 'c'.repeat(400),
+    language: 'zh',
+  };
+  assert.equal(schema.safeParse({ ...input, optimization: maxBoundaryOptimization }).success, true);
+  for (const invalidOpt of [
+    { ...optimization, extra: true },
+    { ...optimization, attemptId: 0 },
+    { ...optimization, attemptId: 1.5 },
+    { ...optimization, score: Number.NaN },
+    { ...optimization, score: Number.POSITIVE_INFINITY },
+    { ...optimization, scoreMax: 0 },
+    { ...optimization, scoreMax: -10 },
+    { ...optimization, sotaScore: Number.POSITIVE_INFINITY },
+    { ...optimization, challengeTitle: '   ' },
+    { ...optimization, challengeTitle: 'T'.repeat(161) },
+    { ...optimization, weakDimensions: Array.from({ length: 4 }, (_, i) => ({ label: `d${i}`, score: i })) },
+    { ...optimization, weakDimensions: [{ label: '  ', score: 0.2 }] },
+    { ...optimization, weakDimensions: [{ label: 'a'.repeat(121), score: 0.2 }] },
+    { ...optimization, weakDimensions: [{ label: 'a', score: 0.2, max: 0 }] },
+    { ...optimization, weakDimensions: [{ label: 'a', score: 0.2, extra: 1 }] },
+    { ...optimization, zeroReason: 'z'.repeat(241) },
+    { ...optimization, nonScoredSubtype: 's'.repeat(121) },
+    { ...optimization, unachievedMilestones: Array.from({ length: 6 }, (_, i) => `M${i}`) },
+    { ...optimization, unachievedMilestones: ['m'.repeat(181)] },
+    { ...optimization, unachievedMilestones: ['   '] },
+    { ...optimization, rubricHighlights: Array.from({ length: 5 }, (_, i) => `R${i}`) },
+    { ...optimization, rubricHighlights: ['r'.repeat(241)] },
+    { ...optimization, constraint: '   ' },
+    { ...optimization, constraint: 'c'.repeat(401) },
+    { ...optimization, language: 'fr' },
+  ]) {
+    assert.equal(schema.safeParse({ ...input, optimization: invalidOpt }).success, false, JSON.stringify(invalidOpt));
+  }
   assert.equal(schema.safeParse({ ...input, initialize: 'true' }).success, false);
   assert.equal(schema.safeParse({ ...input, notice: { ...notice, agentPrompt: 'invented' } }).success, false);
   assert.equal(schema.safeParse({ ...input, challengeTitle: 'Unused hint' }).success, false);
@@ -2215,4 +2277,127 @@ test('[A7] challenge_leaderboard coalesces concurrent reads, isolates single-cal
   const retryResult = await retryRead;
   assert.equal(retryResult.ok, true);
   assert.equal(retryResult.sota.score, 92);
+});
+
+test('[G1] diagnostics returns hostVersion, hostCompatible, hostMinimum alongside CLI and drift without leaking paths or secrets', async () => {
+  const peer = { signal: new AbortController().signal };
+  let service;
+  let hostReply = { hostVersion: '0.2.1-rc.5', hostCompatible: true, hostMinimum: '>=0.2.1-rc.5' };
+  const ctx = {
+    get: () => ({ browserPeer: peer }),
+    invocation: { peer: {} },
+    provide: (_, value) => { service = value; },
+    typert: { register() {} },
+  };
+  registerWorkbenchQueries(ctx, {
+    auth: async () => ({
+      authenticated: true,
+      tokenSource: 'dsh',
+      credentialDrift: { status: 'aligned' },
+    }),
+  }, {}, undefined, undefined, undefined, {
+    cli: { checkVersion: async () => ({ status: 'runnable', version: '0.1.48', observedAt: 100 }) },
+    resolveHostInfo: async () => hostReply,
+  });
+
+  // Non-browser peers are rejected.
+  assert.deepEqual(await service.query({ action: 'diagnostics' }), { ok: false, error: 'user_action_required' });
+
+  // Admitted browser peer receives host compatibility fields plus existing CLI/drift/auth fields.
+  ctx.invocation.peer = peer;
+  const full = await service.query({ action: 'diagnostics' });
+  assert.equal(full.ok, true);
+  assert.equal(full.cliVersion, '0.1.48');
+  assert.equal(full.cliStatus, 'runnable');
+  assert.equal(full.hostVersion, '0.2.1-rc.5');
+  assert.equal(full.hostCompatible, true);
+  assert.equal(full.hostMinimum, '>=0.2.1-rc.5');
+  assert.deepEqual(full.credentialDrift, { status: 'aligned' });
+  assert.equal(full.auth.authenticated, true);
+
+  // Unsafe hostVersion values (paths or tokens) are sanitized to null; incompatible host is reported.
+  hostReply = { hostVersion: 'C:\\Users\\secret\\dsh-0.2.0', hostCompatible: false, hostMinimum: '>=0.2.1-rc.5' };
+  const incompatible = await service.query({ action: 'diagnostics' });
+  assert.equal(incompatible.ok, true);
+  assert.equal(incompatible.hostVersion, null);
+  assert.equal(incompatible.hostCompatible, false);
+  assert.equal(incompatible.hostMinimum, '>=0.2.1-rc.5');
+
+  // Throwing host lookup never fails diagnostics and falls back to package minimum.
+  registerWorkbenchQueries(ctx, {}, {}, undefined, undefined, undefined, {
+    cli: { checkVersion: async () => ({ status: 'not_found' }) },
+    resolveHostInfo: async () => { throw new Error('/private/path/token_secret'); },
+  });
+  const fallback = await service.query({ action: 'diagnostics' });
+  assert.equal(fallback.ok, true);
+  assert.equal(fallback.cliStatus, 'not_found');
+  assert.equal(fallback.hostVersion, null);
+  assert.equal(fallback.hostCompatible, null);
+  assert.equal(fallback.hostMinimum, '>=0.2.1-rc.5');
+  assert.equal(JSON.stringify(fallback).includes('private'), false);
+});
+
+test('[G1] inspectHostEnvironment checks boot.evaluatePluginCompatibility and safely reads host version metadata', async () => {
+  assert.equal(sanitizeHostVersion('v0.2.1-rc.5'), '0.2.1-rc.5');
+  assert.equal(sanitizeHostVersion('0.2.1'), '0.2.1');
+  assert.equal(sanitizeHostVersion('/home/alice/dsh'), null);
+  assert.equal(sanitizeHostVersion('pg_token_123'), null);
+
+  let checkedManifest;
+  const compatible = await inspectHostEnvironment({
+    hostModule: async (name) => {
+      assert.equal(name, '@deepseek-ai/dsh-app-boot');
+      return {
+        DSH_VERSION: '0.2.1-rc.5',
+        evaluatePluginCompatibility(manifest) {
+          checkedManifest = manifest;
+          return undefined;
+        },
+      };
+    },
+    manifest: { name: 'dsh-playground', version: '0.9.0-beta.3', engines: { dsh: '>=0.2.1-rc.5' } },
+  });
+  assert.deepEqual(compatible, { hostVersion: '0.2.1-rc.5', hostCompatible: true, hostMinimum: '>=0.2.1-rc.5' });
+  assert.equal(checkedManifest.engines.dsh, '>=0.2.1-rc.5');
+
+  const incompatible = await inspectHostEnvironment({
+    hostModule: async () => ({
+      version: '0.1.9',
+      evaluatePluginCompatibility: () => ({ reason: 'dsh_too_old' }),
+    }),
+    manifest: { engines: { dsh: '>=0.2.1-rc.5' } },
+  });
+  assert.deepEqual(incompatible, { hostVersion: '0.1.9', hostCompatible: false, hostMinimum: '>=0.2.1-rc.5' });
+
+  const unavailable = await inspectHostEnvironment({
+    hostModule: async () => { throw new Error('module_not_found'); },
+    manifest: { engines: { dsh: '>=0.2.1-rc.5' } },
+  });
+  assert.deepEqual(unavailable, { hostVersion: null, hostCompatible: null, hostMinimum: '>=0.2.1-rc.5' });
+
+  // Probes the canonical getDshRuntimeVersion() export on @deepseek-ai/dsh-app-boot first.
+  const runtimeGetter = await inspectHostEnvironment({
+    hostModule: async () => ({
+      getDshRuntimeVersion: () => '0.2.2-rc.5',
+      version: '0.1.0',
+      evaluatePluginCompatibility: () => undefined,
+    }),
+    manifest: { engines: { dsh: '>=0.2.1-rc.5' } },
+  });
+  assert.deepEqual(runtimeGetter, { hostVersion: '0.2.2-rc.5', hostCompatible: true, hostMinimum: '>=0.2.1-rc.5' });
+
+  // Rejects arbitrary ancestor package.json versions (such as the plugin's own dsh-playground package.json).
+  const pluginEntry = fileURLToPath(new URL('../index.js', import.meta.url));
+  const ownPackageCtx = {
+    get(key) {
+      if (key === 'profileContext') return { installAnchor: pluginEntry };
+      return undefined;
+    },
+  };
+  const rejectedOwnPkg = await inspectHostEnvironment({
+    ctx: ownPackageCtx,
+    hostModule: async () => ({}),
+    manifest: { name: 'dsh-playground', version: '0.9.0-beta.3', engines: { dsh: '>=0.2.1-rc.5' } },
+  });
+  assert.deepEqual(rejectedOwnPkg, { hostVersion: null, hostCompatible: null, hostMinimum: '>=0.2.1-rc.5' });
 });

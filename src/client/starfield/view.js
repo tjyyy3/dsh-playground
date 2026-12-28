@@ -1,10 +1,12 @@
 import * as React from 'react';
-import { attemptScore } from '../../../lib/task/evidence.js';
+import { attemptScore, scoreDimensions } from '../../../lib/task/evidence.js';
 import { h } from '../shared/react.js';
 import { msg, usePluginLanguage } from '../shared/preferences.js';
 import { useBookmarks } from '../shared/bookmarks.js';
+import { ShareCardModal } from '../shared/share-modal.js';
 import { webRootOf } from '../shared/web-address.js';
 import { ChallengeDetailDrawer } from '../catalog/detail.js';
+import { buildResultSummaryText, renderScorecardShareCanvas, scorecardShareFilename } from '../tasks/scorecard-share.js';
 import {
   HIGH_DENSITY_THRESHOLD,
   WORLD_H,
@@ -41,11 +43,36 @@ const RAIL_WIDTH_MIN = 260;
 const RAIL_WIDTH_MAX = 580;
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const accountEvidenceMemory = new Map();
-function saveAccountEvidenceMemory(authScope, items) {
+const rejectedAccountAuth = new Map();
+function saveAccountEvidenceMemory(authScope, items, savedAt = Date.now()) {
   accountEvidenceMemory.delete(authScope);
-  accountEvidenceMemory.set(authScope, items);
+  accountEvidenceMemory.set(authScope, {
+    items: Array.isArray(items) ? items.slice(0, ACCOUNT_EVIDENCE_MAX_ITEMS) : [],
+    savedAt,
+  });
   while (accountEvidenceMemory.size > 8) {
     accountEvidenceMemory.delete(accountEvidenceMemory.keys().next().value);
+  }
+}
+
+function markAccountAuthRejected(authScope, authRevision, code) {
+  rejectedAccountAuth.delete(authScope);
+  rejectedAccountAuth.set(authScope, { authRevision, code });
+  while (rejectedAccountAuth.size > 8) {
+    rejectedAccountAuth.delete(rejectedAccountAuth.keys().next().value);
+  }
+}
+
+function clearAccountEvidenceCache(authScope) {
+  try {
+    const parsed = readStorageJson(ACCOUNT_EVIDENCE_STORAGE_KEY);
+    if (parsed?.authScope === authScope) {
+      const storage = globalThis.window?.localStorage;
+      if (typeof storage?.removeItem === 'function') storage.removeItem(ACCOUNT_EVIDENCE_STORAGE_KEY);
+      else writeStorageJson(ACCOUNT_EVIDENCE_STORAGE_KEY, null);
+    }
+  } catch {
+    // Ignore restricted storage errors.
   }
 }
 
@@ -88,27 +115,71 @@ const SOTA_STORAGE_KEY = 'playground.starfield.sota.v1';
 const ACCOUNT_EVIDENCE_STORAGE_KEY = 'playground.starfield.accountEvidence.v1';
 const SOTA_TTL_MS = 60 * 60 * 1000;
 const ACCOUNT_EVIDENCE_TTL_MS = 4 * 60 * 60 * 1000;
+const ACCOUNT_EVIDENCE_STALE_MAX_MS = 7 * 24 * 60 * 60 * 1000;
+const ACCOUNT_EVIDENCE_RETRY_DELAY_MS = 2000;
 const ACCOUNT_EVIDENCE_MAX_ITEMS = 200;
 const SOTA_CONCURRENCY = 4;
 const CATALOG_CONCURRENCY = 4;
+const NON_TRANSIENT_AUTH_ERRORS = new Set([
+  'authentication_required',
+  'account_changed',
+  'identity_unknown',
+  'platform_changed',
+]);
+const isNonTransientAuthError = (code) => NON_TRANSIENT_AUTH_ERRORS.has(code);
+
+function readAccountEvidenceEntry(entry, { allowStale = false, bounded = true } = {}) {
+  if (!entry || !Array.isArray(entry.items)) return null;
+  const maxAge = allowStale ? ACCOUNT_EVIDENCE_STALE_MAX_MS : ACCOUNT_EVIDENCE_TTL_MS;
+  if (Date.now() - (entry.savedAt ?? 0) > maxAge) return null;
+  return bounded ? entry.items.slice(0, ACCOUNT_EVIDENCE_MAX_ITEMS) : entry.items;
+}
+
+function loadAccountEvidenceMemory(authScope, options) {
+  const entry = accountEvidenceMemory.get(authScope);
+  if (!entry) return null;
+  const items = readAccountEvidenceEntry(entry, options);
+  if (!items && Date.now() - (entry.savedAt ?? 0) > ACCOUNT_EVIDENCE_STALE_MAX_MS) {
+    accountEvidenceMemory.delete(authScope);
+  }
+  return items;
+}
 
 // `accountEvidence` is the Host's already-whitelisted attempt-evidence list
 // (challenge id/title, score and status metadata only; zero tokens/secrets).
-// Keep a bounded, auth-scoped SWR copy so a restart paints the full starfield
-// in one frame instead of flashing workspace -> account -> schedules -> catalog.
-function loadAccountEvidenceCache(authScope) {
+// Keep a bounded, auth-scoped SWR copy (with up to 7d Stale-If-Error fallback)
+// so a restart paints the full starfield in one frame and transient refresh
+// failures preserve the last verified account-wide snapshot.
+function loadAccountEvidenceCache(authScope, options) {
   const parsed = readStorageJson(ACCOUNT_EVIDENCE_STORAGE_KEY);
-  if (parsed?.authScope !== authScope || !Array.isArray(parsed.items)) return null;
-  if (Date.now() - (parsed.savedAt ?? 0) > ACCOUNT_EVIDENCE_TTL_MS) return null;
-  return parsed.items.slice(0, ACCOUNT_EVIDENCE_MAX_ITEMS);
+  if (parsed?.authScope !== authScope) return null;
+  return readAccountEvidenceEntry(parsed, options);
 }
 
-function saveAccountEvidenceCache(authScope, items) {
+function saveAccountEvidenceCache(authScope, items, savedAt = Date.now()) {
   writeStorageJson(ACCOUNT_EVIDENCE_STORAGE_KEY, {
     authScope,
     items: Array.isArray(items) ? items.slice(0, ACCOUNT_EVIDENCE_MAX_ITEMS) : [],
-    savedAt: Date.now(),
+    savedAt,
   });
+}
+
+function accountEvidenceNoticeText(errorCode, hasCachedAccountEvidence) {
+  if (errorCode === 'account_changed') {
+    return msg('账号已更改，请重新检测登录状态；当前仅显示本地任务', 'Account changed. Check sign-in again; showing local tasks only');
+  }
+  if (errorCode === 'authentication_required') {
+    return msg('登录状态已失效，请重新登录；当前仅显示本地任务', 'Sign-in required; showing local tasks only');
+  }
+  if (errorCode === 'identity_unknown') {
+    return msg('无法确认当前账号，请重新检测登录状态；当前仅显示本地任务', 'Could not verify the account. Check sign-in again; showing local tasks only');
+  }
+  if (errorCode === 'platform_changed') {
+    return msg('任务平台已更改，请核对连接设置；当前仅显示本地任务', 'Platform changed. Check Connection settings; showing local tasks only');
+  }
+  return hasCachedAccountEvidence
+    ? msg('全账号战绩刷新失败，当前显示上次缓存', 'Refresh failed; showing cached account submissions')
+    : msg('全账号提交读取失败，当前仅显示本地任务', 'Could not load account submissions; showing local tasks only');
 }
 
 function loadSotaCache(authScope) {
@@ -515,6 +586,8 @@ export function StarfieldView({
   const [hoveredStarKey, setHoveredStarKey] = React.useState(null);
   const [isDragging, setIsDragging] = React.useState(false);
   const [drawerChallenge, setDrawerChallenge] = React.useState(null);
+  const [shareTarget, setShareTarget] = React.useState(null);
+  const [shareDetail, setShareDetail] = React.useState({});
 
   const markerPrefix = `pg-sf-${React.useId()}`;
   const pageRef = React.useRef(null);
@@ -543,24 +616,106 @@ export function StarfieldView({
     ? schedulesState.memberships
     : loadSchedulesCache(controllerSelection, baseScope);
 
-  // 2. Full account-wide attempt evidence when signed in (with in-memory + localStorage SWR across restarts).
+  // 2. Full account-wide attempt evidence when signed in (with in-memory + localStorage SWR across restarts,
+  // plus Stale-If-Error fallback and SubmitPage historyItems fallback while loading/retrying).
+  const initialRejection = verified ? rejectedAccountAuth.get(authScope) : null;
+  const initiallyRejected = Boolean(initialRejection && initialRejection.authRevision === authRevision);
   const [accountEvidenceState, setAccountEvidenceState] = React.useState(() => {
-    const cached = verified ? (accountEvidenceMemory.get(authScope) ?? loadAccountEvidenceCache(authScope)) : null;
-    return cached ? { authScope, items: cached } : null;
+    if (!verified || initiallyRejected) return null;
+    const memEntry = accountEvidenceMemory.get(authScope);
+    const memItems = readAccountEvidenceEntry(memEntry);
+    if (memItems) return { authScope, authRevision, items: memItems, savedAt: memEntry.savedAt, authoritative: false };
+    const parsed = readStorageJson(ACCOUNT_EVIDENCE_STORAGE_KEY);
+    if (parsed?.authScope === authScope) {
+      const diskItems = readAccountEvidenceEntry(parsed);
+      if (diskItems) return { authScope, authRevision, items: diskItems, savedAt: parsed.savedAt, authoritative: false };
+    }
+    return null;
   });
-  const cachedAccountEvidence = verified
-    ? (accountEvidenceState?.authScope === authScope
-      ? accountEvidenceState.items
-      : (accountEvidenceMemory.get(authScope) ?? loadAccountEvidenceCache(authScope)))
+  const [accountEvidenceErrorState, setAccountEvidenceErrorState] = React.useState(() => (
+    initiallyRejected ? { authScope, authRevision, code: initialRejection.code } : null
+  ));
+  const [accountEvidenceRetrying, setAccountEvidenceRetrying] = React.useState(false);
+  const [manualRetry, setManualRetry] = React.useState({ authScope: '', seq: 0 });
+  const lastConsumedManualRetryRef = React.useRef({ authScope: '', seq: 0 });
+  const accountRetryTimerRef = React.useRef(null);
+  const scopeModeRef = React.useRef(scopeMode);
+  scopeModeRef.current = scopeMode;
+
+  const clearAccountEvidenceRetryTimer = React.useCallback(() => {
+    if (accountRetryTimerRef.current != null) {
+      clearTimeout(accountRetryTimerRef.current);
+      accountRetryTimerRef.current = null;
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (scopeMode !== 'account') clearAccountEvidenceRetryTimer();
+  }, [scopeMode, clearAccountEvidenceRetryTimer]);
+
+  const persistedRejection = verified ? rejectedAccountAuth.get(authScope) : null;
+  const accountEvidenceError = verified
+    && accountEvidenceErrorState?.authScope === authScope
+    && accountEvidenceErrorState?.authRevision === authRevision
+    ? accountEvidenceErrorState
+    : (persistedRejection && persistedRejection.authRevision === authRevision
+      ? { authScope, authRevision, code: persistedRejection.code }
+      : null);
+  const authRejected = isNonTransientAuthError(accountEvidenceError?.code);
+
+  const stateEntry = verified && !authRejected && accountEvidenceState?.authScope === authScope
+    ? accountEvidenceState
     : null;
-  const accountEvidence = cachedAccountEvidence ?? (verified ? historyItems : null);
+  const freshStateItems = stateEntry
+    ? readAccountEvidenceEntry(stateEntry, { bounded: !stateEntry.authoritative })
+    : null;
+  const liveStateItems = stateEntry?.authoritative
+    ? readAccountEvidenceEntry(stateEntry, { allowStale: true, bounded: false })
+    : null;
+  const isAuthoritativeEmpty = Boolean(
+    stateEntry?.authoritative
+    && stateEntry.authRevision === authRevision
+    && !accountEvidenceError
+    && Array.isArray(liveStateItems)
+    && liveStateItems.length === 0,
+  );
+  const cachedAccountEvidence = verified && !authRejected
+    ? (freshStateItems ?? liveStateItems ?? loadAccountEvidenceMemory(authScope) ?? loadAccountEvidenceCache(authScope))
+    : null;
+  const staleAccountEvidence = verified && !authRejected && accountEvidenceError && !cachedAccountEvidence
+    ? ((stateEntry ? readAccountEvidenceEntry(stateEntry, { allowStale: true }) : null)
+      ?? loadAccountEvidenceMemory(authScope, { allowStale: true })
+      ?? loadAccountEvidenceCache(authScope, { allowStale: true }))
+    : null;
+  const fallbackHistoryItems = verified && !authRejected && Array.isArray(historyItems) && historyItems.length > 0
+    ? historyItems
+    : null;
+
+  let accountEvidence = null;
+  if (verified && !authRejected) {
+    if (isAuthoritativeEmpty) {
+      accountEvidence = liveStateItems;
+    } else if (Array.isArray(cachedAccountEvidence) && cachedAccountEvidence.length > 0) {
+      accountEvidence = cachedAccountEvidence;
+    } else if (Array.isArray(staleAccountEvidence) && staleAccountEvidence.length > 0) {
+      accountEvidence = staleAccountEvidence;
+    } else if (fallbackHistoryItems) {
+      accountEvidence = fallbackHistoryItems;
+    } else {
+      accountEvidence = cachedAccountEvidence ?? staleAccountEvidence ?? null;
+    }
+  }
+  const hasCachedAccountEvidence = Boolean(
+    !authRejected && Array.isArray(accountEvidence) && accountEvidence.length > 0,
+  );
 
   // Coalesce the first cold-start wave (atlas_schedules + my_attempts) before
-  // committing the first layout. Warm SWR caches skip the gate and paint in 1 frame.
+  // committing the first layout. Warm SWR caches and already-loaded historyItems
+  // skip the gate and paint in 1 frame.
   const [schedulesSettledScope, setSchedulesSettledScope] = React.useState('');
   const [attemptsSettledScope, setAttemptsSettledScope] = React.useState('');
   const schedulesReady = Boolean(liveMemberships) || schedulesSettledScope === baseScope;
-  const attemptsReady = !verified || scopeMode !== 'account' || Boolean(cachedAccountEvidence) || attemptsSettledScope === authScope;
+  const attemptsReady = !verified || scopeMode !== 'account' || authRejected || Boolean(cachedAccountEvidence || fallbackHistoryItems) || attemptsSettledScope === authScope;
   const initializing = Boolean(query) && !(schedulesReady && attemptsReady);
 
   React.useEffect(() => {
@@ -576,8 +731,18 @@ export function StarfieldView({
     return () => abort.abort();
   }, [active, query, baseScope, controllerSelection]);
 
+  const manualRetrySeq = manualRetry.authScope === authScope ? manualRetry.seq : 0;
+  const retryAccountEvidence = React.useCallback(() => {
+    if (!verified || scopeMode !== 'account' || accountEvidenceRetrying) return;
+    setManualRetry((prev) => ({ authScope, seq: prev.authScope === authScope ? prev.seq + 1 : 1 }));
+  }, [verified, scopeMode, accountEvidenceRetrying, authScope]);
+
   React.useEffect(() => {
-    if (!active || !query || !verified) return;
+    clearAccountEvidenceRetryTimer();
+    if (!active || !query || !verified) {
+      setAccountEvidenceRetrying(false);
+      return undefined;
+    }
     const abort = new AbortController();
     const request = platformBase
       ? {
@@ -593,22 +758,72 @@ export function StarfieldView({
           allChallenges: true,
           limit: 100,
         };
-    void query(request, abort.signal).then((result) => {
-      if (abort.signal.aborted || result?.ok === false) return;
-      const resolvedBase = result?.baseUrl || platformBase;
-      const list = Array.isArray(result?.attemptEvidence)
-        ? result.attemptEvidence
-        : Array.isArray(result?.items) ? result.items : null;
-      if (!list) return;
-      const normalized = list.map((item) => (item?.baseUrl || !resolvedBase ? item : { ...item, baseUrl: resolvedBase }));
-      saveAccountEvidenceMemory(authScope, normalized);
-      saveAccountEvidenceCache(authScope, normalized);
-      setAccountEvidenceState({ authScope, items: normalized });
-    }).catch(() => {}).finally(() => {
-      if (!abort.signal.aborted) setAttemptsSettledScope(authScope);
-    });
-    return () => abort.abort();
-  }, [active, query, verified, account, authRevision, platformBase, authScope]);
+    const consumed = lastConsumedManualRetryRef.current;
+    const isManualRetry = manualRetrySeq > 0
+      && (consumed.authScope !== authScope || consumed.seq !== manualRetrySeq);
+    lastConsumedManualRetryRef.current = { authScope, seq: manualRetrySeq };
+    const runFetch = (allowAutoRetry, isRetryAttempt) => {
+      if (isRetryAttempt) setAccountEvidenceRetrying(true);
+      const handleFailure = (errorCode) => {
+        if (abort.signal.aborted) return;
+        const rejected = isNonTransientAuthError(errorCode);
+        if (rejected) {
+          accountEvidenceMemory.delete(authScope);
+          clearAccountEvidenceCache(authScope);
+          markAccountAuthRejected(authScope, authRevision, errorCode);
+          setAccountEvidenceState((prev) => (prev?.authScope === authScope ? null : prev));
+        }
+        setAccountEvidenceErrorState({ authScope, authRevision, code: errorCode });
+        setAccountEvidenceRetrying(false);
+        setAttemptsSettledScope(authScope);
+        if (allowAutoRetry && !rejected && scopeModeRef.current === 'account') {
+          clearAccountEvidenceRetryTimer();
+          accountRetryTimerRef.current = setTimeout(() => {
+            accountRetryTimerRef.current = null;
+            if (abort.signal.aborted || scopeModeRef.current !== 'account') return;
+            runFetch(false, true);
+          }, ACCOUNT_EVIDENCE_RETRY_DELAY_MS);
+          accountRetryTimerRef.current?.unref?.();
+        }
+      };
+      let pending;
+      try {
+        pending = Promise.resolve(query(request, abort.signal));
+      } catch {
+        handleFailure('network_error');
+        return;
+      }
+      void pending.then((result) => {
+        if (abort.signal.aborted) return;
+        const resolvedBase = result?.baseUrl || platformBase;
+        const list = result?.ok !== false
+          ? (Array.isArray(result?.attemptEvidence)
+            ? result.attemptEvidence
+            : Array.isArray(result?.items) ? result.items : null)
+          : null;
+        if (!list) {
+          handleFailure(result?.error?.code || 'load_failed');
+          return;
+        }
+        const normalized = list.map((item) => (item?.baseUrl || !resolvedBase ? item : { ...item, baseUrl: resolvedBase }));
+        const savedAt = Date.now();
+        rejectedAccountAuth.delete(authScope);
+        saveAccountEvidenceMemory(authScope, normalized, savedAt);
+        saveAccountEvidenceCache(authScope, normalized, savedAt);
+        setAccountEvidenceState({ authScope, authRevision, items: normalized, savedAt, authoritative: true });
+        setAccountEvidenceErrorState((prev) => (prev?.authScope === authScope ? null : prev));
+        setAccountEvidenceRetrying(false);
+        setAttemptsSettledScope(authScope);
+      }).catch(() => {
+        handleFailure('network_error');
+      });
+    };
+    runFetch(!isManualRetry, isManualRetry);
+    return () => {
+      clearAccountEvidenceRetryTimer();
+      abort.abort();
+    };
+  }, [active, query, verified, account, authRevision, platformBase, authScope, manualRetrySeq, clearAccountEvidenceRetryTimer]);
 
   const { entries, attemptsByKey } = React.useMemo(
     () => mergeStarfieldChallenges({ scopeMode, accountEvidence, workspaceTasks, platformBase }),
@@ -888,7 +1103,39 @@ export function StarfieldView({
 
   React.useEffect(() => {
     setDrawerChallenge(null);
+    setShareTarget(null);
+    setShareDetail({});
   }, [authScope]);
+
+  // Enrich the Starfield Share modal with full attempt scoring dimensions when opened.
+  React.useEffect(() => {
+    if (!active || !query || !verified || !shareTarget?.attempt?.id) return undefined;
+    const targetAttempt = shareTarget.attempt;
+    const targetKey = JSON.stringify([targetAttempt.challengeId, targetAttempt.id, targetAttempt.baseUrl || platformBase || '']);
+    const abort = new AbortController();
+    setShareDetail((previous) => ({ key: targetKey, attempt: previous.key === targetKey ? previous.attempt : undefined, busy: true }));
+    void query({
+      action: 'attempt',
+      attemptId: targetAttempt.id,
+      challengeId: targetAttempt.challengeId,
+      includeScoringDetails: true,
+      expectedAccountId: String(account),
+      sync: false,
+      ...(targetAttempt.baseUrl || platformBase ? { baseUrl: targetAttempt.baseUrl || platformBase } : {}),
+    }, abort.signal).then((result) => {
+      if (abort.signal.aborted) return;
+      if (result && result.ok !== false && Number(result.id) === targetAttempt.id) {
+        setShareDetail({ key: targetKey, attempt: result, busy: false });
+      } else {
+        setShareDetail((previous) => (previous.key === targetKey ? { ...previous, busy: false } : previous));
+      }
+    }).catch(() => {
+      if (!abort.signal.aborted) {
+        setShareDetail((previous) => (previous.key === targetKey ? { ...previous, busy: false } : previous));
+      }
+    });
+    return () => abort.abort();
+  }, [active, query, verified, account, platformBase, shareTarget]);
 
   const animateCamera = React.useCallback((tx, ty, tz, duration = 420) => {
     cancelCameraAnimation();
@@ -1300,6 +1547,24 @@ export function StarfieldView({
             onClick: () => jumpLevel(2),
           }, msg(...activeSubCluster.labelPair))) : null) : null,
 
+      verified && scopeMode === 'account' && accountEvidenceError ? h('div', {
+        className: 'pg-starfield-evidence-notice',
+        role: 'status',
+        'data-account-evidence-notice': 'true',
+        'data-fallback-mode': hasCachedAccountEvidence ? 'cached' : 'local',
+        'data-error-code': accountEvidenceError.code,
+      },
+      h('span', { className: 'pg-starfield-evidence-notice-text' },
+        h('span', { className: 'pg-starfield-evidence-notice-dot', 'aria-hidden': true }),
+        h('span', null, accountEvidenceNoticeText(accountEvidenceError.code, hasCachedAccountEvidence))),
+      h('button', {
+        type: 'button',
+        className: 'pg-starfield-evidence-retry',
+        'data-action': 'retry-account-evidence',
+        disabled: accountEvidenceRetrying,
+        onClick: retryAccountEvidence,
+      }, accountEvidenceRetrying ? msg('正在重试…', 'Retrying…') : msg('重试加载', 'Retry'))) : null,
+
       initializing ? h('div', { className: 'pg-starfield-loading', 'data-starfield-loading': 'true' },
         h('strong', null, msg('正在整理星海…', 'Gathering your starfield…'))) : entries.length ? h('div', { className: 'pg-starfield-stage', 'data-starfield': 'true', 'data-semantic-level': semLevel },
         h(StarfieldQuickSearch, { key: `${authScope}:${scopeMode}`, layout, catalogs: competitionCatalogs, selectedNebulaId: selectedNebula, metricsOf, onSelect: flyToStar }),
@@ -1628,6 +1893,7 @@ export function StarfieldView({
         },
         onOpenSubmissions,
         onOpenStatement: (ch) => setDrawerChallenge(ch),
+        onShareChallenge: (payload) => setShareTarget(payload),
         onHandoffChallenge,
         onOpenController,
         onBrowseCatalog,
@@ -1642,5 +1908,33 @@ export function StarfieldView({
       account,
       baseUrl: drawerChallenge.baseUrl || platformBase,
       close: () => setDrawerChallenge(null),
-    }) : null);
+    }) : null,
+
+    shareTarget ? (() => {
+      const targetAttempt = shareTarget.attempt;
+      const targetKey = JSON.stringify([targetAttempt.challengeId, targetAttempt.id, targetAttempt.baseUrl || platformBase || '']);
+      const enriched = shareDetail.key === targetKey ? shareDetail.attempt : undefined;
+      const mergedAttempt = enriched ? { ...targetAttempt, ...enriched } : targetAttempt;
+      const shareDims = scoreDimensions(mergedAttempt);
+      const liveSota = shareTarget.starKey ? sotaByKey.get(shareTarget.starKey)?.score : undefined;
+      const shareTopScore = Number.isFinite(liveSota) ? liveSota : shareTarget.topScore;
+      const loadingDetail = Boolean(shareDetail.key === targetKey && shareDetail.busy && !enriched);
+      const shareKey = JSON.stringify([targetKey, shareTopScore, shareDims, shareTarget.competitionName, loadingDetail]);
+      return h(ShareCardModal, {
+        onClose: () => { setShareTarget(null); setShareDetail({}); },
+        loading: loadingDetail,
+        renderKey: shareKey,
+        subtitle: `${challengeDisplayTitle(shareTarget.challenge)} · #${mergedAttempt.id}`,
+        filename: scorecardShareFilename(mergedAttempt),
+        summaryText: buildResultSummaryText(mergedAttempt, shareTopScore),
+        renderCanvas: ({ theme }) => renderScorecardShareCanvas({
+          attempt: mergedAttempt,
+          topScore: shareTopScore,
+          dimensions: shareDims,
+          competitionName: shareTarget.competitionName,
+          liveMemberships,
+          scoreHistory: shareTarget.scoreHistory,
+        }, { theme }),
+      });
+    })() : null);
 }

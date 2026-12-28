@@ -105,6 +105,17 @@ function savedSwitchNote(attempt, current) {
   return msg(`已验证当前账号 ${target}。`, `Verified the current account as ${target}.`);
 }
 
+const AUTH_RETRY_DELAYS_MS = [2500, 6000];
+const AUTH_RECOVERY_THROTTLE_MS = 10_000;
+
+const isPageVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
+
+function isTransientAuthFailure(current) {
+  if (!current || typeof current !== 'object' || current.authenticated) return false;
+  if (['rejected', 'forbidden', 'no_token'].includes(current.reason)) return false;
+  return Boolean(current.error) || current.reason === 'network' || current.reason === 'unavailable';
+}
+
 function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, credentialChanges, onStatusChange, settings, active = true, diagnostics, setControllerCodexAccess }) {
   // `state` is the last auth answer (null until the first one). It stays rendered while a re-check runs,
   // so the controls keep their place; `checking` only marks the re-check.
@@ -133,11 +144,27 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, cr
     && (!state.tokenSource || state.tokenSource === 'none');
   const verifyFirst = (settings && state?.authenticated) || editing || (!state?.authenticated && !firstSignIn);
   const writingToken = scope.pending('write');
+  const recovery = React.useRef({
+    timer: null,
+    retryCount: 0,
+    transientUnavailable: false,
+    deferredWhileHidden: false,
+    lastRecoveryAt: -Infinity,
+  }).current;
+  const clearRetryTimer = () => {
+    if (recovery.timer != null) {
+      clearTimeout(recovery.timer);
+      recovery.timer = null;
+    }
+  };
   const beginChecking = () => {
     setChecking(true);
     onStatusChange?.('checking');
   };
-  const check = async () => {
+  const runCheck = async ({ auto = false } = {}) => {
+    clearRetryTimer();
+    recovery.deferredWhileHidden = false;
+    if (!auto) recovery.retryCount = 0;
     const request = scope.begin('auth');
     if (!request) return;
     beginChecking();
@@ -156,7 +183,34 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, cr
     onStatusChange?.(current.authenticated ? 'authenticated'
       : current.error || ['network', 'unavailable'].includes(current.reason) ? 'unavailable' : 'unauthenticated',
     current.user, current.baseUrl, current.cliUpdate, current.reason, current.credentialDrift);
+    if (isTransientAuthFailure(current)) {
+      recovery.transientUnavailable = true;
+      if (recovery.retryCount < AUTH_RETRY_DELAYS_MS.length && scope.isCurrent()) {
+        if (!isPageVisible()) {
+          recovery.deferredWhileHidden = true;
+        } else {
+          const delay = AUTH_RETRY_DELAYS_MS[recovery.retryCount];
+          recovery.timer = setTimeout(() => {
+            recovery.timer = null;
+            if (!scope.isCurrent() || scope.pending('write') || scope.pending('auth')) return;
+            if (!isPageVisible()) {
+              recovery.deferredWhileHidden = true;
+              return;
+            }
+            recovery.retryCount += 1;
+            void runCheck({ auto: true });
+          }, delay);
+          recovery.timer?.unref?.();
+        }
+      }
+    } else {
+      recovery.transientUnavailable = false;
+      recovery.deferredWhileHidden = false;
+      recovery.retryCount = 0;
+      recovery.lastRecoveryAt = -Infinity;
+    }
   };
+  const check = () => runCheck();
   const cancelDraft = () => {
     page.abort('preview');
     if (!scope.pending('write')) setTokenBusy(false);
@@ -164,6 +218,13 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, cr
     setToken('');
     setTokenError('');
   };
+  React.useLayoutEffect(() => () => {
+    clearRetryTimer();
+    recovery.retryCount = 0;
+    recovery.transientUnavailable = false;
+    recovery.deferredWhileHidden = false;
+    recovery.lastRecoveryAt = -Infinity;
+  }, [scope]);
   React.useLayoutEffect(() => {
     if (active && latest.query === query) return;
     const queryChanged = latest.query !== query;
@@ -177,14 +238,69 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, cr
   }, [query, active]);
   React.useEffect(() => {
     const recheck = () => { void check(); };
+    const recover = ({ fromVisibility = false } = {}) => {
+      if (!scope.isCurrent() || !recovery.transientUnavailable) return;
+      if (!isPageVisible() || scope.pending('auth') || scope.pending('write')) return;
+      const now = Date.now();
+      const remaining = AUTH_RECOVERY_THROTTLE_MS - (now - recovery.lastRecoveryAt);
+      if (remaining > 0) {
+        if (fromVisibility && recovery.deferredWhileHidden && recovery.retryCount < AUTH_RETRY_DELAYS_MS.length && recovery.timer == null) {
+          recovery.timer = setTimeout(() => {
+            recovery.timer = null;
+            if (!scope.isCurrent() || !recovery.transientUnavailable || scope.pending('auth') || scope.pending('write')) return;
+            if (!isPageVisible()) {
+              recovery.deferredWhileHidden = true;
+              return;
+            }
+            if (recovery.retryCount >= AUTH_RETRY_DELAYS_MS.length) {
+              recovery.deferredWhileHidden = false;
+              return;
+            }
+            recovery.deferredWhileHidden = false;
+            recovery.lastRecoveryAt = Date.now();
+            recovery.retryCount += 1;
+            void runCheck({ auto: true });
+          }, remaining);
+          recovery.timer?.unref?.();
+        }
+        return;
+      }
+      const consumeDeferred = fromVisibility && recovery.deferredWhileHidden;
+      if (consumeDeferred && recovery.retryCount >= AUTH_RETRY_DELAYS_MS.length) {
+        recovery.deferredWhileHidden = false;
+        return;
+      }
+      recovery.deferredWhileHidden = false;
+      recovery.lastRecoveryAt = now;
+      if (consumeDeferred) recovery.retryCount += 1;
+      void runCheck({ auto: true });
+    };
+    const onOnline = () => recover();
+    const onVisibility = () => {
+      if (isPageVisible()) recover({ fromVisibility: true });
+    };
+    const win = globalThis.window;
+    const doc = globalThis.document;
     credentialChanges?.addEventListener('message', recheck);
+    win?.addEventListener?.('online', onOnline);
+    doc?.addEventListener?.('visibilitychange', onVisibility);
     recheck();
-    return () => credentialChanges?.removeEventListener('message', recheck);
+    return () => {
+      clearRetryTimer();
+      recovery.deferredWhileHidden = false;
+      credentialChanges?.removeEventListener('message', recheck);
+      win?.removeEventListener?.('online', onOnline);
+      doc?.removeEventListener?.('visibilitychange', onVisibility);
+    };
   }, [scope, credentialChanges, onStatusChange]);
 
   const canWrite = () => active && page.isCurrent() && !scope.pending('write');
   const writeCredential = async (action, onSuccess, onError) => {
     // A credential change invalidates identity reads started before that write.
+    clearRetryTimer();
+    recovery.retryCount = 0;
+    recovery.transientUnavailable = false;
+    recovery.deferredWhileHidden = false;
     scope.abort('auth');
     const readAfterWrite = scope.begin('write');
     if (!readAfterWrite) return;

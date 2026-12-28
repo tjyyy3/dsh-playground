@@ -92,6 +92,7 @@ export function StarfieldInspectorRail({
   onResetScope,
   onOpenSubmissions,
   onOpenStatement,
+  onShareChallenge,
   onHandoffChallenge,
   onOpenController,
   onBrowseCatalog,
@@ -162,6 +163,15 @@ export function StarfieldInspectorRail({
     const gap = hasSota ? metrics.sota - metrics.bestScore : null;
     const localTaskCount = focusedStar.group.rows?.length ?? 0;
     const sortedAttempts = [...(metrics.attempts ?? [])].sort(sortSubmissionRows);
+    let bestScoredAttempt = null;
+    let bestScoredValue = -Infinity;
+    for (const item of sortedAttempts) {
+      const { finalScore } = attemptScore(item);
+      if (Number.isFinite(finalScore) && finalScore > bestScoredValue) {
+        bestScoredValue = finalScore;
+        bestScoredAttempt = item;
+      }
+    }
     return h('div', { className: 'pg-starfield-rail-body', 'data-rail-mode': 'star' },
       h('div', { className: 'pg-sf-rail-header' },
         h('h3', { className: 'pg-sf-rail-title' },
@@ -203,7 +213,33 @@ export function StarfieldInspectorRail({
               bestScore: metrics.bestScore, sota: metrics.sota, submissionCount: metrics.submissionCount || undefined,
               latestAttemptId: sortedAttempts[0]?.id, localTaskCount,
             } }),
-          }, msg('查看题面', 'View statement')) : null)),
+          }, msg('查看题面', 'View statement')) : null,
+          bestScoredAttempt && onShareChallenge ? h('button', {
+            type: 'button',
+            className: 'pg-button',
+            'data-action': 'share-challenge',
+            onClick: () => {
+              const namedSeries = series.filter((nb) => !nb.isOther);
+              const competitionName = namedSeries.length ? namedSeries.map(nebulaName).filter(Boolean).join(' · ') : '';
+              const frontier = computeProgressFrontier(metrics.attempts, { sota: metrics.sota, scoreMax: metrics.scoreMax });
+              onShareChallenge({
+                starKey: focusedStar.key,
+                challenge: ch,
+                attempt: {
+                  ...bestScoredAttempt,
+                  challengeId: bestScoredAttempt.challengeId || ch.id,
+                  challengeTitle: bestScoredAttempt.challengeTitle || ch.title,
+                  challengeTitleZh: bestScoredAttempt.challengeTitleZh || ch.titleZh,
+                  baseUrl: bestScoredAttempt.baseUrl || ch.baseUrl,
+                  ...(competitionName ? { competitionName } : {}),
+                },
+                competitionName,
+                topScore: metrics.sota,
+                scoreMax: metrics.scoreMax,
+                scoreHistory: frontier.points,
+              });
+            },
+          }, msg('分享战绩', 'Share result')) : null)),
       (() => {
         const visibleAttempts = showAllAttempts ? sortedAttempts : sortedAttempts.slice(0, 8);
         return h('section', { className: 'pg-sf-attempts-box', 'data-starfield-attempts': 'true', 'aria-label': msg('提交记录', 'Submissions') },

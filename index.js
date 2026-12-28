@@ -12,6 +12,7 @@ import { authoringProjection, registerAuthoringGuide } from './lib/authoring-cha
 import { createPlaygroundClient } from './lib/api.js';
 import { createReadCache, defaultReadCacheDir } from './lib/read-cache.js';
 import { normalizeSettings, createTokenResolver, pluginConfigTarget } from './lib/host/settings.js';
+import { inspectHostEnvironment } from './lib/host/diagnostics.js';
 import { presentationMeta, promptFailure } from './lib/host/views.js';
 import { registerReadOnlyTools, registerTaskTools } from './lib/host/tools.js';
 import { createValidation } from './lib/validation.js';
@@ -113,6 +114,7 @@ export function apply(ctx, config) {
     scope.inject(['typert'], (queryScope) =>
       registerWorkbenchQueries(queryScope, workflow, controller, releaseQuery, installRelease, client, {
         authoring, cli, validation, readCache, allowControllerCodexChats, resolvePluginConfig: () => pluginConfigTarget(ctx),
+        resolveHostInfo: () => inspectHostEnvironment({ ctx, hostModule }),
       }));
     scope.inject(['systemPrompt'], (promptScope) => {
       registerAuthoringGuide(promptScope, cli, controller);

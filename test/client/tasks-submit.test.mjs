@@ -430,45 +430,47 @@ test('[submit-page] clicking a submission row opens its score while the comparis
   assert.deepEqual(card.props.comparison.map(({ attempt }) => attempt.id), [21, 22]);
 });
 
-test('[submit-page] the linked scorecard starts a validation for the exact attempt and reuses the shared plan', async (t) => {
+test('[submit-page] the scorecard renders next-round optimization by default and keeps persisted validation history in a read-only disclosure', async (t) => {
   const f = await submitFixture(t, { account: 'account-a' });
+  const inspectCalls = [];
   const requests = [];
+  const handoffCalls = [];
   const history = f.renderElement(f.openScores(), { history: { items: [submitFinal] } });
   const score = f.component(history, 'Scorecard');
   const row = { ...score.props.row, session: f.session };
-  const previewDigest = 'a'.repeat(64);
-  const context = { attemptId: 21, challengeId: 'fixture', taskId: f.session.id, score: 71.5 };
-  let observation = { kind: 'blocked', code: 'controller_unavailable' };
-  let startResult = { kind: 'blocked', code: 'preview_changed' };
-  const flow = { enabled: true, entries: [], inspect: async () => observation,
-    update: async (input) => { requests.push(input); return startResult; } };
-  const panel = () => f.component(f.renderElement(score, { row, validationFlow: flow }), 'ValidationPanel');
-  assert.equal(panel().props.start, undefined);
-  await panel().props.previewRequest();
-  assert.equal(panel().props.start, undefined);
-  observation = { kind: 'preview', previewDigest, context: { ...context, score: 80 } };
-  await panel().props.previewRequest();
-  assert.equal(panel().props.start, undefined);
-  assert.equal(panel().props.previewState.value.code, 'attempt_result_changed');
-  observation = { kind: 'preview', previewDigest, context };
-  await panel().props.previewRequest();
-  await panel().props.start('只用 CPU');
-  assert.deepEqual(requests, [{ action: 'start', attemptId: 21, constraint: '只用 CPU', previewDigest }]);
-  assert.equal(panel().props.previewState.value.code, 'preview_changed');
-  assert.equal(panel().props.start, undefined);
-  startResult = { kind: 'ready' };
-  observation = { ...observation, previewDigest: 'b'.repeat(64) };
-  await panel().props.previewRequest();
-  await panel().props.start('只用 CPU');
-  assert.equal(requests.at(-1).previewDigest, observation.previewDigest);
+  const handoff = {
+    direct: { workspaceId: 'ws-1', workspaceName: 'Workspace A', sessionId: 'ctrl-1', controllerCount: 1 },
+    start: (payload, options) => handoffCalls.push({ payload, options }),
+  };
+  const flow = {
+    enabled: true,
+    entries: [],
+    inspect: async () => { inspectCalls.push(true); return { kind: 'blocked', code: 'controller_unavailable' }; },
+    update: async (input) => { requests.push(input); return { kind: 'ready' }; },
+  };
+  const emptyTree = f.renderElement(score, { row, validationFlow: flow, handoff });
+  assert.equal(f.component(emptyTree, 'ValidationPanel'), undefined, 'no legacy ValidationPanel without persisted history');
+  assert.equal(inspectCalls.length, 0, 'does not trigger legacy inspect() RPC');
+  const optCard = f.renderElement(f.component(emptyTree, 'ScoreOptimizationCard'));
+  assert.match(text(optCard), /下一轮提分闭环/);
+  f.btn(optCard, '一键派发主控提分').props.onClick();
+  assert.equal(handoffCalls.length, 1);
+  assert.equal(handoffCalls[0].payload.optimization.attemptId, 21);
+
   const plan = { id: 'plan-21', attemptId: 21, challengeId: 'fixture', status: 'plan_ready',
     plan: { summary: 'Reproduce one example', steps: ['Run the example'] } };
   flow.entries = [{ ...plan, id: 'unrelated', attemptId: 20 }, plan];
-  const current = panel();
-  assert.equal(current.props.entry, plan);
-  assert.equal(current.props.start, undefined);
-  await current.props.confirm();
-  assert.deepEqual(requests.at(-1), { action: 'confirm', id: 'plan-21' });
+  const withHistory = f.renderElement(score, { row, validationFlow: flow, handoff });
+  const disclosure = f.find(withHistory, (node) => node.type === 'details' && node.props?.className?.includes('pg-score-legacy-validation'));
+  assert.ok(disclosure, 'persisted validation record renders in collapsible disclosure');
+  assert.match(text(f.find(disclosure, (node) => node.type === 'summary')), /历史验证记录/);
+  const panel = f.component(disclosure, 'ValidationPanel');
+  assert.equal(panel.props.entry, plan);
+  assert.equal(panel.props.readOnly, true);
+  const entryView = f.renderElement(f.component(f.renderElement(panel), 'ValidationEntry'));
+  const planView = f.renderElement(f.component(entryView, 'ValidationPlan'));
+  assert.equal(f.btn(planView, '确认并派工'), undefined, 'historical record is read-only on Scorecard');
+  assert.equal(requests.length, 0);
 });
 
 test('[submit-page] a definitively refused execution offers an explicit retry of the confirmed plan', async (t) => {
@@ -795,9 +797,10 @@ test('[score feedback] only the open detail receives bounded plain text and the 
   assert.deepEqual(findAll(feedback, (node) => node.type === 'p').map(text), [details.summary, details.info]);
   assert.equal(findAll(feedback, (node) => ['a', 'b'].includes(node.type) || node.props?.dangerouslySetInnerHTML).length, 0);
 
+  const refreshBtn = (tree) => f.find(tree, (node) => node.type === 'button' && node.props?.['aria-label'] === '刷新此条提交结果');
   const refresh = async () => {
-    const read = f.btn(view.update(), '刷新结果').props.onClick();
-    assert.doesNotMatch(text(view.update()), /主办方手动设定|Evaluator score|转人工评审/);
+    const read = refreshBtn(view.update()).props.onClick();
+    assert.equal(refreshBtn(view.update()).props.disabled, true);
     await read;
     return text(view.update());
   };
@@ -853,7 +856,7 @@ test('[score feedback] switching readers or signing out invalidates detail for t
   assert.doesNotMatch(text(render('A')), /Reader A only|主办方手动设定/);
   await settle();
   assert.match(text(render('A')), /主办方手动设定.*Reader A only/);
-  const pending = f.btn(render('A'), '刷新结果').props.onClick();
+  const pending = f.find(render('A'), (node) => node.type === 'button' && node.props?.['aria-label'] === '刷新此条提交结果').props.onClick();
   assert.doesNotMatch(text(render('B')), /Reader A only|主办方手动设定/);
   assert.equal(signals[1].aborted, true);
   newer.resolve(hidden);
@@ -908,7 +911,7 @@ for (const [code, message] of [
     await settle();
     assert.match(text(view.update()), /Previous reader feedback/);
 
-    const pending = f.btn(view.update(), '刷新结果').props.onClick();
+    const pending = f.find(view.update(), (node) => node.type === 'button' && node.props?.['aria-label'] === '刷新此条提交结果').props.onClick();
     await f.btn(scores(), '加载更多').props.onClick();
     const blocked = scores();
     const notice = f.renderElement(f.component(blocked, 'HistoryNotice'));
@@ -940,7 +943,7 @@ test('[score feedback] an older score can supply feedback and equal revisions ke
   const view = renderWithEffects(f, card());
   const draw = () => view.update(card().props);
   const header = (tree) => text(f.find(tree, (node) => node.props?.className === 'pg-score-hero'));
-  const refresh = () => f.btn(draw(), '刷新结果').props.onClick();
+  const refresh = () => f.find(draw(), (node) => node.type === 'button' && node.props?.['aria-label'] === '刷新此条提交结果').props.onClick();
   draw();
   await settle();
   assert.match(header(draw()), /63 \/ 150/);
@@ -955,7 +958,7 @@ test('[score feedback] an older score can supply feedback and equal revisions ke
 
   detail = matching;
   const reread = refresh();
-  assert.doesNotMatch(text(draw()), /Earlier scoring feedback|主办方手动设定/);
+  assert.match(text(draw()), /Earlier scoring feedback/, 'preserves previous detail while refreshing the same scope');
   await reread;
   assert.match(header(draw()), /63 \/ 150/);
   assert.match(text(pane()), /63 \/ 150/);
@@ -984,7 +987,7 @@ test('[submit-race] refreshes score details when the same attempt gains a final 
   initial.resolve(old);
   await settle();
   assert.match(text(view.update(card(evaluating).props)), /oldMetric/);
-  const manual = f.btn(view.update(card(evaluating).props), '刷新结果').props.onClick();
+  const manual = f.find(view.update(card(evaluating).props), (node) => node.type === 'button' && node.props?.['aria-label'] === '刷新此条提交结果').props.onClick();
   assert.equal(inputs.length, 2);
   assert.equal(inputs[0].sync, false);
   assert.equal(inputs[1].sync, undefined);
@@ -1127,12 +1130,31 @@ for (const score of [94.5, 95, 0]) {
   });
 }
 
+function shareTrigger(f, root, language = 'zh') {
+  const label = language === 'zh' ? '分享战绩' : 'Share result';
+  return f.find(root, (node) => node.type === 'button' && node.props?.['data-action'] === 'share-result' && node.props?.['aria-label'] === label);
+}
+
+function openSummaryShare(t, page, language = 'zh') {
+  const trigger = shareTrigger(page.f, page.tree(), language);
+  assert.ok(trigger, 'Scorecard header exposes Share result icon trigger');
+  trigger.props.onClick();
+  const modalEl = page.f.component(page.tree(), 'ShareCardModal');
+  assert.ok(modalEl, 'clicking Share result opens ShareCardModal');
+  const modal = renderWithEffects(page.f, modalEl);
+  t.after(() => modal.unmount());
+  return {
+    modal,
+    tree: () => modal.update(page.f.component(page.tree(), 'ShareCardModal')?.props || modalEl.props),
+  };
+}
+
 for (const [name, board] of [['hidden', { ok: true, unavailable: true }], ['empty', { ok: true, challengeId: 'fixture', topScore: 0, sampleCount: 0 }],
   ['other challenge', { ok: true, challengeId: 'other', topScore: 99, sampleCount: 20 }], ['failed', { ok: false }]]) {
   test(`[scorecard] omits the benchmark for a ${name} public board`, async (t) => {
     const page = await publicScorecard(t, { board });
     assert.doesNotMatch(text(page.tree()), /公开榜最高|距榜首差/);
-    assert.ok(page.f.btn(page.tree(), '复制战绩摘要'));
+    assert.ok(shareTrigger(page.f, page.tree(), 'zh'));
   });
 }
 
@@ -1140,7 +1162,7 @@ test('[scorecard] does not query or share provisional and hidden scores', async 
   const attempt = { ...submitFinal, scoringState: { state: 'provisional', scoreIsFinal: false, provisionalScore: 82 } };
   const page = await publicScorecard(t, { attempt });
   assert.equal(page.calls.some(([input]) => input.action === 'challenge_leaderboard'), false);
-  assert.equal(page.f.btn(page.tree(), '复制战绩摘要'), undefined);
+  assert.equal(shareTrigger(page.f, page.tree(), 'zh'), undefined);
   assert.doesNotMatch(text(page.tree()), /公开榜最高|距榜首差/);
 });
 
@@ -1163,11 +1185,12 @@ test('[scorecard] copies a plain-text public result, excluding credentials, iden
     token: 'synthetic-token-secret', accountId: 'private-account-id', cwd: '/private/workspace', outputs_path: 'C:\\private\\bundle.zip',
     scorecard: JSON.stringify({ private: 'Bearer synthetic-scorecard-secret', path: '/private/run' }) };
   const page = await publicScorecard(t, { attempt });
-  await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+  const share = openSummaryShare(t, page);
+  await page.f.btn(share.tree(), '复制文字摘要').props.onClick();
   assert.deepEqual(copied, ['【Bohrium Playground 战绩】\n赛题：Test challenge\n最终得分：71.5（距公开榜首差 23）\n提交编号：#21\n模型 / Harness：model-v1 · dsh-v2\n赛题链接：https://example.test/challenge/fixture']);
   assert.doesNotMatch(copied[0], /synthetic-|private|Bearer|author|account|token|@|[A-Z]:\\|\/private\//i);
   assert.doesNotMatch(copied[0], /^(?:#{1,6}\s|-\s)|\*\*|`/m);
-  const tree = page.tree();
+  const tree = share.tree();
   assert.equal(page.f.btn(tree, '✓ 已复制').props['data-copied'], 'true');
   const status = page.f.find(tree, (node) => node.props?.role === 'status');
   assert.equal(status.props.className, 'pg-sr-only');
@@ -1182,7 +1205,8 @@ for (const harness of ['/harness', './local/harness', '~/local/harness'].flatMap
     let copied;
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: async (value) => { copied = value; } } } });
     const page = await publicScorecard(t, { attempt: { ...submitFinal, harness } });
-    await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+    const share = openSummaryShare(t, page);
+    await page.f.btn(share.tree(), '复制文字摘要').props.onClick();
     assert.doesNotMatch(copied, /模型 \/ Harness|local|\/harness/);
   });
 }
@@ -1194,15 +1218,16 @@ for (const mode of ['unavailable', 'denied']) {
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: mode === 'unavailable' ? undefined
       : { clipboard: { writeText: async () => { throw Error('Denied'); } } } });
     const page = await publicScorecard(t, { board: { ok: true, unavailable: true } });
-    await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
-    const preview = page.f.find(page.tree(), (node) => node.type === 'textarea');
+    const share = openSummaryShare(t, page);
+    await page.f.btn(share.tree(), '复制文字摘要').props.onClick();
+    const preview = page.f.find(share.tree(), (node) => node.type === 'textarea');
     assert.equal(preview.props.readOnly, true);
     assert.equal(preview.props['aria-label'], '战绩摘要');
     assert.match(preview.props.value, /最终得分：71\.5\n提交编号：#21/);
     assert.doesNotMatch(preview.props.value, /公开榜|undefined|null/);
     assert.doesNotMatch(preview.props.value, /^(?:#{1,6}\s|-\s)|\*\*|`/m);
-    assert.equal(page.f.btn(page.tree(), '复制战绩摘要').props['data-copied'], undefined);
-    assert.match(text(page.tree()), /请选中文本手动复制/);
+    assert.equal(page.f.btn(share.tree(), '复制文字摘要').props['data-copied'], undefined);
+    assert.match(text(share.tree()), /请选中文本手动复制/);
   });
 }
 
@@ -1214,7 +1239,8 @@ test('[scorecard] shares English public labels and redacts unsafe title and opti
   const page = await publicScorecard(t, { browser: { localStorage: { getItem: (key) => key.endsWith('language') ? 'en' : null } },
     attempt: { ...submitFinal, challengeTitle: '## **Challenge** [example](file:///private/run) Bearer synthetic-title-secret private@example.test', modelTag: '**Bearer synthetic-tag-secret**', harness: 'C:\\private\\harness' } });
   assert.match(text(page.tree()).replace(/\s+/g, ' '), /Top public score 94\.5 · 23 behind top/);
-  await page.f.btn(page.tree(), 'Copy result summary').props.onClick();
+  const share = openSummaryShare(t, page, 'en');
+  await page.f.btn(share.tree(), 'Copy text summary').props.onClick();
   assert.match(copied, /^Bohrium Playground result\nChallenge: /);
   assert.match(copied, /Final score: 71\.5/);
   assert.match(copied, /\(23 behind the top public score\)/);
@@ -1222,8 +1248,8 @@ test('[scorecard] shares English public labels and redacts unsafe title and opti
   assert.doesNotMatch(copied, /synthetic-(?:tag|title)-secret|private@example\.test|C:\\|\/private\/|Model \/ Harness/);
   assert.match(copied, /Challenge: Challenge example/);
   assert.doesNotMatch(copied, /^(?:#{1,6}\s|-\s)|\*\*|`|\\[\[\]]/m);
-  assert.equal(page.f.btn(page.tree(), '✓ Copied').props['data-copied'], 'true');
-  assert.equal(text(page.f.find(page.tree(), (node) => node.props?.role === 'status')), 'Result summary copied');
+  assert.equal(page.f.btn(share.tree(), '✓ Copied').props['data-copied'], 'true');
+  assert.equal(text(page.f.find(share.tree(), (node) => node.props?.role === 'status')), 'Result summary copied');
 });
 
 function mockClipboard(t, writeText) {
@@ -1243,7 +1269,8 @@ for (const language of ['zh', 'en']) {
         modelTag: '**model_v1_build_2**', harness: '[Harness](#runner) `dsh-v2`' },
       board: { ok: true, unavailable: true },
     });
-    await page.f.btn(page.tree(), language === 'zh' ? '复制战绩摘要' : 'Copy result summary').props.onClick();
+    const share = openSummaryShare(t, page, language);
+    await page.f.btn(share.tree(), language === 'zh' ? '复制文字摘要' : 'Copy text summary').props.onClick();
     const lines = copied.split('\n');
     assert.equal(lines[1], `${language === 'zh' ? '赛题：' : 'Challenge: '}Readable score details draft Useful result Follow-up`);
     assert.equal(lines[4], `${language === 'zh' ? '模型 / Harness：' : 'Model / Harness: '}model_v1_build_2 · Harness dsh-v2`);
@@ -1260,7 +1287,8 @@ test('[scorecard] falls back when formatting has no readable title or tag text',
     attempt: { ...submitFinal, challengeTitle: '### **``**', modelTag: '**``**', harness: '~~~~' },
     board: { ok: true, unavailable: true },
   });
-  await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+  const share = openSummaryShare(t, page);
+  await page.f.btn(share.tree(), '复制文字摘要').props.onClick();
   assert.match(copied, /\n赛题：Playground 赛题\n/);
   assert.doesNotMatch(copied, /模型 \/ Harness|\*|`|~~/);
   assert.ok(copied.split('\n').at(-1).endsWith(`/challenge/${submitFinal.challengeId}`));
@@ -1274,7 +1302,8 @@ for (const challengeId of [undefined, null, '', 'invalid challenge id']) {
       attempt: { ...submitFinal, challengeId, challengeTitle: '**Readable**' },
       board: { ok: true, unavailable: true },
     });
-    await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+    const share = openSummaryShare(t, page);
+    await page.f.btn(share.tree(), '复制文字摘要').props.onClick();
     assert.equal(copied, '【Bohrium Playground 战绩】\n赛题：Readable\n最终得分：71.5\n提交编号：#21');
   });
 }
@@ -1301,7 +1330,8 @@ for (const language of ['zh', 'en']) {
         attempt: { ...submitFinal, scoringState: { scoreIsFinal: true, displayScore: score } },
         board: { ok: true, challengeId: submitFinal.challengeId, topScore, sampleCount: 1 },
       });
-      await page.f.btn(page.tree(), language === 'zh' ? '复制战绩摘要' : 'Copy result summary').props.onClick();
+      const share = openSummaryShare(t, page, language);
+      await page.f.btn(share.tree(), language === 'zh' ? '复制文字摘要' : 'Copy text summary').props.onClick();
       if (gap) assert.ok(copied.includes(language === 'zh' ? `（距公开榜首差 ${gap}）` : ` (${gap} behind the top public score)`));
       else {
         assert.match(copied, language === 'zh' ? /（已追平或领先公开榜最高分）/ : /\(Matched or exceeded the top public score\)/);
@@ -1319,7 +1349,8 @@ test('[scorecard] omits an unavailable benchmark and invalid public link while r
     attempt: { ...submitFinal, challengeTitle: undefined, challengeId: 'invalid challenge id' },
     board: { ok: true, unavailable: true },
   });
-  await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+  const share = openSummaryShare(t, page);
+  await page.f.btn(share.tree(), '复制文字摘要').props.onClick();
   assert.equal(copied, '【Bohrium Playground 战绩】\n赛题：Playground 赛题\n最终得分：71.5\n提交编号：#21');
 });
 
@@ -1327,18 +1358,19 @@ test('[scorecard] resets the copied label and hidden announcement after 2500ms',
   const clock = copyClock(t);
   mockClipboard(t, async () => {});
   const page = await publicScorecard(t);
-  const status = () => page.f.find(page.tree(), (node) => node.props?.role === 'status');
+  const share = openSummaryShare(t, page);
+  const status = () => page.f.find(share.tree(), (node) => node.props?.role === 'status');
   assert.equal(status().props.className, 'pg-sr-only');
   assert.equal(text(status()), '');
-  await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
-  const copied = page.f.btn(page.tree(), '✓ 已复制');
+  await page.f.btn(share.tree(), '复制文字摘要').props.onClick();
+  const copied = page.f.btn(share.tree(), '✓ 已复制');
   assert.equal(copied.props['data-copied'], 'true');
-  assert.equal(copied.props['data-copy-label'], '复制战绩摘要');
+  assert.equal(copied.props['data-copy-label'], '复制文字摘要');
   clock.tick(2499);
-  assert.ok(page.f.btn(page.tree(), '✓ 已复制'));
+  assert.ok(page.f.btn(share.tree(), '✓ 已复制'));
   assert.equal(text(status()), '已复制战绩摘要');
   clock.tick(1);
-  assert.equal(page.f.btn(page.tree(), '复制战绩摘要').props['data-copied'], undefined);
+  assert.equal(page.f.btn(share.tree(), '复制文字摘要').props['data-copied'], undefined);
   assert.equal(text(status()), '');
 });
 
@@ -1347,15 +1379,16 @@ test('[scorecard] restarts the copied-label timeout on repeated copy', async (t)
   const writeText = t.mock.fn(async () => {});
   mockClipboard(t, writeText);
   const page = await publicScorecard(t);
-  await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+  const share = openSummaryShare(t, page);
+  await page.f.btn(share.tree(), '复制文字摘要').props.onClick();
   clock.tick(2000);
-  await page.f.btn(page.tree(), '✓ 已复制').props.onClick();
+  await page.f.btn(share.tree(), '✓ 已复制').props.onClick();
   clock.tick(500);
-  assert.ok(page.f.btn(page.tree(), '✓ 已复制'));
+  assert.ok(page.f.btn(share.tree(), '✓ 已复制'));
   clock.tick(1999);
-  assert.ok(page.f.btn(page.tree(), '✓ 已复制'));
+  assert.ok(page.f.btn(share.tree(), '✓ 已复制'));
   clock.tick(1);
-  assert.ok(page.f.btn(page.tree(), '复制战绩摘要'));
+  assert.ok(page.f.btn(share.tree(), '复制文字摘要'));
   assert.equal(writeText.mock.callCount(), 2);
   assert.equal(clock.callbacks.length, 2);
   assert.equal(clock.callbacks[0].mock.callCount(), 0, 'the first reset timer was cancelled');
@@ -1368,15 +1401,16 @@ for (const change of ['attempt', 'account', 'inactive']) {
     const writeText = t.mock.fn(async () => {});
     mockClipboard(t, writeText);
     const page = await publicScorecard(t);
-    const oldCopy = page.f.btn(page.tree(), '复制战绩摘要').props.onClick;
+    const share = openSummaryShare(t, page);
+    const oldCopy = page.f.btn(share.tree(), '复制文字摘要').props.onClick;
     await oldCopy();
     const props = change === 'attempt' ? { row: { ...page.element.props.row, attempt: submitOlder, observation: 'older' } }
       : change === 'account' ? { account: 'another-reader' } : { active: false };
     page.view.update(props);
     await settle();
     const tree = page.view.update(props);
-    assert.ok(page.f.btn(tree, '复制战绩摘要'));
-    assert.equal(text(page.f.find(tree, (node) => node.props?.role === 'status')), '');
+    assert.equal(page.f.component(tree, 'ShareCardModal'), undefined, 'scope change closes ShareCardModal');
+    share.modal.unmount();
     const writes = page.f.stateWrites.length;
     clock.tick(3000);
     await oldCopy();
@@ -1390,8 +1424,9 @@ test('[scorecard] releases the copied-label timer on unmount', async (t) => {
   const clock = copyClock(t);
   mockClipboard(t, async () => {});
   const page = await publicScorecard(t);
-  await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
-  page.view.unmount();
+  const share = openSummaryShare(t, page);
+  await page.f.btn(share.tree(), '复制文字摘要').props.onClick();
+  share.modal.unmount();
   const writes = page.f.stateWrites.length;
   clock.tick(3000);
   assert.equal(clock.callbacks[0].mock.callCount(), 0, 'unmount cancelled the reset timer');
@@ -1403,14 +1438,15 @@ test('[scorecard] keeps the manual-copy fallback if a repeated copy is denied', 
   let denied = false;
   mockClipboard(t, async () => { if (denied) throw Error('Denied'); });
   const page = await publicScorecard(t);
-  await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+  const share = openSummaryShare(t, page);
+  await page.f.btn(share.tree(), '复制文字摘要').props.onClick();
   denied = true;
-  await page.f.btn(page.tree(), '✓ 已复制').props.onClick();
+  await page.f.btn(share.tree(), '✓ 已复制').props.onClick();
   clock.tick(3000);
   assert.equal(clock.callbacks[0].mock.callCount(), 0);
-  assert.ok(page.f.btn(page.tree(), '复制战绩摘要'));
-  assert.match(text(page.tree()), /请选中文本手动复制/);
-  assert.equal(page.f.find(page.tree(), (node) => node.type === 'textarea').props.readOnly, true);
+  assert.ok(page.f.btn(share.tree(), '复制文字摘要'));
+  assert.match(text(share.tree()), /请选中文本手动复制/);
+  assert.equal(page.f.find(share.tree(), (node) => node.type === 'textarea').props.readOnly, true);
 });
 
 for (const change of ['scope change', 'unmount']) {
@@ -1420,11 +1456,15 @@ for (const change of ['scope change', 'unmount']) {
       const pending = deferred();
       mockClipboard(t, () => pending.promise);
       const page = await publicScorecard(t);
-      const copying = page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
-      if (change === 'unmount') page.view.unmount();
-      else {
+      const share = openSummaryShare(t, page);
+      const copying = page.f.btn(share.tree(), '复制文字摘要').props.onClick();
+      if (change === 'unmount') {
+        share.modal.unmount();
+        page.view.unmount();
+      } else {
         page.view.update({ account: 'another-reader' });
         await settle();
+        share.modal.unmount();
       }
       const writes = page.f.stateWrites.length;
       if (outcome === 'success') pending.resolve();
@@ -1435,9 +1475,8 @@ for (const change of ['scope change', 'unmount']) {
       assert.equal(page.f.stateWrites.length, writes);
       if (change === 'scope change') {
         const tree = page.view.update({ account: 'another-reader' });
-        assert.ok(page.f.btn(tree, '复制战绩摘要'));
-        assert.equal(page.f.find(tree, (node) => node.type === 'textarea'), undefined);
-        assert.equal(text(page.f.find(tree, (node) => node.props?.role === 'status')), '');
+        assert.ok(shareTrigger(page.f, tree, 'zh'));
+        assert.equal(page.f.component(tree, 'ShareCardModal'), undefined);
       }
     });
   }
@@ -1449,17 +1488,18 @@ test('[scorecard] lets the latest repeated copy own feedback when clipboard repl
   const replies = [first, latest];
   mockClipboard(t, () => replies.shift().promise);
   const page = await publicScorecard(t);
-  const copy = page.f.btn(page.tree(), '复制战绩摘要').props.onClick;
+  const share = openSummaryShare(t, page);
+  const copy = page.f.btn(share.tree(), '复制文字摘要').props.onClick;
   const earlier = copy(), newer = copy();
   latest.resolve();
   await newer;
   first.reject(Error('Denied'));
   await earlier;
-  assert.ok(page.f.btn(page.tree(), '✓ 已复制'));
-  assert.equal(page.f.find(page.tree(), (node) => node.type === 'textarea'), undefined);
+  assert.ok(page.f.btn(share.tree(), '✓ 已复制'));
+  assert.equal(page.f.find(share.tree(), (node) => node.type === 'textarea'), undefined);
   assert.equal(clock.callbacks.length, 1);
   clock.tick(2500);
-  assert.ok(page.f.btn(page.tree(), '复制战绩摘要'));
+  assert.ok(page.f.btn(share.tree(), '复制文字摘要'));
 });
 
 test('[scorecard] ignores a late leaderboard after switching the selected challenge', async (t) => {
@@ -1517,6 +1557,10 @@ test('[submit-page] history rows and scorecard render lightweight dual quota pil
     ...submitFinal, id: 802, countsTowardQuota: true,
     scoringState: { ...submitFinal.scoringState, displayScore: 91, scoreMax: 100 },
   };
+  const freeFinalScored = {
+    ...submitFinal, id: 806, countsTowardQuota: false,
+    scoringState: { ...submitFinal.scoringState, displayScore: 60.46, scoreMax: 100 },
+  };
   const unknownQuota = {
     id: 803, challengeId: 'fixture', challengeTitle: 'Fixture challenge',
     status: 'submitted', createdAt: '2026-12-10T07:00:00Z',
@@ -1543,13 +1587,13 @@ test('[submit-page] history rows and scorecard render lightweight dual quota pil
     const f = await submitFixture(t, lang === 'en'
       ? { browser: { localStorage: { getItem: (key) => key.endsWith('language') ? 'en' : null } } }
       : {});
-    const tree = f.renderElement(f.openScores(), { history: { items: [freeFailed, chargedScored, unknownQuota] } });
+    const tree = f.renderElement(f.openScores(), { history: { items: [freeFailed, chargedScored, freeFinalScored, unknownQuota] } });
     const rows = findAll(tree, (node) => node.type === 'tr').slice(1);
     const pills = rows.map((tr) => {
       const pill = f.find(tr, (node) => node.props?.className === 'pg-quota-pill');
       return pill ? [text(pill), pill.props['data-quota']] : null;
     });
-    assert.deepEqual(pills, [[expectedFree, 'free'], [expectedCharged, 'charged'], null], `table pills (${lang})`);
+    assert.deepEqual(pills, [[expectedFree, 'free'], [expectedCharged, 'charged'], null, null], `table pills (${lang})`);
     assert.equal(text(f.find(rows[0], (node) => node.props?.className === 'pg-subtype-pill')), 'evaluation_error');
     // Score cell remains clean and uncrowded by quota badges.
     const scoreCell = f.find(rows[1], (node) => node.props?.className === 'pg-submit-score-cell');
@@ -1717,16 +1761,18 @@ test('[081] submission confirmation UI explains unstarted and closed challenges 
   }
 });
 
-test('[B27] target_unverified replaces the dead validation form with an actionable controller analysis button in zh and en', async (t) => {
-  for (const [lang, expectedButton, expectedNote] of [
-    ['zh', '带本次成绩交给主控分析', /未绑定本工作区可续聊的原任务/],
-    ['en', 'Ask controller to analyze this score', /not linked to a continuable original task/],
+test('[G2] Scorecard renders the streamlined next-round optimization card in zh and en without legacy inspect calls', async (t) => {
+  for (const [lang, expectedTitle, expectedDispatch, expectedPrefill] of [
+    ['zh', '下一轮提分闭环', '一键派发主控提分', '仅预填草稿'],
+    ['en', 'Next-round optimization', 'Dispatch to controller', 'Prefill draft'],
   ]) {
     const prompts = [];
+    const dispatches = [];
+    let inspectCalls = 0;
     const f = await submitFixture(t, {
       ...(lang === 'en' ? { browser: { localStorage: { getItem: (key) => key.endsWith('language') ? 'en' : null } } } : {}),
       query: async (input) => {
-        if (input.action === 'challenge_leaderboard') return { ok: true, challengeId: input.challengeId, sota: { score: 85 } };
+        if (input.action === 'challenge_leaderboard') return { ok: true, challengeId: input.challengeId, baseUrl: 'https://example.test', sampleCount: 5, topScore: 85 };
         if (input.action === 'attempt') return { ...submitFinal, scoringDetails: { summary: 'Missing citation table on PDF 3' } };
         return { ok: true, items: [submitFinal] };
       },
@@ -1736,44 +1782,73 @@ test('[B27] target_unverified replaces the dead validation form with an actionab
       enabled: true,
       platformBase: 'https://example.test',
       entries: [],
-      inspect: async () => ({ kind: 'blocked', code: 'target_unverified' }),
+      inspect: async () => { inspectCalls += 1; return { kind: 'blocked', code: 'target_unverified' }; },
       update: async () => ({ kind: 'blocked', code: 'target_unverified' }),
+    };
+    const handoff = {
+      direct: { workspaceId: 'ws-1', workspaceName: 'Lab', sessionId: 'ctrl-1', controllerCount: 1 },
+      start: (payload, options) => dispatches.push({ payload, options }),
     };
     const scoreEl = f.component(f.renderElement(f.openScores(), {
       history: { items: [submitFinal] },
       validationFlow: flow,
-      onAnalyzeScore: (prompt) => prompts.push(prompt),
+      handoff,
+      onAnalyzeScore: (prompt, kind) => prompts.push({ prompt, kind }),
     }), 'Scorecard');
     const scoreView = renderWithEffects(f, scoreEl);
     t.after(() => scoreView.unmount());
     scoreView.update();
     await settle();
-    const validationPanel = f.component(scoreView.update(), 'ValidationPanel');
-    const entry = f.renderElement(f.component(f.renderElement(validationPanel), 'ValidationEntry'));
-    const entryText = text(entry);
-    assert.match(entryText, expectedNote);
-    assert.doesNotMatch(entryText, /找不到已核实关联的原任务|The linked original task could not be verified/);
-    assert.equal(f.find(entry, (node) => node.type === 'form'), undefined, 'hides dead validation form on target_unverified');
-    assert.equal(f.btn(entry, lang === 'zh' ? '重新检查' : 'Check again'), undefined, 'hides pointless recheck button on target_unverified');
-    const analyzeBtn = f.btn(entry, expectedButton);
-    assert.ok(analyzeBtn, `renders analyze button (${lang})`);
-    analyzeBtn.props.onClick();
+    const updated = scoreView.update();
+    assert.equal(inspectCalls, 0, `no legacy validation inspect() call (${lang})`);
+    assert.equal(f.component(updated, 'ValidationPanel'), undefined, `no legacy ValidationPanel without entry (${lang})`);
+    const optCard = f.renderElement(f.component(updated, 'ScoreOptimizationCard'));
+    const cardText = text(optCard);
+    assert.ok(cardText.includes(expectedTitle), `renders card title (${lang})`);
+    assert.match(cardText, /71\.5/);
+    assert.match(cardText, /85/);
+    assert.match(cardText, /Missing citation table on PDF 3/);
+
+    const prefillBtn = f.btn(optCard, expectedPrefill);
+    assert.ok(prefillBtn, `renders prefill button (${lang})`);
+    prefillBtn.props.onClick();
     assert.equal(prompts.length, 1);
-    assert.match(prompts[0], /#21/);
-    assert.match(prompts[0], /71\.5/);
-    assert.match(prompts[0], /Missing citation table on PDF 3/);
+    assert.equal(prompts[0].kind, 'optimization');
+    assert.match(prompts[0].prompt, /#21/);
+    assert.match(prompts[0].prompt, /71\.5/);
+    assert.match(prompts[0].prompt, /Missing citation table on PDF 3/);
+    assert.match(prompts[0].prompt, /depends_on/);
+
+    const dispatchBtn = f.btn(optCard, expectedDispatch);
+    assert.ok(dispatchBtn, `renders dispatch button (${lang})`);
+    dispatchBtn.props.onClick();
+    assert.equal(dispatches.length, 1);
+    assert.equal(dispatches[0].payload.id, 'fixture');
+    assert.equal(dispatches[0].payload.optimization.attemptId, 21);
+    assert.equal(dispatches[0].payload.optimization.sotaScore, 85);
+    assert.deepEqual(dispatches[0].options, { direct: true });
   }
 });
 
-test('[B27] other blocked validation codes keep the explicit alert and recheck button', async (t) => {
+test('[G2] Scorecard keeps legacy ValidationEntry read-only inside a collapsible disclosure when persisted history exists', async (t) => {
   const f = await submitFixture(t);
+  const entry = {
+    id: 'val-old',
+    attemptId: 21,
+    challengeId: 'fixture',
+    status: 'completed',
+    taskLabel: 'Legacy task',
+    plan: { summary: 'Check boundary case', steps: ['Run edge suite'] },
+    result: { summary: 'Edge suite passed', changes: ['Fixed clamp'], outcome: 'Ready to re-evaluate' },
+    note: 'Historical note',
+  };
   const flow = {
     scope: {},
     enabled: true,
     platformBase: 'https://example.test',
-    entries: [],
-    inspect: async () => ({ kind: 'blocked', code: 'controller_unavailable' }),
-    update: async () => ({ kind: 'blocked', code: 'controller_unavailable' }),
+    entries: [entry],
+    inspect: async () => assert.fail('must not inspect for historical read-only validation record'),
+    update: async () => assert.fail('historical read-only record must not mutate'),
   };
   const scoreEl = f.component(f.renderElement(f.openScores(), {
     history: { items: [submitFinal] },
@@ -1782,107 +1857,18 @@ test('[B27] other blocked validation codes keep the explicit alert and recheck b
   }), 'Scorecard');
   const scoreView = renderWithEffects(f, scoreEl);
   t.after(() => scoreView.unmount());
-  scoreView.update();
+  const updated = scoreView.update();
   await settle();
-  const validationPanel = f.component(scoreView.update(), 'ValidationPanel');
-  const entry = f.renderElement(f.component(f.renderElement(validationPanel), 'ValidationEntry'));
-  assert.match(text(entry), /此工作区的主控对话暂不可用/);
-  assert.ok(f.btn(entry, '重新检查'));
-  assert.equal(f.btn(entry, '带本次成绩交给主控分析'), undefined);
-});
-
-test('[B27] ValidationEntry hides the optional constraint form while inspect() is loading and avoids UI flash in zh and en', async (t) => {
-  for (const [lang, expectedLoading, expectedFallback] of [
-    ['zh', /正在核查可关联的原任务…/, /本次提交未绑定本工作区可续聊的原任务/],
-    ['en', /Checking linked original task…/, /not linked to a continuable original task/],
-  ]) {
-    const f = await submitFixture(t, lang === 'en'
-      ? { browser: { localStorage: { getItem: (key) => (key.endsWith('language') ? 'en' : null) } } }
-      : {});
-    const pendingInspect = deferred();
-    const flow = {
-      scope: {},
-      enabled: true,
-      platformBase: 'https://example.test',
-      entries: [],
-      inspect: () => pendingInspect.promise,
-      update: async () => ({ kind: 'blocked', code: 'target_unverified' }),
-    };
-    const scoreEl = f.component(f.renderElement(f.openScores(), {
-      history: { items: [submitFinal] },
-      validationFlow: flow,
-      onAnalyzeScore: () => {},
-    }), 'Scorecard');
-    const scoreView = renderWithEffects(f, scoreEl);
-    t.after(() => scoreView.unmount());
-    // While inspect() is pending, neither the optional constraint form nor preview details should flash.
-    const loadingEntry = f.renderElement(f.component(f.renderElement(f.component(scoreView.update(), 'ValidationPanel')), 'ValidationEntry'));
-    const statusNode = f.find(loadingEntry, (node) => node.type === 'p' && node.props?.role === 'status' && expectedLoading.test(text(node)));
-    assert.ok(statusNode, `renders loading message with role=status (${lang})`);
-    assert.equal(f.find(loadingEntry, (node) => node.type === 'form'), undefined, `hides constraint form while inspecting (${lang})`);
-    assert.doesNotMatch(text(loadingEntry), /限制（可选）|Constraint \(optional\)/, `does not flash constraint label (${lang})`);
-
-    pendingInspect.resolve({ kind: 'blocked', code: 'target_unverified' });
-    await settle();
-    const settledEntry = f.renderElement(f.component(f.renderElement(f.component(scoreView.update(), 'ValidationPanel')), 'ValidationEntry'));
-    assert.match(text(settledEntry), expectedFallback, `transitions cleanly to unlinked fallback (${lang})`);
-    assert.equal(f.find(settledEntry, (node) => node.type === 'form'), undefined, `keeps form hidden after target_unverified (${lang})`);
-  }
-
-  // Successful preview restores the form; failed inspect surfaces validation_unavailable and recheck preserves focus on heading;
-  // retryPlanning entries also gate the form while re-inspecting.
-  const f = await submitFixture(t);
-  let inspectCalls = 0;
-  let nextInspect = deferred();
-  const previewDigest = 'c'.repeat(64);
-  const flow = {
-    scope: {},
-    enabled: true,
-    platformBase: 'https://example.test',
-    entries: [],
-    inspect: () => {
-      inspectCalls += 1;
-      return nextInspect.promise;
-    },
-    update: async () => ({ kind: 'ready' }),
-  };
-  const scoreEl = f.component(f.renderElement(f.openScores(), {
-    history: { items: [submitFinal] },
-    validationFlow: flow,
-  }), 'Scorecard');
-  const scoreView = renderWithEffects(f, scoreEl);
-  t.after(() => scoreView.unmount());
-  scoreView.update();
-  assert.equal(inspectCalls, 1);
-
-  // Rejecting inspect() maps to validation_unavailable and offers recheck.
-  nextInspect.reject(new Error('network blip'));
-  await settle();
-  const failedEntry = f.renderElement(f.component(f.renderElement(f.component(scoreView.update(), 'ValidationPanel')), 'ValidationEntry'));
-  assert.match(text(failedEntry), /暂时无法核实发送内容/);
-  let headingFocused = 0;
-  const headingRef = { current: { focus: () => { headingFocused += 1; } } };
-  const withHeadingRef = f.renderElement(f.component(f.renderElement(f.component(scoreView.update(), 'ValidationPanel'), { headingRef }), 'ValidationEntry'));
-  nextInspect = deferred();
-  f.btn(withHeadingRef, '重新检查').props.onClick();
-  assert.equal(headingFocused, 1, 'recheck moves focus to the persistent validation heading instead of unmounted disclosure');
-  assert.equal(inspectCalls, 2);
-
-  // Resolving to a valid preview restores the constraint form.
-  nextInspect.resolve({ kind: 'preview', previewDigest, context: { attemptId: 21, challengeId: 'fixture', taskId: f.session.id, score: 71.5 } });
-  await settle();
-  const readyEntry = f.renderElement(f.component(f.renderElement(f.component(scoreView.update(), 'ValidationPanel')), 'ValidationEntry'));
-  assert.ok(f.find(readyEntry, (node) => node.type === 'form'), 'restores constraint form when preview succeeds');
-
-  // An existing retryPlanning entry also hides the form while preview re-inspection is loading.
-  const retryEntry = { id: 'val-retry', attemptId: 21, challengeId: 'fixture', status: 'blocked', code: 'prompt_refused', retryPlanning: true };
-  const retryLoading = f.renderElement(f.component(f.renderElement(f.component(scoreView.update(), 'ValidationPanel'), {
-    entry: retryEntry,
-    previewRequest: () => {},
-    previewState: { loading: true },
-  }), 'ValidationEntry'));
-  assert.equal(f.find(retryLoading, (node) => node.type === 'form'), undefined, 'hides retryPlanning form while preview is loading');
-  assert.match(text(retryLoading), /正在核查可关联的原任务…/);
+  const disclosure = f.find(updated, (node) => node.type === 'details' && node.props?.className?.includes('pg-score-legacy-validation'));
+  assert.ok(disclosure);
+  const validationPanel = f.component(disclosure, 'ValidationPanel');
+  assert.equal(validationPanel.props.readOnly, true);
+  const entryTree = f.renderElement(f.component(f.renderElement(validationPanel), 'ValidationEntry'));
+  assert.match(text(entryTree), /验证已完成/);
+  const recordTree = f.renderElement(f.component(entryTree, 'ValidationRecord'));
+  assert.match(text(recordTree), /Historical note/);
+  assert.equal(f.btn(recordTree, '编辑备注'), undefined, 'hides note editing in read-only disclosure');
+  assert.ok(f.btn(recordTree, '复制验证结果'), 'keeps read-only copy button');
 });
 
 test('[B28] submissions history caches across tab switches for 60s, revalidates silently when stale, and exposes an explicit refresh button', async (t) => {
@@ -1904,12 +1890,16 @@ test('[B28] submissions history caches across tab switches for 60s, revalidates 
     challengeTitles: [['fixture', { title: 'Fixture challenge', titleZh: '测试赛题一' }], ['new-ch', { title: 'New Challenge', titleZh: '新赛题二' }]],
   };
   let calls = 0;
+  let initialLimit = null;
   let pendingRefresh = null;
   const f = await submitFixture(t, {
     query: (input) => {
       if (input.action !== 'my_attempts') return { ok: true };
       calls += 1;
-      if (calls === 1) return Promise.resolve(firstBatch);
+      if (calls === 1) {
+        initialLimit = input.limit;
+        return Promise.resolve(firstBatch);
+      }
       pendingRefresh = deferred();
       return pendingRefresh.promise;
     },
@@ -1917,11 +1907,12 @@ test('[B28] submissions history caches across tab switches for 60s, revalidates 
   const page = renderWithEffects(f, f.page);
   t.after(() => page.unmount());
 
-  // First entry into Submissions and scores loads once.
+  // First entry into Submissions and scores loads once with balanced page size 15.
   f.btn(page.update(), '提交记录与评分').props.onClick();
   page.update();
   await settle();
   assert.equal(calls, 1);
+  assert.equal(initialLimit, 15);
   let scores = f.renderElement(f.component(page.update(), 'ScoringPane'));
   assert.match(text(scores), /#21/);
 
@@ -1982,4 +1973,95 @@ test('[B28] submissions history caches across tab switches for 60s, revalidates 
   assert.match(text(scores), /#25/, 'refresh error keeps existing cached rows');
   const failedNotice = f.renderElement(f.component(scores, 'HistoryNotice'));
   assert.match(text(failedNotice), /Temporary upstream hiccup/);
+});
+
+test('[scorecard] ScoringPane passes same-challenge scoreHistory to V3 Frontier Journal poster without /100 or raw harbor_* keys', async (t) => {
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const drawnTexts = [];
+  let bezierCalls = 0;
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      activeElement: null,
+      documentElement: { lang: 'zh-CN', className: '', hasAttribute: () => false, getAttribute: () => null, style: {} },
+      body: { hasAttribute: () => false, getAttribute: () => null, appendChild() {}, removeChild() {} },
+      addEventListener() {},
+      removeEventListener() {},
+      createElement(tag) {
+        if (tag === 'canvas') {
+          const ctx = {
+            font: '12px sans-serif', fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt',
+            textAlign: 'left', textBaseline: 'top',
+            save() {}, restore() {}, translate() {}, setTransform() {}, scale() {}, clip() {}, setLineDash() {},
+            createRadialGradient() { return { addColorStop() {} }; },
+            createLinearGradient() { return { addColorStop() {} }; },
+            beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, quadraticCurveTo() {},
+            bezierCurveTo() { bezierCalls += 1; },
+            strokeRect() {}, fillRect() {}, fill() {}, stroke() {},
+            fillText(v) { drawnTexts.push(String(v)); },
+            measureText(v) { return { width: Array.from(String(v)).length * 8 }; },
+          };
+          return {
+            width: 0, height: 0, style: {},
+            getContext: (kind) => (kind === '2d' ? ctx : null),
+            toBlob: (cb, type) => cb(new Blob(['png'], { type: type || 'image/png' })),
+            toDataURL: () => 'data:image/png;base64,AAAA',
+          };
+        }
+        throw new Error(`Unexpected tag ${tag}`);
+      },
+    },
+  });
+  t.after(() => {
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc);
+    else delete globalThis.document;
+  });
+
+  const round1 = {
+    ...submitOlder,
+    id: 185501,
+    challengeId: 'husihan-hsh-qi-0001-66e37f38',
+    challengeTitleZh: '为量子运算备齐原子',
+    createdAt: '2026-12-26T04:00:00Z',
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 56.76, scoreMax: 100 },
+  };
+  const round2 = {
+    ...submitFinal,
+    id: 185540,
+    challengeId: 'husihan-hsh-qi-0001-66e37f38',
+    challengeTitleZh: '为量子运算备齐原子',
+    createdAt: '2026-12-28T04:00:00Z',
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 60.67, scoreMax: 100 },
+    scorecard: JSON.stringify({ dimensions: { harbor_replay_executed: 1, harbor_reward: 0.6067, harbor_score: 60.67 } }),
+  };
+
+  const f = await submitFixture(t, {
+    query: async (input) => (input.action === 'challenge_leaderboard'
+      ? { ok: true, challengeId: round2.challengeId, topScore: 66.43, sampleCount: 18 }
+      : round2),
+  });
+  const pane = f.renderElement(f.openScores(), { history: { items: [round2, round1] } });
+  const scoreEl = f.component(pane, 'Scorecard');
+  const view = renderWithEffects(f, scoreEl);
+  t.after(() => view.unmount());
+  view.update({});
+  await settle();
+
+  shareTrigger(f, view.update({}), 'zh').props.onClick();
+  const modalEl = f.component(view.update({}), 'ShareCardModal');
+  assert.ok(modalEl);
+  const modal = renderWithEffects(f, modalEl);
+  t.after(() => modal.unmount());
+  modal.update(modalEl.props);
+
+  assert.ok(bezierCalls > 0, 'Scorecard renders V3 Bezier climb curve from same-challenge history items');
+  const joined = drawnTexts.join('\n');
+  assert.match(joined, /未来产业专项赛/);
+  assert.match(joined, /60\.67/);
+  assert.match(joined, /2 轮迭代 · \+3\.91/);
+  assert.match(joined, /ITERATION TRAJECTORY VS SOTA HORIZON/);
+  assert.match(joined, /SOTA 66\.43/);
+  assert.doesNotMatch(joined, /\/\s*100\b/, 'no /100 when SOTA exists');
+  assert.doesNotMatch(joined, /harbor_replay_executed|harbor_reward|harbor_score/i, 'no raw internal harbor keys on poster');
+  assert.doesNotMatch(joined, /已自动脱敏|仅含公开得分/i, 'no privacy disclaimer printed on artwork');
 });
