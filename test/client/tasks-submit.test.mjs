@@ -236,8 +236,8 @@ test('[submit-page] history uses concise scores, raw rounded tooltips and non-wr
   const relation = f.find(tree, (node) => node.props?.className === 'pg-submit-relation');
   assert.equal(relation.props.title, '本人 · 本对话');
   assert.equal(text(relation), '本人 本对话');
-  const challenge = f.find(tree, (node) => node.props?.className === 'pg-submit-challenge');
-  assert.equal(challenge.props.title, items[0].challengeTitle);
+  const challenge = f.find(tree, (node) => node.props?.className === 'pg-history-title');
+  assert.equal(f.find(challenge, (node) => node.type === 'strong').props.title, items[0].challengeTitle);
   const badge = f.find(tree, (node) => node.props?.className === 'pg-badge pg-submit-status');
   assert.equal(badge.props['data-tone'], 'scored');
   assert.equal(badge.props['data-shape'], 'square');
@@ -343,7 +343,7 @@ test('[B21] the close control expands history and a row restores its scorecard',
   assert.equal(grid(tree).props['data-score-dismissed'], true);
   assert.equal(close(tree), undefined);
 
-  f.find(tree, (node) => node.type === 'tr' && text(node).includes('#20')).props.onClick({ target: { closest: () => null } });
+  f.find(tree, (node) => node.props?.className === 'pg-history-item').props.onClick({ currentTarget: {} });
   tree = render({ picked: submitOlder });
   assert.equal(f.component(tree, 'Scorecard').props.row.attempt.id, 20);
   assert.equal(grid(tree).props['data-score-dismissed'], false);
@@ -1537,8 +1537,8 @@ test('[submit-page] history table and scorecard display localized challenge titl
       ? { browser: { localStorage: { getItem: (key) => key.endsWith('language') ? 'en' : null } } }
       : {});
     const scores = f.renderElement(f.openScores(), { history: { items: [bilingual] } });
-    const cell = f.find(scores, (node) => node.props?.className === 'pg-submit-challenge');
-    assert.equal(text(cell), expected, `table challenge title (${lang})`);
+    const cell = f.find(scores, (node) => node.props?.className === 'pg-history-title');
+    assert.equal(text(f.find(cell, (node) => node.type === 'strong')), expected, `list challenge title (${lang})`);
     const card = f.renderElement(f.component(scores, 'Scorecard'));
     assert.equal(text(f.find(card, (node) => node.type === 'h2')), expected, `scorecard heading (${lang})`);
     assert.doesNotMatch(text(cell), new RegExp(unexpected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
@@ -1912,7 +1912,7 @@ test('[B28] submissions history caches across tab switches for 60s, revalidates 
   page.update();
   await settle();
   assert.equal(calls, 1);
-  assert.equal(initialLimit, 15);
+  assert.equal(initialLimit, 100);
   let scores = f.renderElement(f.component(page.update(), 'ScoringPane'));
   assert.match(text(scores), /#21/);
 
