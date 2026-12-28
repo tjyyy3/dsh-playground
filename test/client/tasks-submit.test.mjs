@@ -430,45 +430,47 @@ test('[submit-page] clicking a submission row opens its score while the comparis
   assert.deepEqual(card.props.comparison.map(({ attempt }) => attempt.id), [21, 22]);
 });
 
-test('[submit-page] the linked scorecard starts a validation for the exact attempt and reuses the shared plan', async (t) => {
+test('[submit-page] the scorecard renders next-round optimization by default and keeps persisted validation history in a read-only disclosure', async (t) => {
   const f = await submitFixture(t, { account: 'account-a' });
+  const inspectCalls = [];
   const requests = [];
+  const handoffCalls = [];
   const history = f.renderElement(f.openScores(), { history: { items: [submitFinal] } });
   const score = f.component(history, 'Scorecard');
   const row = { ...score.props.row, session: f.session };
-  const previewDigest = 'a'.repeat(64);
-  const context = { attemptId: 21, challengeId: 'fixture', taskId: f.session.id, score: 71.5 };
-  let observation = { kind: 'blocked', code: 'controller_unavailable' };
-  let startResult = { kind: 'blocked', code: 'preview_changed' };
-  const flow = { enabled: true, entries: [], inspect: async () => observation,
-    update: async (input) => { requests.push(input); return startResult; } };
-  const panel = () => f.component(f.renderElement(score, { row, validationFlow: flow }), 'ValidationPanel');
-  assert.equal(panel().props.start, undefined);
-  await panel().props.previewRequest();
-  assert.equal(panel().props.start, undefined);
-  observation = { kind: 'preview', previewDigest, context: { ...context, score: 80 } };
-  await panel().props.previewRequest();
-  assert.equal(panel().props.start, undefined);
-  assert.equal(panel().props.previewState.value.code, 'attempt_result_changed');
-  observation = { kind: 'preview', previewDigest, context };
-  await panel().props.previewRequest();
-  await panel().props.start('只用 CPU');
-  assert.deepEqual(requests, [{ action: 'start', attemptId: 21, constraint: '只用 CPU', previewDigest }]);
-  assert.equal(panel().props.previewState.value.code, 'preview_changed');
-  assert.equal(panel().props.start, undefined);
-  startResult = { kind: 'ready' };
-  observation = { ...observation, previewDigest: 'b'.repeat(64) };
-  await panel().props.previewRequest();
-  await panel().props.start('只用 CPU');
-  assert.equal(requests.at(-1).previewDigest, observation.previewDigest);
+  const handoff = {
+    direct: { workspaceId: 'ws-1', workspaceName: 'Workspace A', sessionId: 'ctrl-1', controllerCount: 1 },
+    start: (payload, options) => handoffCalls.push({ payload, options }),
+  };
+  const flow = {
+    enabled: true,
+    entries: [],
+    inspect: async () => { inspectCalls.push(true); return { kind: 'blocked', code: 'controller_unavailable' }; },
+    update: async (input) => { requests.push(input); return { kind: 'ready' }; },
+  };
+  const emptyTree = f.renderElement(score, { row, validationFlow: flow, handoff });
+  assert.equal(f.component(emptyTree, 'ValidationPanel'), undefined, 'no legacy ValidationPanel without persisted history');
+  assert.equal(inspectCalls.length, 0, 'does not trigger legacy inspect() RPC');
+  const optCard = f.renderElement(f.component(emptyTree, 'ScoreOptimizationCard'));
+  assert.match(text(optCard), /下一轮提分闭环/);
+  f.btn(optCard, '一键派发主控提分').props.onClick();
+  assert.equal(handoffCalls.length, 1);
+  assert.equal(handoffCalls[0].payload.optimization.attemptId, 21);
+
   const plan = { id: 'plan-21', attemptId: 21, challengeId: 'fixture', status: 'plan_ready',
     plan: { summary: 'Reproduce one example', steps: ['Run the example'] } };
   flow.entries = [{ ...plan, id: 'unrelated', attemptId: 20 }, plan];
-  const current = panel();
-  assert.equal(current.props.entry, plan);
-  assert.equal(current.props.start, undefined);
-  await current.props.confirm();
-  assert.deepEqual(requests.at(-1), { action: 'confirm', id: 'plan-21' });
+  const withHistory = f.renderElement(score, { row, validationFlow: flow, handoff });
+  const disclosure = f.find(withHistory, (node) => node.type === 'details' && node.props?.className?.includes('pg-score-legacy-validation'));
+  assert.ok(disclosure, 'persisted validation record renders in collapsible disclosure');
+  assert.match(text(f.find(disclosure, (node) => node.type === 'summary')), /历史验证记录/);
+  const panel = f.component(disclosure, 'ValidationPanel');
+  assert.equal(panel.props.entry, plan);
+  assert.equal(panel.props.readOnly, true);
+  const entryView = f.renderElement(f.component(f.renderElement(panel), 'ValidationEntry'));
+  const planView = f.renderElement(f.component(entryView, 'ValidationPlan'));
+  assert.equal(f.btn(planView, '确认并派工'), undefined, 'historical record is read-only on Scorecard');
+  assert.equal(requests.length, 0);
 });
 
 test('[submit-page] a definitively refused execution offers an explicit retry of the confirmed plan', async (t) => {
@@ -1755,16 +1757,18 @@ test('[081] submission confirmation UI explains unstarted and closed challenges 
   }
 });
 
-test('[B27] target_unverified replaces the dead validation form with an actionable controller analysis button in zh and en', async (t) => {
-  for (const [lang, expectedButton, expectedNote] of [
-    ['zh', '带本次成绩交给主控分析', /未绑定本工作区可续聊的原任务/],
-    ['en', 'Ask controller to analyze this score', /not linked to a continuable original task/],
+test('[G2] Scorecard renders the streamlined next-round optimization card in zh and en without legacy inspect calls', async (t) => {
+  for (const [lang, expectedTitle, expectedDispatch, expectedPrefill] of [
+    ['zh', '下一轮提分闭环', '一键派发主控提分', '仅预填草稿'],
+    ['en', 'Next-round optimization', 'Dispatch to controller', 'Prefill draft'],
   ]) {
     const prompts = [];
+    const dispatches = [];
+    let inspectCalls = 0;
     const f = await submitFixture(t, {
       ...(lang === 'en' ? { browser: { localStorage: { getItem: (key) => key.endsWith('language') ? 'en' : null } } } : {}),
       query: async (input) => {
-        if (input.action === 'challenge_leaderboard') return { ok: true, challengeId: input.challengeId, sota: { score: 85 } };
+        if (input.action === 'challenge_leaderboard') return { ok: true, challengeId: input.challengeId, baseUrl: 'https://example.test', sampleCount: 5, topScore: 85 };
         if (input.action === 'attempt') return { ...submitFinal, scoringDetails: { summary: 'Missing citation table on PDF 3' } };
         return { ok: true, items: [submitFinal] };
       },
@@ -1774,44 +1778,73 @@ test('[B27] target_unverified replaces the dead validation form with an actionab
       enabled: true,
       platformBase: 'https://example.test',
       entries: [],
-      inspect: async () => ({ kind: 'blocked', code: 'target_unverified' }),
+      inspect: async () => { inspectCalls += 1; return { kind: 'blocked', code: 'target_unverified' }; },
       update: async () => ({ kind: 'blocked', code: 'target_unverified' }),
+    };
+    const handoff = {
+      direct: { workspaceId: 'ws-1', workspaceName: 'Lab', sessionId: 'ctrl-1', controllerCount: 1 },
+      start: (payload, options) => dispatches.push({ payload, options }),
     };
     const scoreEl = f.component(f.renderElement(f.openScores(), {
       history: { items: [submitFinal] },
       validationFlow: flow,
-      onAnalyzeScore: (prompt) => prompts.push(prompt),
+      handoff,
+      onAnalyzeScore: (prompt, kind) => prompts.push({ prompt, kind }),
     }), 'Scorecard');
     const scoreView = renderWithEffects(f, scoreEl);
     t.after(() => scoreView.unmount());
     scoreView.update();
     await settle();
-    const validationPanel = f.component(scoreView.update(), 'ValidationPanel');
-    const entry = f.renderElement(f.component(f.renderElement(validationPanel), 'ValidationEntry'));
-    const entryText = text(entry);
-    assert.match(entryText, expectedNote);
-    assert.doesNotMatch(entryText, /找不到已核实关联的原任务|The linked original task could not be verified/);
-    assert.equal(f.find(entry, (node) => node.type === 'form'), undefined, 'hides dead validation form on target_unverified');
-    assert.equal(f.btn(entry, lang === 'zh' ? '重新检查' : 'Check again'), undefined, 'hides pointless recheck button on target_unverified');
-    const analyzeBtn = f.btn(entry, expectedButton);
-    assert.ok(analyzeBtn, `renders analyze button (${lang})`);
-    analyzeBtn.props.onClick();
+    const updated = scoreView.update();
+    assert.equal(inspectCalls, 0, `no legacy validation inspect() call (${lang})`);
+    assert.equal(f.component(updated, 'ValidationPanel'), undefined, `no legacy ValidationPanel without entry (${lang})`);
+    const optCard = f.renderElement(f.component(updated, 'ScoreOptimizationCard'));
+    const cardText = text(optCard);
+    assert.ok(cardText.includes(expectedTitle), `renders card title (${lang})`);
+    assert.match(cardText, /71\.5/);
+    assert.match(cardText, /85/);
+    assert.match(cardText, /Missing citation table on PDF 3/);
+
+    const prefillBtn = f.btn(optCard, expectedPrefill);
+    assert.ok(prefillBtn, `renders prefill button (${lang})`);
+    prefillBtn.props.onClick();
     assert.equal(prompts.length, 1);
-    assert.match(prompts[0], /#21/);
-    assert.match(prompts[0], /71\.5/);
-    assert.match(prompts[0], /Missing citation table on PDF 3/);
+    assert.equal(prompts[0].kind, 'optimization');
+    assert.match(prompts[0].prompt, /#21/);
+    assert.match(prompts[0].prompt, /71\.5/);
+    assert.match(prompts[0].prompt, /Missing citation table on PDF 3/);
+    assert.match(prompts[0].prompt, /depends_on/);
+
+    const dispatchBtn = f.btn(optCard, expectedDispatch);
+    assert.ok(dispatchBtn, `renders dispatch button (${lang})`);
+    dispatchBtn.props.onClick();
+    assert.equal(dispatches.length, 1);
+    assert.equal(dispatches[0].payload.id, 'fixture');
+    assert.equal(dispatches[0].payload.optimization.attemptId, 21);
+    assert.equal(dispatches[0].payload.optimization.sotaScore, 85);
+    assert.deepEqual(dispatches[0].options, { direct: true });
   }
 });
 
-test('[B27] other blocked validation codes keep the explicit alert and recheck button', async (t) => {
+test('[G2] Scorecard keeps legacy ValidationEntry read-only inside a collapsible disclosure when persisted history exists', async (t) => {
   const f = await submitFixture(t);
+  const entry = {
+    id: 'val-old',
+    attemptId: 21,
+    challengeId: 'fixture',
+    status: 'completed',
+    taskLabel: 'Legacy task',
+    plan: { summary: 'Check boundary case', steps: ['Run edge suite'] },
+    result: { summary: 'Edge suite passed', changes: ['Fixed clamp'], outcome: 'Ready to re-evaluate' },
+    note: 'Historical note',
+  };
   const flow = {
     scope: {},
     enabled: true,
     platformBase: 'https://example.test',
-    entries: [],
-    inspect: async () => ({ kind: 'blocked', code: 'controller_unavailable' }),
-    update: async () => ({ kind: 'blocked', code: 'controller_unavailable' }),
+    entries: [entry],
+    inspect: async () => assert.fail('must not inspect for historical read-only validation record'),
+    update: async () => assert.fail('historical read-only record must not mutate'),
   };
   const scoreEl = f.component(f.renderElement(f.openScores(), {
     history: { items: [submitFinal] },
@@ -1820,107 +1853,18 @@ test('[B27] other blocked validation codes keep the explicit alert and recheck b
   }), 'Scorecard');
   const scoreView = renderWithEffects(f, scoreEl);
   t.after(() => scoreView.unmount());
-  scoreView.update();
+  const updated = scoreView.update();
   await settle();
-  const validationPanel = f.component(scoreView.update(), 'ValidationPanel');
-  const entry = f.renderElement(f.component(f.renderElement(validationPanel), 'ValidationEntry'));
-  assert.match(text(entry), /此工作区的主控对话暂不可用/);
-  assert.ok(f.btn(entry, '重新检查'));
-  assert.equal(f.btn(entry, '带本次成绩交给主控分析'), undefined);
-});
-
-test('[B27] ValidationEntry hides the optional constraint form while inspect() is loading and avoids UI flash in zh and en', async (t) => {
-  for (const [lang, expectedLoading, expectedFallback] of [
-    ['zh', /正在核查可关联的原任务…/, /本次提交未绑定本工作区可续聊的原任务/],
-    ['en', /Checking linked original task…/, /not linked to a continuable original task/],
-  ]) {
-    const f = await submitFixture(t, lang === 'en'
-      ? { browser: { localStorage: { getItem: (key) => (key.endsWith('language') ? 'en' : null) } } }
-      : {});
-    const pendingInspect = deferred();
-    const flow = {
-      scope: {},
-      enabled: true,
-      platformBase: 'https://example.test',
-      entries: [],
-      inspect: () => pendingInspect.promise,
-      update: async () => ({ kind: 'blocked', code: 'target_unverified' }),
-    };
-    const scoreEl = f.component(f.renderElement(f.openScores(), {
-      history: { items: [submitFinal] },
-      validationFlow: flow,
-      onAnalyzeScore: () => {},
-    }), 'Scorecard');
-    const scoreView = renderWithEffects(f, scoreEl);
-    t.after(() => scoreView.unmount());
-    // While inspect() is pending, neither the optional constraint form nor preview details should flash.
-    const loadingEntry = f.renderElement(f.component(f.renderElement(f.component(scoreView.update(), 'ValidationPanel')), 'ValidationEntry'));
-    const statusNode = f.find(loadingEntry, (node) => node.type === 'p' && node.props?.role === 'status' && expectedLoading.test(text(node)));
-    assert.ok(statusNode, `renders loading message with role=status (${lang})`);
-    assert.equal(f.find(loadingEntry, (node) => node.type === 'form'), undefined, `hides constraint form while inspecting (${lang})`);
-    assert.doesNotMatch(text(loadingEntry), /限制（可选）|Constraint \(optional\)/, `does not flash constraint label (${lang})`);
-
-    pendingInspect.resolve({ kind: 'blocked', code: 'target_unverified' });
-    await settle();
-    const settledEntry = f.renderElement(f.component(f.renderElement(f.component(scoreView.update(), 'ValidationPanel')), 'ValidationEntry'));
-    assert.match(text(settledEntry), expectedFallback, `transitions cleanly to unlinked fallback (${lang})`);
-    assert.equal(f.find(settledEntry, (node) => node.type === 'form'), undefined, `keeps form hidden after target_unverified (${lang})`);
-  }
-
-  // Successful preview restores the form; failed inspect surfaces validation_unavailable and recheck preserves focus on heading;
-  // retryPlanning entries also gate the form while re-inspecting.
-  const f = await submitFixture(t);
-  let inspectCalls = 0;
-  let nextInspect = deferred();
-  const previewDigest = 'c'.repeat(64);
-  const flow = {
-    scope: {},
-    enabled: true,
-    platformBase: 'https://example.test',
-    entries: [],
-    inspect: () => {
-      inspectCalls += 1;
-      return nextInspect.promise;
-    },
-    update: async () => ({ kind: 'ready' }),
-  };
-  const scoreEl = f.component(f.renderElement(f.openScores(), {
-    history: { items: [submitFinal] },
-    validationFlow: flow,
-  }), 'Scorecard');
-  const scoreView = renderWithEffects(f, scoreEl);
-  t.after(() => scoreView.unmount());
-  scoreView.update();
-  assert.equal(inspectCalls, 1);
-
-  // Rejecting inspect() maps to validation_unavailable and offers recheck.
-  nextInspect.reject(new Error('network blip'));
-  await settle();
-  const failedEntry = f.renderElement(f.component(f.renderElement(f.component(scoreView.update(), 'ValidationPanel')), 'ValidationEntry'));
-  assert.match(text(failedEntry), /暂时无法核实发送内容/);
-  let headingFocused = 0;
-  const headingRef = { current: { focus: () => { headingFocused += 1; } } };
-  const withHeadingRef = f.renderElement(f.component(f.renderElement(f.component(scoreView.update(), 'ValidationPanel'), { headingRef }), 'ValidationEntry'));
-  nextInspect = deferred();
-  f.btn(withHeadingRef, '重新检查').props.onClick();
-  assert.equal(headingFocused, 1, 'recheck moves focus to the persistent validation heading instead of unmounted disclosure');
-  assert.equal(inspectCalls, 2);
-
-  // Resolving to a valid preview restores the constraint form.
-  nextInspect.resolve({ kind: 'preview', previewDigest, context: { attemptId: 21, challengeId: 'fixture', taskId: f.session.id, score: 71.5 } });
-  await settle();
-  const readyEntry = f.renderElement(f.component(f.renderElement(f.component(scoreView.update(), 'ValidationPanel')), 'ValidationEntry'));
-  assert.ok(f.find(readyEntry, (node) => node.type === 'form'), 'restores constraint form when preview succeeds');
-
-  // An existing retryPlanning entry also hides the form while preview re-inspection is loading.
-  const retryEntry = { id: 'val-retry', attemptId: 21, challengeId: 'fixture', status: 'blocked', code: 'prompt_refused', retryPlanning: true };
-  const retryLoading = f.renderElement(f.component(f.renderElement(f.component(scoreView.update(), 'ValidationPanel'), {
-    entry: retryEntry,
-    previewRequest: () => {},
-    previewState: { loading: true },
-  }), 'ValidationEntry'));
-  assert.equal(f.find(retryLoading, (node) => node.type === 'form'), undefined, 'hides retryPlanning form while preview is loading');
-  assert.match(text(retryLoading), /正在核查可关联的原任务…/);
+  const disclosure = f.find(updated, (node) => node.type === 'details' && node.props?.className?.includes('pg-score-legacy-validation'));
+  assert.ok(disclosure);
+  const validationPanel = f.component(disclosure, 'ValidationPanel');
+  assert.equal(validationPanel.props.readOnly, true);
+  const entryTree = f.renderElement(f.component(f.renderElement(validationPanel), 'ValidationEntry'));
+  assert.match(text(entryTree), /验证已完成/);
+  const recordTree = f.renderElement(f.component(entryTree, 'ValidationRecord'));
+  assert.match(text(recordTree), /Historical note/);
+  assert.equal(f.btn(recordTree, '编辑备注'), undefined, 'hides note editing in read-only disclosure');
+  assert.ok(f.btn(recordTree, '复制验证结果'), 'keeps read-only copy button');
 });
 
 test('[B28] submissions history caches across tab switches for 60s, revalidates silently when stale, and exposes an explicit refresh button', async (t) => {

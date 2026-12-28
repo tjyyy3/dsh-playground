@@ -661,16 +661,17 @@ test('[settings-page] section navigation scrolls and announces attention markers
   const buttons = findAll(nav, (node) => node.type === 'button');
   assert.equal(buttons.length, 6);
   assert.equal(buttons[0].props['aria-current'], 'true');
-  assert.equal(h.f.find(buttons[1], (node) => node.props?.['data-tone'] === 'warning').props.title, 'CLI 需更新');
-  assert.equal(h.f.find(buttons[4], (node) => node.props?.['data-tone'] === 'info').props.title, '有新版本');
+  assert.equal(text(buttons[1]).trim(), '环境体检与诊断');
+  assert.equal(h.f.find(buttons[2], (node) => node.props?.['data-tone'] === 'warning').props.title, 'CLI 需更新');
+  assert.equal(h.f.find(buttons[5], (node) => node.props?.['data-tone'] === 'info').props.title, '有新版本');
   let scrolled = 0, focused = 0;
   h.f.find(tree, (node) => node.props?.['data-section'] === 'cli').props.ref({
     scrollIntoView: () => scrolled++, focus: () => focused++,
   });
-  buttons[1].props.onClick();
+  buttons[2].props.onClick();
   assert.equal(scrolled, 1);
   assert.equal(focused, 1);
-  assert.equal(findAll(h.render(), (node) => node.type === 'button' && node.props['aria-current'] === 'true').at(0).props['aria-controls'], buttons[1].props['aria-controls']);
+  assert.equal(findAll(h.render(), (node) => node.type === 'button' && node.props['aria-current'] === 'true').at(0).props['aria-controls'], buttons[2].props['aria-controls']);
 });
 
 test('[settings-page] account card distinguishes confirmed, signed out, checking and invalid credentials', async (t) => {
@@ -967,10 +968,10 @@ test('[settings-page] manual scroll selects the visible section and reopening st
   assert.equal(current(), 'account');
   scroll.scrollTop = 475;
   scrollNode().props.onScroll({ currentTarget: scroll });
-  assert.equal(current(), 'api');
+  assert.equal(current(), 'cli');
   scroll.scrollTop = 800;
   scrollNode().props.onScroll({ currentTarget: scroll });
-  assert.equal(current(), 'diagnostics');
+  assert.equal(current(), 'updates');
 
   h.getPage().props.onBack();
   h.render();
