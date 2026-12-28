@@ -7,7 +7,7 @@ import { CliSettings, visibleCliAdvisory } from './cli.js';
 import { settingsCss, releaseSettingsCss, sectionScrollMargin } from './styles.js';
 
 export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResult, checkCli, configuredBase, authStatus, authReason, credentialDrift, query, releaseAvailable, releaseVisit,
-  diagnostics, diagnosticRelease, workspace, inspection, diagnosticsResult, onDiagnosticsResult, onRecheckSubagent, onSelectWorkspace, children }) {
+  diagnostics, diagnosticRelease, workspace, inspection, diagnosticsResult, diagnosticsChecking, onRunDiagnostics, diagnosticsQuery, onDiagnosticsResult, onRecheckSubagent, onSelectWorkspace, children }) {
   usePluginLanguage();
   const id = React.useId();
   const root = React.useRef(null);
@@ -112,7 +112,7 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResu
         active ? h(React.Fragment, null,
           section('diagnostics', h(DiagnosticsPanel, { diagnostics, configuredBase, query, cliResult, cliUpdate, checkCli, credentialDrift,
             authStatus: authStatus === 'unauthenticated' && ['rejected', 'forbidden'].includes(authReason) ? 'invalid' : authStatus,
-            authReason, workspace, inspection, diagnosticsResult, onDiagnosticsResult, onRecheckSubagent, onSelectWorkspace,
+            authReason, workspace, inspection, diagnosticsResult, diagnosticsChecking, onRunDiagnostics, diagnosticsQuery, onDiagnosticsResult, onRecheckSubagent, onSelectWorkspace,
             onOpenAccount: () => revealSection('account', true),
             onOpenUpdates: () => revealSection('updates', true),
             releaseInfo: diagnosticRelease?.info, releaseStatus: diagnosticRelease?.status })),

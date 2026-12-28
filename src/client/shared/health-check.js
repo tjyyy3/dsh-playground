@@ -255,7 +255,7 @@ export function evaluateHealthCheck({
       status: 'optional',
       statusLabel: msg('待选择', 'Select workspace'),
       value: msg('未选择工作区', 'No workspace selected'),
-      detail: msg('选择工作区后检查 Codex 与子智能体派工能力。', 'Select a workspace to check Codex and subagent delegation.'),
+      detail: agent.detail,
       actionKind: 'workspace',
     };
   } else if (inspection?.codex === 'unavailable') {
@@ -491,17 +491,31 @@ function preserveDiagnosticsSnapshot(previous, overrides) {
   };
 }
 
-export function useEnvironmentDiagnostics({ query, checkCli, externalResult, onResult } = {}) {
+export function useEnvironmentDiagnostics({
+  query,
+  checkCli,
+  externalResult,
+  externalChecking = false,
+  externalRunCheck,
+  externalQuery,
+  onResult,
+  autoRun = false,
+  autoRunGuard,
+} = {}) {
   const scope = useRequestScope([query]);
   const [localCheck, setLocalCheck] = React.useState(null);
   const [checkingScope, setCheckingScope] = React.useState(null);
-  const checking = checkingScope === scope;
+  const autoTriggeredRef = React.useRef(null);
+  const delegated = typeof externalRunCheck === 'function' && query === externalQuery;
+  const checking = delegated ? Boolean(externalChecking) : checkingScope === scope;
 
   const activeCheck = localCheck && externalResult
     ? ((localCheck.revision ?? 0) > (externalResult.revision ?? 0) ? localCheck : externalResult)
     : (localCheck ?? externalResult ?? null);
   const activeCheckRef = React.useRef(activeCheck);
   activeCheckRef.current = activeCheck;
+  const checkingRef = React.useRef(checking);
+  checkingRef.current = checking;
 
   const commitFailure = (startedSeq) => {
     const failedSnapshot = preserveDiagnosticsSnapshot(activeCheckRef.current, {
@@ -515,8 +529,8 @@ export function useEnvironmentDiagnostics({ query, checkCli, externalResult, onR
     onResult?.(failedSnapshot);
   };
 
-  const runCheck = async () => {
-    if (checking) return;
+  const runLocalCheck = async () => {
+    if (checkingRef.current || scope.pending('diagnostics')) return;
     if (typeof query !== 'function') {
       if (typeof checkCli === 'function') await checkCli();
       return;
@@ -524,6 +538,7 @@ export function useEnvironmentDiagnostics({ query, checkCli, externalResult, onR
     const request = scope.begin('diagnostics');
     if (!request) return;
     const startedSeq = nextDiagnosticsSequence();
+    checkingRef.current = true;
     setCheckingScope(scope);
     try {
       const result = await query({ action: 'diagnostics' }, request.signal);
@@ -552,10 +567,36 @@ export function useEnvironmentDiagnostics({ query, checkCli, externalResult, onR
     } catch {
       if (request.isCurrent()) commitFailure(startedSeq);
     } finally {
-      if (request.isCurrent()) setCheckingScope(null);
+      if (request.isCurrent()) {
+        checkingRef.current = false;
+        setCheckingScope(null);
+      }
       request.finish();
     }
   };
+
+  const runCheck = delegated ? externalRunCheck : runLocalCheck;
+  const runCheckRef = React.useRef(runCheck);
+  runCheckRef.current = runCheck;
+
+  React.useEffect(() => {
+    if (!autoRun || typeof query !== 'function') return;
+    if (activeCheckRef.current) return;
+    if (autoTriggeredRef.current === query) return;
+    if (autoRunGuard && autoRunGuard.diagnosticsAutoCheckedQuery === query) return;
+    autoTriggeredRef.current = query;
+    if (autoRunGuard) autoRunGuard.diagnosticsAutoCheckedQuery = query;
+    let settled = false;
+    void Promise.resolve(runCheckRef.current()).finally(() => { settled = true; });
+    return () => {
+      if (!settled && !activeCheckRef.current) {
+        if (autoTriggeredRef.current === query) autoTriggeredRef.current = null;
+        if (autoRunGuard && autoRunGuard.diagnosticsAutoCheckedQuery === query) {
+          autoRunGuard.diagnosticsAutoCheckedQuery = null;
+        }
+      }
+    };
+  }, [autoRun, query, autoRunGuard]);
 
   return { diagnostics: activeCheck, checking, runCheck };
 }

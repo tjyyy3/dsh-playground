@@ -468,14 +468,14 @@ test('[onboarding] Home and handoff report the same workspace-scoped provider ch
   const home = h.f.find(h.view(), (node) => node.type?.name === 'HomePanel');
   const workspace = { workspaceId: 'one', title: 'One' };
   for (const [selected, codex, status, detail] of [
-    [workspace, 'registered', '就绪', /已检测到 Codex 提供方/],
-    [workspace, 'unavailable', '待核实', /取决于主控所用的 DSH 模式/],
-    [workspace, undefined, '待完成', /尚无检查结果/],
-    [undefined, 'registered', '待完成', /选择工作区后检查/],
+    [workspace, 'registered', '已就绪', /已检测到 Codex 提供方/],
+    [workspace, 'unavailable', '可选', /取决于主控所用的 DSH 模式/],
+    [workspace, undefined, '待检测', /尚无检查结果/],
+    [undefined, 'registered', '待选择', /选择工作区后检查/],
   ]) {
     const inputs = { workspace: selected, inspection: codex && { kind: 'absent', codex } };
     const tree = h.f.render(home.type, { ...home.props, ...inputs });
-    const row = h.f.find(tree, (node) => node.type === 'li' && text(node).includes('子智能体检查'));
+    const row = h.f.find(tree, (node) => node.type === 'li' && node.props?.['data-check'] === 'subagent');
     assert.match(text(row), detail);
     assert.equal(text(h.f.find(row, (node) => node.props?.className === 'pg-home-step-status')), status);
     const modal = h.f.render(dialog.type, { ...dialog.props, ...inputs });
@@ -1278,6 +1278,7 @@ for (const status of ['unauthenticated', 'unavailable']) {
       inspections: { one: { kind: 'absent' } }, dispatch: admittedController, query: (input) => {
         reads.push(input.action);
         if (input.action === 'home_cache' || input.action === 'home_section') return homeSectionReply(homeReply, input);
+        if (input.action === 'diagnostics') return { ok: true };
         if (input.action === 'catalog') return { ok: true, webBase: noticeScope, challenges: { items: [challengeCard] } };
         assert.equal(input.action, 'challenge');
         return challengeDetail();
@@ -1300,7 +1301,7 @@ for (const status of ['unauthenticated', 'unavailable']) {
     await h.modalButton('创建主控并交接').props.onClick();
     assert.equal(h.dispatchCalls()[0].initialize, true);
     assert.deepEqual(h.calls.map(([name]) => name), ['initialize', 'playgroundQueries/dispatchChallenge', 'open']);
-    assert.ok(reads.every((action) => ['catalog', 'challenge', 'home_cache', 'home_section'].includes(action)));
+    assert.ok(reads.every((action) => ['catalog', 'challenge', 'home_cache', 'home_section', 'diagnostics'].includes(action)));
   });
 }
 

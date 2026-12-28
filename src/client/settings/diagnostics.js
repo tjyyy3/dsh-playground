@@ -104,7 +104,7 @@ function summary({ diagnostics, releaseInfo, releaseStatus, configuredBase, auth
 export function DiagnosticsPanel(props) {
   const {
     query, cliResult, cliUpdate, checkCli, credentialDrift, authStatus, authReason,
-    workspace, inspection, diagnosticsResult, onDiagnosticsResult,
+    workspace, inspection, diagnosticsResult, diagnosticsChecking, onRunDiagnostics, diagnosticsQuery, onDiagnosticsResult,
     onOpenAccount, onOpenUpdates, onSelectWorkspace, onRecheckSubagent,
   } = props;
   const scope = useRequestScope([]);
@@ -114,6 +114,9 @@ export function DiagnosticsPanel(props) {
     query,
     checkCli,
     externalResult: diagnosticsResult,
+    externalChecking: diagnosticsChecking,
+    externalRunCheck: onRunDiagnostics,
+    externalQuery: diagnosticsQuery,
     onResult: onDiagnosticsResult,
   });
   const health = evaluateHealthCheck({
@@ -170,7 +173,9 @@ export function DiagnosticsPanel(props) {
         h('div', { className: 'pg-settings-diagnostics-actions' },
           typeof query === 'function' || typeof checkCli === 'function'
             ? h('button', { type: 'button', className: 'pg-button', disabled: checkingDiag || health.cliDiag.state === 'checking', onClick: runCheck },
-              checkingDiag || health.cliDiag.state === 'checking' ? msg('正在检测…', 'Checking…') : msg('检测环境', 'Run check'))
+              checkingDiag || health.cliDiag.state === 'checking'
+                ? msg('正在检测…', 'Checking…')
+                : envDiag ? msg('重新体检', 'Re-check') : msg('检测环境', 'Run check'))
             : null,
           h('button', { type: 'button', className: 'pg-button', onClick: copy }, msg('复制诊断信息', 'Copy diagnostics')),
           feedback.link)),

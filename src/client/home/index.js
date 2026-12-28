@@ -268,18 +268,6 @@ function readiness({ workspace, health, checking, canCheck, runCheck, checkCli, 
       control: homeAction(msg('查看版本', 'View version'), actions.versions),
     },
     {
-      id: 'subagent',
-      done: subagentItem.status === 'pass',
-      status: subagentItem.status,
-      title: subagentItem.title,
-      detail: subagentItem.detail,
-      statusLabel: subagentItem.statusLabel,
-      control: homeAction(
-        workspace ? msg('检查子智能体', 'Check subagents') : msg('选择工作区', 'Choose workspace'),
-        workspace ? actions.recheck : actions.focusWorkspace,
-      ),
-    },
-    {
       id: 'workspace',
       done: Boolean(workspace),
       status: workspace ? 'pass' : 'todo',
@@ -298,7 +286,23 @@ function readiness({ workspace, health, checking, canCheck, runCheck, checkCli, 
       control: homeAction(msg('创建主控对话', 'Set up controller'), actions.controller),
     },
     {
+      id: 'subagent',
+      optional: true,
+      done: subagentItem.status === 'pass',
+      status: subagentItem.status,
+      title: subagentItem.status === 'pass'
+        ? subagentItem.title
+        : msg('Codex / 子智能体（可选）', 'Codex / Subagents (optional)'),
+      detail: subagentItem.detail,
+      statusLabel: subagentItem.statusLabel,
+      control: homeAction(
+        workspace ? msg('检查子智能体', 'Check subagents') : msg('选择工作区', 'Choose workspace'),
+        workspace ? actions.recheck : actions.focusWorkspace,
+      ),
+    },
+    {
       id: 'cli',
+      optional: true,
       done: cliItem.status === 'pass',
       status: cliItem.status,
       title: cliItem.status === 'pass' || cliItem.status === 'warn'
@@ -311,6 +315,7 @@ function readiness({ workspace, health, checking, canCheck, runCheck, checkCli, 
     },
     {
       id: 'account',
+      optional: true,
       done: accountItem.status === 'pass',
       status: accountItem.status,
       title: accountItem.status === 'optional'
@@ -332,6 +337,7 @@ function readiness({ workspace, health, checking, canCheck, runCheck, checkCli, 
       h('li', {
         key: step.id,
         'data-check': step.id,
+        'data-optional': step.optional ? 'true' : undefined,
         'data-state': step.done ? 'done' : step.id === nextId ? 'next' : 'todo',
         'data-status': step.status,
       },
@@ -448,7 +454,7 @@ function latestAttempt(result, account) {
       ? item : latest, undefined);
 }
 
-export function HomePanel({ active = true, sections, revision = 0, query, account, authStatus, authReason, credentialDrift, cliResult, cliUpdate, checkCli, diagnosticsResult, onDiagnosticsResult, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask, renderFactorySlot }) {
+export function HomePanel({ active = true, sections, revision = 0, query, account, authStatus, authReason, credentialDrift, cliResult, cliUpdate, checkCli, diagnosticsResult, diagnosticsChecking, onRunDiagnostics, diagnosticsQuery, onDiagnosticsResult, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask, renderFactorySlot }) {
   usePluginLanguage();
   const bookmarks = useBookmarks();
   const [attempt, setAttempt] = React.useState(null);
@@ -461,7 +467,11 @@ export function HomePanel({ active = true, sections, revision = 0, query, accoun
     query,
     checkCli,
     externalResult: diagnosticsResult,
+    externalChecking: diagnosticsChecking,
+    externalRunCheck: onRunDiagnostics,
+    externalQuery: diagnosticsQuery,
     onResult: onDiagnosticsResult,
+    autoRun: active && typeof onRunDiagnostics !== 'function',
   });
   const health = evaluateHealthCheck({
     diagnostics,

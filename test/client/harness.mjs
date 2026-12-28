@@ -735,6 +735,7 @@ function noticeQuery(target, { detail = challengeCard, reads = [], key = 'editio
       { source: 'test', key, officialStatus: 'active', title: 'Weekly contest', target, webUrl: noticeScope + '/competition/weekly' },
       { source: 'test', key: 'other', officialStatus: 'active', title: 'Another contest', target: { kind: 'collection' } },
     ] };
+    if (input.action === 'diagnostics') return { ok: true };
     if (input.action === 'challenge') return { ok: true, ...detail };
     assert.equal(input.action, 'catalog');
     return { ok: true, competitionTable: [{ id: 'bohr-product', kind: 'competition', periods: [{ slug: '5' }] },

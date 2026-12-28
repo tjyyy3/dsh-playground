@@ -9,7 +9,7 @@ import { workspaceOptions } from '../shared/workspaces.js';
 import { webRootOf } from '../shared/web-address.js';
 import { css } from '../shared/styles.js';
 import { healthCheckCss } from '../shared/health-check-styles.js';
-import { isStaleCliResult, nextDiagnosticsSequence } from '../shared/health-check.js';
+import { isStaleCliResult, nextDiagnosticsSequence, useEnvironmentDiagnostics } from '../shared/health-check.js';
 import { HelpDialog } from '../shared/help.js';
 import { AuthStatusPanel } from '../settings/auth.js';
 import { PreferenceMenu } from '../settings/appearance.js';
@@ -422,6 +422,14 @@ function ControllerPanel(props) {
     }
     request.finish();
   };
+  const envDiagnostics = useEnvironmentDiagnostics({
+    query: props.query,
+    checkCli,
+    externalResult: diagnosticsResult,
+    onResult: updateDiagnosticsResult,
+    autoRun: workbenchActive,
+    autoRunGuard: selection,
+  });
   const [updateAuthStatus] = React.useState(() => (status, user, baseUrl, update, reason, drift) => {
     latestAuthSeqRef.current = nextDiagnosticsSequence();
     setAuthStatus(status);
@@ -1625,7 +1633,7 @@ function ControllerPanel(props) {
           h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, 'aria-hidden': true }, h('rect', { x: 3, y: 4, width: 18, height: 16, rx: 2 }), h('path', { d: 'M15 4v16' }))) : null)),
     h(ReleaseUpgradeNotice, { checks: props.releaseChecks }),
     h('div', { className: 'pg-controller-body', ref: (node) => { pane.body = node; } },
-      homeView ? h(HomePanel, { active: workbenchActive && homeView, sections: homeSections, revision: homeRevision, renderFactorySlot, query: props.query, authStatus, authReason, credentialDrift, cliResult, cliUpdate, checkCli, diagnosticsResult, onDiagnosticsResult: updateDiagnosticsResult, account: accountId, workspace: selectedWorkspace,
+      homeView ? h(HomePanel, { active: workbenchActive && homeView, sections: homeSections, revision: homeRevision, renderFactorySlot, query: props.query, authStatus, authReason, credentialDrift, cliResult, cliUpdate, checkCli, diagnosticsResult: envDiagnostics.diagnostics, diagnosticsChecking: envDiagnostics.checking, onRunDiagnostics: envDiagnostics.runCheck, diagnosticsQuery: props.query, onDiagnosticsResult: updateDiagnosticsResult, account: accountId, workspace: selectedWorkspace,
         inspection, controllerId: homeController, taskRows: workspaceTasks, controllerRows: progressRows, taskSessions: homeTaskSessions, webBase: configuredBase,
         requestTask: props.requestTask,
         handoff: directHandoff,
@@ -1675,7 +1683,7 @@ function ControllerPanel(props) {
       h(SettingsPage, { active: workbenchActive && view === 'settings', brand: controllerBrand(closeSettings, msg('返回工作台', 'Back to workbench')), onBack: closeSettings,
         checks: props.releaseChecks, configuredBase, authStatus, authReason, credentialDrift, query: props.query, cliUpdate, cliResult, checkCli, releaseAvailable, releaseVisit,
         diagnostics: props.diagnostics, diagnosticRelease,
-        workspace: selectedWorkspace, inspection, diagnosticsResult, onDiagnosticsResult: updateDiagnosticsResult,
+        workspace: selectedWorkspace, inspection, diagnosticsResult: envDiagnostics.diagnostics, diagnosticsChecking: envDiagnostics.checking, onRunDiagnostics: envDiagnostics.runCheck, diagnosticsQuery: props.query, onDiagnosticsResult: updateDiagnosticsResult,
         onRecheckSubagent: () => setRetry((value) => value + 1),
         onSelectWorkspace: () => closeSettingsTo('workspace') },
         h(AuthStatusPanel, { ...props, settings: true, active: workbenchActive && view === 'settings', onStatusChange: updateAuthStatus }),

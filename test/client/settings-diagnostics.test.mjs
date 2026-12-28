@@ -233,7 +233,7 @@ test('[settings-diagnostics] displays unified 4-item health check on demand in z
 
   // Absent CLI is non-blocking optional and offers 1-click copy of official install script (never @paper2arm/playground-cli).
   diagReply = { ok: true, hostVersion: null, hostCompatible: true, hostMinimum: '>=0.2.1-rc.5', cliVersion: 'not_found', cliStatus: 'not_found' };
-  await h.f.find(renderWithQuery(), (node) => node.type === 'button' && text(node) === '检测环境').props.onClick();
+  await h.f.find(renderWithQuery(), (node) => node.type === 'button' && text(node) === '重新体检').props.onClick();
   const missingCli = renderWithQuery();
   const cliItem = h.f.find(missingCli, (node) => node.props?.['data-check'] === 'cli');
   assert.equal(cliItem.props['data-status'], 'optional');
@@ -244,7 +244,7 @@ test('[settings-diagnostics] displays unified 4-item health check on demand in z
 
   // Explicitly incompatible host marks host check as fail and reflects incompatibility in copied diagnostics.
   diagReply = { ok: true, hostVersion: '0.1.9', hostCompatible: false, hostMinimum: '>=0.2.1-rc.5', cliVersion: 'not_found', cliStatus: 'not_found' };
-  await h.f.find(renderWithQuery(), (node) => node.type === 'button' && text(node) === '检测环境').props.onClick();
+  await h.f.find(renderWithQuery(), (node) => node.type === 'button' && text(node) === '重新体检').props.onClick();
   const badHost = renderWithQuery();
   assert.equal(h.f.find(badHost, (node) => node.props?.['data-check'] === 'host').props['data-status'], 'fail');
   await h.f.find(badHost, (node) => node.type === 'button' && text(node) === '复制诊断信息').props.onClick();
@@ -252,7 +252,7 @@ test('[settings-diagnostics] displays unified 4-item health check on demand in z
 
   // Unverified hostCompatible: null with a known old version MUST stay optional/unverified, never pass or "Meets minimum".
   diagReply = { ok: true, hostVersion: '0.1.9', hostCompatible: null, hostMinimum: '>=0.2.1-rc.5', cliVersion: '0.1.48', cliStatus: 'runnable' };
-  await h.f.find(renderWithQuery(), (node) => node.type === 'button' && text(node) === '检测环境').props.onClick();
+  await h.f.find(renderWithQuery(), (node) => node.type === 'button' && text(node) === '重新体检').props.onClick();
   const unverifiedOld = renderWithQuery();
   const unverifiedHostItem = h.f.find(unverifiedOld, (node) => node.props?.['data-check'] === 'host');
   assert.equal(unverifiedHostItem.props['data-status'], 'optional');

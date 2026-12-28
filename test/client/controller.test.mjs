@@ -1860,7 +1860,7 @@ test('[G1] failed diagnostics re-check persists when switching between Home and 
 
   // 2. Re-check fails on Settings.
   shouldFail = true;
-  await f.find(renderSettingsDiag(), (n) => n.type === 'button' && text(n) === '检测环境').props.onClick();
+  await f.find(renderSettingsDiag(), (n) => n.type === 'button' && text(n) === '重新体检').props.onClick();
   assert.match(text(renderSettingsDiag()), /无法运行本机 Playground CLI/);
 
   // 3. Switch to Home -> My work readiness must show the failed re-check, NOT revert to 0.1.48!
@@ -1910,9 +1910,10 @@ test('[G1] concurrent full diagnostics and standalone CLI checks never let an ol
     };
   };
 
-  // Start full diagnostics first, then start & finish a newer standalone CLI check.
+  // Cold mount automatically starts full diagnostics (waiting on diagGate), then start & finish a newer standalone CLI check.
+  renderSettings();
   const initial = renderSettings();
-  const diagRun = f.find(initial.diagTree, (n) => n.type === 'button' && text(n) === '检测环境').props.onClick();
+  assert.equal(f.find(initial.diagTree, (n) => n.type === 'button' && text(n) === '正在检测…').props.disabled, true);
   const cliRun = f.find(renderSettings().cliTree, (n) => n.type === 'button' && text(n) === '检测本机 CLI').props.onClick();
 
   cliGate.resolve({ status: 'runnable', version: '0.1.49', observedAt: 200 });
@@ -1929,7 +1930,7 @@ test('[G1] concurrent full diagnostics and standalone CLI checks never let an ol
     cliStatus: 'runnable',
     cliObservedAt: 100,
   });
-  await diagRun;
+  await settle();
 
   assert.equal(selection.cliResult.version, '0.1.49');
   assert.equal(selection.diagnosticsResult.cliVersion, '0.1.49');
@@ -1948,7 +1949,7 @@ test('[G1] concurrent full diagnostics and standalone CLI checks never let an ol
   };
   const beforeReverse = renderSettings();
   const cliRun2 = f.find(beforeReverse.cliTree, (n) => n.type === 'button' && text(n) === '检测本机 CLI').props.onClick();
-  const diagRun2 = f.find(renderSettings().diagTree, (n) => n.type === 'button' && text(n) === '检测环境').props.onClick();
+  const diagRun2 = f.find(renderSettings().diagTree, (n) => n.type === 'button' && text(n) === '重新体检').props.onClick();
   diagGate2.resolve({
     ok: true,
     hostVersion: '0.2.2-rc.5',

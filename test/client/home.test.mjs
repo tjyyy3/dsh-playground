@@ -186,6 +186,7 @@ async function readHomeAndCatalogProgress(t, { participation = false } = {}) {
     query: async (input) => {
       queries.push(input);
       if (input.action === 'home_cache' || input.action === 'home_section') return homeSectionReply(homeReply, input);
+      if (input.action === 'diagnostics') return { ok: true };
       if (input.action === 'catalog') return { ok: true, webBase, challenges: { items: [challenge] } };
       if (input.action === 'challenge') return { ...challengeDetail(), id: challenge.id };
       if (input.action === 'my_attempts') return { ok: true, items: [{ id: 101, challengeId: challenge.id, authorId: account }] };
@@ -566,15 +567,15 @@ test('[home] refreshes all public sections at five minutes and stops when home i
   } });
   await page.mount();
   t.mock.timers.tick(299999);
-  assert.deepEqual(reads, ['home_cache', ...homeSections]);
+  assert.deepEqual(reads, ['home_cache', ...homeSections, 'diagnostics']);
   t.mock.timers.tick(1);
   await settle();
-  assert.deepEqual(reads, ['home_cache', ...homeSections, ...homeSections]);
+  assert.deepEqual(reads, ['home_cache', ...homeSections, 'diagnostics', ...homeSections]);
   page.home().props.actions.browse();
   page.commit();
   assert.equal(page.home(), undefined);
   t.mock.timers.tick(300000);
-  assert.deepEqual(reads, ['home_cache', ...homeSections, ...homeSections]);
+  assert.deepEqual(reads, ['home_cache', ...homeSections, 'diagnostics', ...homeSections]);
 });
 
 test('[home-progressive] a refresh supersedes a pending section without letting its old result replace the newer one', async (t) => {
@@ -669,8 +670,8 @@ test('signed-out Home and its challenge details use only public reads without op
   const page = await homeFixture(t, undefined, { query: async (input) => {
     reads.push(input.action);
     if (input.action === 'challenge') return challengeDetail({ id: 'fixture-maps' });
-    assert.ok(['home_cache', 'home_section'].includes(input.action));
-    return homeSectionReply(homeReply, input);
+    assert.ok(['home_cache', 'home_section', 'diagnostics'].includes(input.action));
+    return input.action === 'diagnostics' ? { ok: true } : homeSectionReply(homeReply, input);
   } });
   const auth = page.f.find(page.render(), (node) => node.type?.name === 'AuthStatusPanel');
   auth.props.onStatusChange('unauthenticated');
@@ -924,9 +925,19 @@ test('[G1] Home removes top health banner and unifies environment checks inside 
   const workCard = page.f.find(uninitTree, (node) => node.props?.className === 'pg-home-work');
   assert.ok(buttonLabeled(page.f, workCard, '一键体检'), 'uninitialized My work header exposes compact 一键体检 button');
   const readiness = page.f.find(workCard, (node) => node.props?.className === 'pg-home-readiness');
+  const readinessRows = findAll(readiness, (node) => node.type === 'li');
   assert.deepEqual(
-    findAll(readiness, (node) => node.type === 'li').map((node) => node.props['data-check']),
-    ['host', 'subagent', 'workspace', 'controller', 'cli', 'account'],
+    readinessRows.map((node) => node.props['data-check']),
+    ['host', 'workspace', 'controller', 'subagent', 'cli', 'account'],
+    'required steps (host, workspace, controller) precede optional steps (subagent, cli, account)',
+  );
+  assert.deepEqual(
+    readinessRows.map((node) => Boolean(node.props['data-optional'])),
+    [false, false, false, true, true, true],
+  );
+  assert.deepEqual(
+    readinessRows.slice(0, 3).map((node) => text(page.f.find(node, (child) => child.props?.className === 'pg-home-step'))),
+    ['01', '✓', '03'],
   );
 
   // Inline 1-click copy install command works inside readiness and never suggests @paper2arm/playground-cli.
@@ -1113,4 +1124,70 @@ test('[G1] MyWorkHealth separates non-blocking account_mismatch advisory, preser
   const secureHealth = securePage.f.expand(securePage.f.render(healthEl.type, healthEl.props), ['EnvironmentHealthList']);
   assert.equal(secureHealth.props['data-dismissed'], 'false');
   assert.doesNotThrow(() => buttonLabeled(securePage.f, secureHealth, '暂不处理').props.onClick());
+});
+
+test('[G1] Workbench auto-runs diagnostics once on cold mount, shares results across Home and Settings, and never loops or polls', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  let diagnosticsCalls = 0;
+  let diagReply = {
+    ok: true,
+    hostVersion: '0.2.2-rc.5',
+    hostCompatible: true,
+    hostMinimum: '>=0.2.1-rc.5',
+    cliVersion: '0.1.61',
+    cliStatus: 'runnable',
+    credentialDrift: { status: 'aligned' },
+    auth: { authenticated: true },
+  };
+  const page = await homeFixture(t, undefined, {
+    controllerSelection: { view: 'home', workspaceId: 'ws' },
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Lab' }] }),
+    inspectController: async () => ({ kind: 'absent', codex: 'registered', delegation: 'available' }),
+    query: async (input) => {
+      if (input.action === 'diagnostics') {
+        diagnosticsCalls += 1;
+        return diagReply;
+      }
+      return homeSectionReply(homeReply, input);
+    },
+  });
+
+  // Cold mount triggers exactly one automatic diagnostics call and populates Home immediately.
+  const mountedTree = await page.mount();
+  assert.equal(diagnosticsCalls, 1, 'cold mount runs action: diagnostics exactly once');
+  const workCard = page.f.find(mountedTree, (node) => node.props?.className === 'pg-home-work');
+  assert.match(text(workCard), /0\.2\.2-rc\.5/);
+  assert.match(text(workCard), /0\.1\.61/);
+  assert.ok(buttonLabeled(page.f, workCard, '重新体检'), 'after cold-mount check, button switches to 重新体检');
+
+  // Re-rendering, state updates, and 5-minute interval ticks must NOT re-trigger diagnostics.
+  page.commit();
+  await settle();
+  t.mock.timers.tick(5 * 60 * 1000);
+  await settle();
+  assert.equal(diagnosticsCalls, 1, 'diagnostics never loops on re-render or polls on timer');
+
+  // Opening Settings immediately shares the auto-fetched diagnostics snapshot without re-fetching.
+  page.f.find(page.render(), (node) => node.props?.title === '连接设置').props.onClick();
+  page.commit();
+  await settle();
+  assert.equal(diagnosticsCalls, 1, 'opening Settings reuses the shared diagnostics snapshot');
+  const settingsEl = page.f.find(page.render(), (node) => node.type?.name === 'SettingsPage');
+  const settingsTree = page.f.render(settingsEl.type, settingsEl.props);
+  const diagEl = page.f.find(settingsTree, (node) => node.type?.name === 'DiagnosticsPanel');
+  const diagTree = page.f.expand(page.f.render(diagEl.type, diagEl.props), ['EnvironmentHealthList']);
+  assert.match(text(diagTree), /0\.2\.2-rc\.5/);
+  assert.match(text(diagTree), /0\.1\.61/);
+  const recheckBtn = buttonLabeled(page.f, diagTree, '重新体检');
+  assert.ok(recheckBtn, 'Settings exposes 重新体检 after auto-check');
+
+  // Clicking 重新体检 in Settings manually refreshes diagnostics and updates both Settings and Home.
+  diagReply = { ...diagReply, cliVersion: '0.1.62' };
+  await recheckBtn.props.onClick();
+  assert.equal(diagnosticsCalls, 2, 'explicit manual refresh runs diagnostics again');
+  page.f.find(page.render(), (node) => node.type?.name === 'SettingsPage').props.onBack();
+  page.commit();
+  await settle();
+  assert.equal(diagnosticsCalls, 2, 'returning to Home does not trigger another auto-run');
+  assert.match(text(page.renderHome()), /0\.1\.62/);
 });
