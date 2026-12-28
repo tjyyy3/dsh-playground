@@ -255,10 +255,11 @@ test('[score-optimization] excludes passed boolean/execution flags and total-sco
       return { ok: true, items: [{ ...realAttempt, baseUrl: 'https://example.test' }] };
     },
   });
-  const scoreEl = f.component(
+  const extractedScoreEl = f.component(
     f.renderElement(f.openScores(), { history: { items: [{ ...realAttempt, baseUrl: 'https://example.test' }] } }),
     'Scorecard',
   );
+  const scoreEl = { ...extractedScoreEl, props: { ...extractedScoreEl.props, externalBoard: undefined } };
   const scoreView = renderWithEffects(f, scoreEl);
   t.after(() => scoreView.unmount());
   scoreView.update();
@@ -535,7 +536,8 @@ test('[score-optimization] Scorecard gap summary stays compact (<= 3 lines) and 
       return { ok: true, items: [submitFinal] };
     },
   });
-  const scoreEl = f.component(f.renderElement(f.openScores(), { history: { items: [submitFinal] } }), 'Scorecard');
+  const extractedScoreEl = f.component(f.renderElement(f.openScores(), { history: { items: [submitFinal] } }), 'Scorecard');
+  const scoreEl = { ...extractedScoreEl, props: { ...extractedScoreEl.props, externalBoard: undefined } };
   const scoreView = renderWithEffects(f, scoreEl);
   t.after(() => scoreView.unmount());
   scoreView.update();
@@ -594,11 +596,12 @@ test('[score-optimization] Scorecard UI passes user constraint into dispatch and
     direct: { workspaceId: 'ws-1', workspaceName: 'Lab WS', sessionId: 'ctrl-1', controllerCount: 1 },
     start: (payload, options) => dispatches.push({ payload, options }),
   };
-  const scoreEl = f.component(f.renderElement(f.openScores(), {
+  const extractedScoreEl = f.component(f.renderElement(f.openScores(), {
     history: { items: [submitFinal] },
     handoff,
     onAnalyzeScore: (prompt, kind) => prefills.push({ prompt, kind }),
   }), 'Scorecard');
+  const scoreEl = { ...extractedScoreEl, props: { ...extractedScoreEl.props, externalBoard: undefined } };
   const scoreView = renderWithEffects(f, scoreEl);
   t.after(() => scoreView.unmount());
   scoreView.update();
@@ -706,7 +709,7 @@ test('[score-optimization] Scorecard hides redacted scorecard dimensions from bo
       return { ok: true, items: [submitFinal] };
     },
   });
-  const scoreEl = f.component(f.renderElement(f.openScores(), {
+  const extractedScoreEl = f.component(f.renderElement(f.openScores(), {
     history: { items: [submitFinal] },
     handoff: {
       direct: { workspaceId: 'ws-1', workspaceName: 'Lab WS', sessionId: 'ctrl-1', controllerCount: 1 },
@@ -714,6 +717,7 @@ test('[score-optimization] Scorecard hides redacted scorecard dimensions from bo
     },
     onAnalyzeScore: (prompt, kind) => prefills.push({ prompt, kind }),
   }), 'Scorecard');
+  const scoreEl = { ...extractedScoreEl, props: { ...extractedScoreEl.props, externalBoard: undefined } };
   const scoreView = renderWithEffects(f, scoreEl);
   t.after(() => scoreView.unmount());
   scoreView.update();
@@ -749,11 +753,12 @@ test('[score-optimization] pending detail and SOTA reads gate dispatch/prefill a
     direct: { workspaceId: 'ws-1', workspaceName: 'Lab WS', sessionId: 'ctrl-1', controllerCount: 1 },
     start: (payload, options) => dispatches.push({ payload, options }),
   };
-  const scoreEl = f.component(f.renderElement(f.openScores(), {
+  const extractedScoreEl = f.component(f.renderElement(f.openScores(), {
     history: { items: [submitFinal] },
     handoff,
     onAnalyzeScore: (prompt, kind) => prefills.push({ prompt, kind }),
   }), 'Scorecard');
+  const scoreEl = { ...extractedScoreEl, props: { ...extractedScoreEl.props, externalBoard: undefined } };
   const scoreView = renderWithEffects(f, scoreEl);
   t.after(() => scoreView.unmount());
 
@@ -806,13 +811,14 @@ test('[score-optimization] pending detail and SOTA reads gate dispatch/prefill a
       return Promise.resolve({ ok: true, items: [submitFinal] });
     },
   });
-  const errScoreEl = fErr.component(fErr.renderElement(fErr.openScores(), {
+  const extractedErrScoreEl = fErr.component(fErr.renderElement(fErr.openScores(), {
     history: { items: [submitFinal] },
     handoff: {
       direct: { workspaceId: 'ws-1', workspaceName: 'Lab WS', sessionId: 'ctrl-1', controllerCount: 1 },
       start: (payload, options) => errDispatches.push({ payload, options }),
     },
   }), 'Scorecard');
+  const errScoreEl = { ...extractedErrScoreEl, props: { ...extractedErrScoreEl.props, externalBoard: undefined } };
   const errView = renderWithEffects(fErr, errScoreEl);
   t.after(() => errView.unmount());
   let errOpt = fErr.renderElement(fErr.component(errView.update(), 'ScoreOptimizationCard'));

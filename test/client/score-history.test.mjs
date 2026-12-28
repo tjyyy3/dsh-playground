@@ -555,3 +555,370 @@ test('[pr258] CSS prevents By-submission Scorecard flex clipping and disables ro
   assert.match(submitCss, /\.pg-history-panel-submission > \.pg-submit-scorecard \{ flex:none; \}/);
   assert.match(submitCss, /@media\(prefers-reduced-motion:reduce\) \{ \.pg-button\.pg-score-refresh\[data-busy=true\] svg \{ animation:none; \} \}/);
 });
+
+// React-like connected-tree harness that renders parent + child components together, attaches
+// DOM refs before layout effects, flushes useLayoutEffect/useEffect lifecycles, and throws
+// "Maximum update depth exceeded" if synchronous state updates loop without converging.
+function mountConnectedTree(t, f, rootElement, names = ['SubmitPage', 'ScoringPane', 'ScorecardDrawer', 'Scorecard', 'ScoreOptimizationCard', 'ScoreTrail']) {
+  const mounted = new Map();
+  const domBySlot = new Map();
+  const focusedLog = [];
+  const sameDeps = (a, b) => Boolean(a && b) && a.length === b.length && a.every((dep, i) => Object.is(dep, b[i]));
+  const attachRef = (ref, value) => {
+    if (typeof ref === 'function') ref(value);
+    else if (ref && typeof ref === 'object' && 'current' in ref) ref.current = value;
+  };
+  const makeDomNode = (node) => {
+    const dom = {
+      tagName: String(node.type || '').toUpperCase(),
+      className: node.props?.className || '',
+      type: node.props?.type,
+      ariaLabel: node.props?.['aria-label'] || '',
+      text: text(node).trim(),
+      isConnected: true,
+      focused: 0,
+      focus() {
+        this.focused += 1;
+        focusedLog.push(this);
+        if (globalThis.document) globalThis.document.activeElement = this;
+      },
+      contains: () => false,
+      querySelectorAll: () => [],
+      querySelector: () => null,
+    };
+    return dom;
+  };
+  let activeIdentity = '';
+  f.setCommitRefs((shallowTree) => {
+    const prevSlots = mounted.get(activeIdentity)?.domSlots || new Map();
+    const nextSlots = new Map();
+    const visit = (node, slotPath) => {
+      if (!node || typeof node !== 'object') return;
+      if (Array.isArray(node)) {
+        node.forEach((child, index) => visit(child, `${slotPath}/${child?.props?.key ?? index}`));
+        return;
+      }
+      if (typeof node.type === 'function') return;
+      if (node.props?.ref) {
+        const key = `${activeIdentity}|${slotPath}|${String(node.type)}|${node.props.className || ''}`;
+        const dom = prevSlots.get(key)?.dom || domBySlot.get(key) || makeDomNode(node);
+        dom.className = node.props.className || '';
+        dom.ariaLabel = node.props['aria-label'] || '';
+        dom.text = text(node).trim();
+        dom.isConnected = true;
+        domBySlot.set(key, dom);
+        nextSlots.set(key, { ref: node.props.ref, dom });
+        attachRef(node.props.ref, dom);
+      }
+      visit(node.props?.children, slotPath);
+    };
+    visit(shallowTree, 'dom');
+    for (const [key, entry] of prevSlots) {
+      if (!nextSlots.has(key)) {
+        entry.dom.isConnected = false;
+        attachRef(entry.ref, null);
+      }
+    }
+    const record = mounted.get(activeIdentity);
+    if (record) record.domSlots = nextSlots;
+  });
+  let currentProps = rootElement.props;
+  let lastTree;
+  const unmountIdentity = (identity) => {
+    const record = mounted.get(identity);
+    if (!record) return;
+    for (const slot of record.effects) slot?.cleanup?.();
+    for (const entry of record.domSlots.values()) {
+      entry.dom.isConnected = false;
+      attachRef(entry.ref, null);
+    }
+    f.unmount(identity);
+    mounted.delete(identity);
+  };
+  const flush = (nextProps) => {
+    if (nextProps !== undefined) currentProps = nextProps;
+    const MAX_SYNC_DEPTH = 25;
+    let passes = 0;
+    while (true) {
+      passes += 1;
+      if (passes > MAX_SYNC_DEPTH) {
+        throw new Error('Maximum update depth exceeded');
+      }
+      const writesBefore = f.stateWrites.length;
+      const seen = new Set();
+      const collectedEffects = [];
+      const renderTree = (node, path) => {
+        if (!node || typeof node !== 'object') return node;
+        if (Array.isArray(node)) return node.map((child, index) => renderTree(child, `${path}/${child?.props?.key ?? index}`));
+        if (typeof node.type === 'function' && names.includes(node.type.name)) {
+          const identity = `${path}/${node.type.name}:${node.props?.key ?? ''}`;
+          seen.add(identity);
+          if (!mounted.has(identity)) mounted.set(identity, { effects: [], domSlots: new Map() });
+          f.effects.length = 0;
+          activeIdentity = identity;
+          const rendered = f.render(node.type, node.props, identity);
+          const ownEffects = f.effects.splice(0);
+          const expanded = renderTree(rendered, identity);
+          // Child passive effects queue before parent passive effects, matching React.
+          collectedEffects.push({ identity, ownEffects });
+          return { ...node, __expanded: expanded, props: { ...node.props, children: [expanded] } };
+        }
+        return { ...node, props: { ...node.props, children: renderTree(node.props?.children ?? [], path) } };
+      };
+      lastTree = renderTree({ ...rootElement, props: currentProps }, 'root');
+      for (const identity of [...mounted.keys()]) {
+        if (!seen.has(identity)) unmountIdentity(identity);
+      }
+      if (f.stateWrites.length > writesBefore) continue;
+      const writesBeforeEffects = f.stateWrites.length;
+      for (const { identity, ownEffects } of collectedEffects) {
+        const record = mounted.get(identity);
+        if (!record) continue;
+        record.effects = ownEffects.map((effect, index) => {
+          const previous = record.effects[index];
+          if (previous && sameDeps(previous.deps, effect.deps)) return previous;
+          previous?.cleanup?.();
+          return { deps: effect.deps, cleanup: effect() };
+        });
+      }
+      if (f.stateWrites.length > writesBeforeEffects) continue;
+      return { tree: lastTree, passes };
+    }
+  };
+  const unmount = () => {
+    for (const identity of [...mounted.keys()].reverse()) unmountIdentity(identity);
+    f.setCommitRefs(null);
+  };
+  t.after(unmount);
+  return { flush, unmount, focusedLog, tree: () => lastTree };
+}
+
+test('[pr258] connected tree: opening Share from drawer or inline never loops, deduplicates pending leaderboard reads, and shares SOTA for off-page & detail-only finals', async (t) => {
+  const onPageScored = makeAttempt(7001, 'F05', 68.5, '2026-12-28T03:00:00Z', 100);
+  const offPageFinal = makeAttempt(7002, 'F09', 77.25, '2026-12-10T03:00:00Z', 100);
+  const evaluatingItem = {
+    id: 7003,
+    challengeId: 'F11',
+    challengeTitle: 'F11',
+    challengeTitleZh: 'F11',
+    createdAt: '2026-12-28T02:00:00Z',
+    status: 'evaluating',
+    scoringState: { state: 'evaluating', scoreIsFinal: false },
+  };
+  const boardGates = { F05: deferred(), F09: deferred(), F11: deferred() };
+  const detailGates = { 7001: deferred(), 7002: deferred(), 7003: deferred() };
+  const boardCalls = [];
+  const f = await submitFixture(t, {
+    query: async (input) => {
+      if (input.action === 'my_attempts') return { ok: true, items: [onPageScored, evaluatingItem], nextCursor: 'c2' };
+      if (input.action === 'challenge_leaderboard') {
+        boardCalls.push(input.challengeId);
+        return boardGates[input.challengeId].promise;
+      }
+      if (input.action === 'attempt') {
+        return detailGates[input.attemptId].promise;
+      }
+      return { ok: true };
+    },
+  });
+
+  const mounted = mountConnectedTree(t, f, f.page);
+  let { tree } = mounted.flush();
+
+  // Switch to Scores tab: SubmitPage loads history, then ScoringPane starts a single pending leaderboard request for F05.
+  f.btn(tree, '提交记录与评分').props.onClick();
+  ({ tree } = mounted.flush());
+  await settle();
+  ({ tree } = mounted.flush());
+  await settle();
+  assert.deepEqual(boardCalls, ['F05'], 'ScoringPane issues exactly one pending leaderboard request for F05');
+
+  // 1. Open Scorecard drawer while F05 leaderboard is STILL pending -> must NOT issue a duplicate leaderboard request.
+  const f05Row = f.find(tree, (n) => n.type === 'tr' && text(n).includes('#7001'));
+  f05Row.props.onClick({ target: { closest: () => null } });
+  ({ tree } = mounted.flush());
+  await settle();
+  assert.deepEqual(boardCalls, ['F05'], 'opening Scorecard drawer while leaderboard is pending never fires a duplicate request');
+
+  // Resolve detail & leaderboard for F05, then click Share inside the drawer -> must converge without an infinite render loop.
+  detailGates[7001].resolve({
+    ...onPageScored,
+    updatedAt: '2026-12-28T03:05:00Z',
+    scoringDetails: { summary: 'F05 rubric passed' },
+  });
+  boardGates.F05.resolve({ ok: true, challengeId: 'F05', topScore: 88.5, sampleCount: 12 });
+  await settle();
+  ({ tree } = mounted.flush());
+  const drawerShareBtn = f.find(tree, (n) => n.props?.['data-action'] === 'share-result');
+  assert.ok(drawerShareBtn);
+  drawerShareBtn.props.onClick();
+  const drawerShareFlush = mounted.flush();
+  tree = drawerShareFlush.tree;
+  assert.ok(drawerShareFlush.passes <= 5, `drawer Share converged cleanly in ${drawerShareFlush.passes} pass(es)`);
+  const drawerModal = f.component(tree, 'ShareCardModal');
+  assert.ok(drawerModal, 'lifted ShareCardModal renders from drawer Share');
+  assert.match(drawerModal.props.summaryText, /68\.5/);
+  assert.match(drawerModal.props.summaryText, /距公开榜首差 20/);
+  assert.match(drawerModal.props.renderKey, /88\.5/);
+  assert.equal(drawerModal.props.loading, false);
+  drawerModal.props.onClose();
+  ({ tree } = mounted.flush());
+
+  // 2. Switch to By-submission inline Scorecard and click Share -> must also converge with zero loop and no extra leaderboard call.
+  f.btn(tree, '按提交').props.onClick();
+  ({ tree } = mounted.flush());
+  assert.equal(f.component(tree, 'ScorecardDrawer'), undefined);
+  assert.deepEqual(boardCalls, ['F05'], 'switching to inline By-submission reuses the single F05 leaderboard');
+  const inlineShareBtn = f.find(tree, (n) => n.props?.['data-action'] === 'share-result');
+  assert.ok(inlineShareBtn);
+  inlineShareBtn.props.onClick();
+  const inlineShareFlush = mounted.flush();
+  tree = inlineShareFlush.tree;
+  assert.ok(inlineShareFlush.passes <= 5, `inline Share converged cleanly in ${inlineShareFlush.passes} pass(es)`);
+  const inlineModal = f.component(tree, 'ShareCardModal');
+  assert.ok(inlineModal, 'lifted ShareCardModal renders from inline Share');
+  assert.match(inlineModal.props.summaryText, /距公开榜首差 20/);
+  assert.match(inlineModal.props.renderKey, /88\.5/);
+  inlineModal.props.onClose();
+  ({ tree } = mounted.flush());
+
+  // 3. Detail-only final attempt (F11 starts evaluating in history, detail returns final 84):
+  // zero leaderboard calls while evaluating, exactly one once detail resolves to final, and lifted Share gets SOTA 96.
+  f.btn(tree, '按赛题').props.onClick();
+  ({ tree } = mounted.flush());
+  const f11Item = findAll(tree, (n) => n.props?.className === 'pg-history-item').find((n) => text(n).includes('F11'));
+  f11Item.props.onClick({ currentTarget: null });
+  ({ tree } = mounted.flush());
+  const f11Row = f.find(tree, (n) => n.type === 'tr' && text(n).includes('#7003'));
+  f11Row.props.onClick({ target: { closest: () => null } });
+  ({ tree } = mounted.flush());
+  assert.deepEqual(boardCalls, ['F05'], 'unscored F11 does not fetch leaderboard before detail confirms a final score');
+
+  detailGates[7003].resolve({
+    ...evaluatingItem,
+    status: 'final',
+    updatedAt: '2026-12-28T04:10:00Z',
+    scoringState: { state: 'final', displayScore: 84, scoreMax: 100, scoreIsFinal: true },
+  });
+  await settle();
+  ({ tree } = mounted.flush());
+  await settle();
+  assert.deepEqual(boardCalls, ['F05', 'F11'], 'detail-only final triggers exactly one shared leaderboard request');
+
+  // Open Share while F11 leaderboard is still pending -> loading is true, then settles with SOTA 96.
+  f.find(tree, (n) => n.props?.['data-action'] === 'share-result').props.onClick();
+  ({ tree } = mounted.flush());
+  let f11Modal = f.component(tree, 'ShareCardModal');
+  assert.ok(f11Modal);
+  assert.equal(f11Modal.props.loading, true, 'lifted Share waits while shared detail-only leaderboard is pending');
+  boardGates.F11.resolve({ ok: true, challengeId: 'F11', topScore: 96, sampleCount: 7 });
+  await settle();
+  ({ tree } = mounted.flush());
+  f11Modal = f.component(tree, 'ShareCardModal');
+  assert.equal(f11Modal.props.loading, false);
+  assert.match(f11Modal.props.summaryText, /84/);
+  assert.match(f11Modal.props.summaryText, /距公开榜首差 12/, 'lifted Share receives SOTA for detail-only final');
+  assert.match(f11Modal.props.renderKey, /96/);
+  assert.deepEqual(boardCalls, ['F05', 'F11'], 'no duplicate F11 leaderboard calls');
+  f11Modal.props.onClose();
+  ({ tree } = mounted.flush());
+
+  // 4. Off-page final attempt via Starfield (F09 is absent from loaded history.items):
+  // ScoringPane fetches F09 leaderboard once and supplies SOTA 92.5 to both Scorecard and lifted Share.
+  f.find(tree, (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+  ({ tree } = mounted.flush());
+  f.component(tree, 'StarfieldView').props.onOpenSubmissions('F09', offPageFinal);
+  ({ tree } = mounted.flush());
+  await settle();
+  assert.deepEqual(boardCalls, ['F05', 'F11', 'F09'], 'off-page final triggers exactly one shared leaderboard request');
+  detailGates[7002].resolve(offPageFinal);
+  boardGates.F09.resolve({ ok: true, challengeId: 'F09', topScore: 92.5, sampleCount: 9 });
+  await settle();
+  ({ tree } = mounted.flush());
+  f.find(tree, (n) => n.props?.['data-action'] === 'share-result').props.onClick();
+  ({ tree } = mounted.flush());
+  const f09Modal = f.component(tree, 'ShareCardModal');
+  assert.ok(f09Modal);
+  assert.equal(f09Modal.props.loading, false);
+  assert.match(f09Modal.props.summaryText, /77\.25/);
+  assert.match(f09Modal.props.summaryText, /距公开榜首差 15\.25/, 'lifted Share receives SOTA for off-page final');
+  assert.match(f09Modal.props.renderKey, /92\.5/);
+  assert.deepEqual(boardCalls, ['F05', 'F11', 'F09'], 'off-page final never duplicates leaderboard calls');
+});
+
+test('[pr258] connected tree: mobile direct-entry Back restores focus to matching list item, first item, or search input', async (t) => {
+  const f05 = makeAttempt(8001, 'F05', 74, '2026-12-28T03:00:00Z', 100);
+  const f02 = makeAttempt(8002, 'F02', 66, '2026-12-27T03:00:00Z', 100);
+  const offPage = makeAttempt(8003, 'F99', 81, '2026-12-20T03:00:00Z', 100);
+
+  // Case 1: direct entry where matching item is in the list -> Back focuses matching .pg-history-item.
+  {
+    const f = await submitFixture(t, {
+      query: async (input) => {
+        if (input.action === 'my_attempts') return { ok: true, items: [f02, f05] };
+        if (input.action === 'attempt') return f05;
+        return { ok: true };
+      },
+    });
+    const destProps = { ...f.page.props, destination: { challengeId: '', attempt: f05 }, resolution: { kind: 'bound' } };
+    const mounted = mountConnectedTree(t, f, { ...f.page, props: destProps });
+    mounted.flush();
+    await settle();
+    let { tree } = mounted.flush();
+    mounted.focusedLog.length = 0;
+    const backBtn = f.find(tree, (n) => String(n.props?.className).includes('pg-history-back'));
+    assert.ok(backBtn);
+    backBtn.props.onClick();
+    ({ tree } = mounted.flush());
+    const lastFocused = mounted.focusedLog.at(-1);
+    assert.ok(lastFocused, 'Back focuses a valid list target on direct entry');
+    assert.equal(lastFocused.className, 'pg-history-item');
+    assert.match(lastFocused.text, /F05/, 'focuses the matching challenge list item');
+  }
+
+  // Case 2: direct entry with off-page attempt -> Back falls back to the first visible .pg-history-item.
+  {
+    const f = await submitFixture(t, {
+      query: async (input) => {
+        if (input.action === 'my_attempts') return { ok: true, items: [f02] };
+        if (input.action === 'attempt') return offPage;
+        return { ok: true };
+      },
+    });
+    const destProps = { ...f.page.props, destination: { challengeId: '', attempt: offPage }, resolution: { kind: 'bound' } };
+    const mounted = mountConnectedTree(t, f, { ...f.page, props: destProps });
+    mounted.flush();
+    await settle();
+    let { tree } = mounted.flush();
+    mounted.focusedLog.length = 0;
+    f.find(tree, (n) => String(n.props?.className).includes('pg-history-back')).props.onClick();
+    ({ tree } = mounted.flush());
+    const lastFocused = mounted.focusedLog.at(-1);
+    assert.ok(lastFocused);
+    assert.equal(lastFocused.className, 'pg-history-item');
+    assert.match(lastFocused.text, /F02/, 'falls back to first list item when off-page item is absent');
+  }
+
+  // Case 3: direct entry with empty list -> Back falls back to the list search input.
+  {
+    const f = await submitFixture(t, {
+      query: async (input) => {
+        if (input.action === 'my_attempts') return { ok: true, items: [] };
+        if (input.action === 'attempt') return offPage;
+        return { ok: true };
+      },
+    });
+    const destProps = { ...f.page.props, destination: { challengeId: 'F99', attempt: offPage }, resolution: { kind: 'bound' } };
+    const mounted = mountConnectedTree(t, f, { ...f.page, props: destProps });
+    mounted.flush();
+    await settle();
+    let { tree } = mounted.flush();
+    mounted.focusedLog.length = 0;
+    f.find(tree, (n) => String(n.props?.className).includes('pg-history-back')).props.onClick();
+    ({ tree } = mounted.flush());
+    const lastFocused = mounted.focusedLog.at(-1);
+    assert.ok(lastFocused);
+    assert.equal(lastFocused.tagName, 'INPUT');
+    assert.equal(lastFocused.type, 'search', 'falls back to search input when list has no items');
+  }
+});

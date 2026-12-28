@@ -375,8 +375,9 @@ test('[B21] dimension rows wrap cleanly, use 2-decimal precision with raw toolti
   const score = 61.666667;
   const attempt = { ...submitFinal, scoringState: { ...submitFinal.scoringState, displayScore: score, scoreMax: 100 },
     scorecard: JSON.stringify({ dimensions: { harbor_replay_executed: 0.61666667, harbor_score: 61.666667 } }) };
-  const card = await f.mount(f.component(f.renderElement(f.openScores(), { history: { items: [attempt] },
-    query: async (input) => input.action === 'challenge_leaderboard' ? { ok: true, challengeId: 'fixture', sampleCount: 10, topScore: 100 } : attempt }), 'Scorecard'));
+  const extractedCard = f.component(f.renderElement(f.openScores(), { history: { items: [attempt] },
+    query: async (input) => input.action === 'challenge_leaderboard' ? { ok: true, challengeId: 'fixture', sampleCount: 10, topScore: 100 } : attempt }), 'Scorecard');
+  const card = await f.mount({ ...extractedCard, props: { ...extractedCard.props, externalBoard: undefined } });
   const total = f.find(card, (node) => node.props?.className === 'pg-score-total');
   assert.equal(text(total), '61.67 / 100');
   assert.equal(f.find(total, (node) => node.type === 'strong').props.title, '61.666667 / 100');
@@ -1103,7 +1104,7 @@ async function publicScorecard(t, { attempt = submitFinal, board = { ok: true, b
   } });
   const pane = f.renderElement(f.openScores(), { history: { items: [attempt] } });
   const extracted = f.component(pane, 'Scorecard');
-  const element = { ...extracted, props: { ...extracted.props, onShare: undefined } };
+  const element = { ...extracted, props: { ...extracted.props, onShare: undefined, externalBoard: undefined } };
   const view = renderWithEffects(f, element);
   t.after(() => view.unmount());
   view.update({});
@@ -1793,12 +1794,13 @@ test('[G2] Scorecard renders the streamlined next-round optimization card in zh 
       direct: { workspaceId: 'ws-1', workspaceName: 'Lab', sessionId: 'ctrl-1', controllerCount: 1 },
       start: (payload, options) => dispatches.push({ payload, options }),
     };
-    const scoreEl = f.component(f.renderElement(f.openScores(), {
+    const extractedScoreEl = f.component(f.renderElement(f.openScores(), {
       history: { items: [submitFinal] },
       validationFlow: flow,
       handoff,
       onAnalyzeScore: (prompt, kind) => prompts.push({ prompt, kind }),
     }), 'Scorecard');
+    const scoreEl = { ...extractedScoreEl, props: { ...extractedScoreEl.props, externalBoard: undefined } };
     const scoreView = renderWithEffects(f, scoreEl);
     t.after(() => scoreView.unmount());
     scoreView.update();
@@ -2046,7 +2048,7 @@ test('[scorecard] ScoringPane passes same-challenge scoreHistory to V3 Frontier 
   });
   const pane = f.renderElement(f.openScores(), { history: { items: [round2, round1] } });
   const extracted = f.component(pane, 'Scorecard');
-  const scoreEl = { ...extracted, props: { ...extracted.props, onShare: undefined } };
+  const scoreEl = { ...extracted, props: { ...extracted.props, onShare: undefined, externalBoard: undefined } };
   const view = renderWithEffects(f, scoreEl);
   t.after(() => view.unmount());
   view.update({});

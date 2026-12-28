@@ -569,8 +569,8 @@ function Scorecard({ externalBoard, onShare, onDetailState, hasHistoryScore = fa
   onDetailStateRef.current = onDetailState;
   const detailKey = rowKey(attempt);
   React.useLayoutEffect(() => {
-    onDetailStateRef.current?.({ key: detailKey, attempt: value, busy: detailLoading });
-  }, [detailKey, value, detailLoading]);
+    onDetailState?.({ key: detailKey, attempt: fresh, busy: detailLoading });
+  }, [onDetailState, detailKey, fresh, detailLoading]);
   React.useLayoutEffect(() => () => {
     onDetailStateRef.current?.(null);
   }, []);
@@ -873,12 +873,12 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
     else if (headingRef) headingRef.current = node;
     if (drawerFocus.current) drawerFocus.current.title = node;
   }, [headingRef]);
-  const observedRow = (item) => {
+  const observedRow = React.useCallback((item) => {
     const row = relatedRow(item, tasks, attempts, owners);
     const update = updates.scope === scope ? updates.items[rowKey(item)] : undefined;
     return update?.observation === row.observation ? { ...row, attempt: update.attempt } : row;
-  };
-  const loaded = history.items?.map(observedRow);
+  }, [tasks, attempts, owners, updates, scope]);
+  const loaded = React.useMemo(() => history.items?.map(observedRow), [history.items, observedRow]);
   const scoringTotals = history.scoringTotals && { ...history.scoringTotals };
   if (scoringTotals && loaded) {
     for (const [index, row] of loaded.entries()) {
@@ -898,6 +898,7 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
   const [rowShare, setRowShare] = React.useState({});
   const rowShareRef = React.useRef(rowShare);
   rowShareRef.current = rowShare;
+  const hasBaseFinalRef = React.useRef(false);
   const drawerDetailRef = React.useRef({});
   const [drawerDetail, setDrawerDetail] = React.useState({});
   const [refreshingRows, setRefreshingRows] = React.useState({ scope: null, tokens: {} });
@@ -906,17 +907,14 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
   const filterKey = JSON.stringify([search, challenge, status, grouped]);
   const returnToList = React.useRef(false);
   const listFocus = React.useRef(null);
+  const listRef = React.useRef(null);
+  const searchInputRef = React.useRef(null);
+  const backButtonRef = React.useRef(null);
+  const listItemButtons = React.useRef(new Map());
   const panel = React.useRef(null);
   React.useLayoutEffect(() => {
     if (direct) { selectionFilter.current = filterKey; setReading(true); setDrawerOpen(true); }
   }, [direct]);
-  React.useLayoutEffect(() => {
-    if (reading) panel.current?.querySelector?.('.pg-history-back')?.focus();
-    if (!reading && returnToList.current) {
-      returnToList.current = false;
-      listFocus.current?.focus?.({ preventScroll: true });
-    }
-  }, [reading]);
   const term = search.trim().toLowerCase();
   const filtered = (loaded || []).filter((row) => (!challenge || row.attempt.challengeId === challenge)
     && (!term || (/^#\d+$/.test(term) ? `#${row.attempt.id}` === term
@@ -925,9 +923,12 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
     && (!status || (status === 'attention'
       ? submissionNeedsAttention(row.attempt, row.bundleMissing)
       : submissionStatus(row.attempt, row.bundleMissing).key === status)));
-  const available = new Map((loaded || []).map((row) => [rowKey(row.attempt), row]));
+  const available = React.useMemo(() => new Map((loaded || []).map((row) => [rowKey(row.attempt), row])), [loaded]);
   const selectedRows = compare.map((key) => available.get(key)).filter(Boolean);
-  const requested = picked && (available.get(rowKey(picked)) || observedRow(picked));
+  const requested = React.useMemo(
+    () => picked && (available.get(rowKey(picked)) || observedRow(picked)),
+    [picked, available, observedRow],
+  );
   const [dismissed, setDismissed] = React.useState(null);
   const hideDefault = dismissed?.scope === scope && dismissed.challenge === challenge && dismissed.status === status;
   const eligible = requested && (
@@ -941,6 +942,28 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
     && selectedRows.every(({ attempt }) => attempt.challengeId === focused?.attempt.challengeId && attempt.baseUrl === focused.attempt.baseUrl)
     ? selectedRows : undefined;
   const focusedKey = focused && rowKey(focused.attempt);
+  const focusListTarget = () => {
+    const canFocus = (node) => Boolean(node && typeof node.focus === 'function' && node.isConnected !== false);
+    const isVisible = (node) => canFocus(node) && (typeof node.getClientRects !== 'function' || node.getClientRects().length > 0);
+    const activeListItemKey = focused ? (grouped ? groupKey(focused.attempt) : focusedKey) : undefined;
+    const candidates = [
+      listFocus.current,
+      activeListItemKey ? listItemButtons.current.get(activeListItemKey) : null,
+      listRef.current?.querySelector?.('.pg-history-item[aria-pressed="true"]'),
+      listRef.current?.querySelector?.('.pg-history-item'),
+      listItemButtons.current.values().next().value,
+      searchInputRef.current,
+      listRef.current?.querySelector?.('input[type="search"]'),
+    ];
+    return candidates.find(isVisible) || candidates.find(canFocus);
+  };
+  React.useLayoutEffect(() => {
+    if (reading) (backButtonRef.current || panel.current?.querySelector?.('.pg-history-back'))?.focus?.();
+    if (!reading && returnToList.current) {
+      returnToList.current = false;
+      focusListTarget()?.focus?.({ preventScroll: true });
+    }
+  }, [reading]);
   React.useLayoutEffect(() => {
     if (focusScore.current !== focusedKey || !headingRef?.current) return;
     focusScore.current = null;
@@ -1061,7 +1084,11 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
     }
     drawerDetailRef.current = updated;
     const activeModal = rowShareRef.current;
-    if (activeModal.scope === scope && (!next || activeModal.key === next.key || previous.key === activeModal.key)) {
+    const shareRelevant = activeModal.scope === scope
+      && (!next || activeModal.key === next.key || previous.key === activeModal.key);
+    const previousFinal = Boolean(previous.attempt && Number.isFinite(attemptScore(previous.attempt).finalScore));
+    const nextFinal = Boolean(updated.attempt && Number.isFinite(attemptScore(updated.attempt).finalScore));
+    if (shareRelevant || (!hasBaseFinalRef.current && previousFinal !== nextFinal)) {
       setDrawerDetail(updated);
     }
   }, [scope]);
@@ -1080,11 +1107,22 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
   const scored = groupRows.filter(({ attempt }) => Number.isFinite(attemptScore(attempt).finalScore));
   const partial = Boolean(history.partial || history.nextCursor || history.error);
   const displayed = onlyScores ? scored : groupRows;
-  const boardState = usePublicBest(focused?.attempt, query, Boolean(active && focused && scored.length > 0), account);
+  const latestDetail = drawerDetailRef.current.scope === scope ? drawerDetailRef.current : drawerDetail;
+  const focusedDetail = focused && latestDetail.scope === scope && latestDetail.key === focusedKey
+    ? latestDetail : undefined;
+  const hasBaseFinalScore = Boolean(
+    scored.length > 0
+    || (focused && Number.isFinite(attemptScore(focused.attempt).finalScore)),
+  );
+  hasBaseFinalRef.current = hasBaseFinalScore;
+  const hasChallengeFinalScore = Boolean(
+    hasBaseFinalScore
+    || (focusedDetail?.attempt && Number.isFinite(attemptScore(focusedDetail.attempt).finalScore)),
+  );
+  const boardState = usePublicBest(focused?.attempt, query, Boolean(active && focused && hasChallengeFinalScore), account);
   const topScore = boardState.topScore;
   const activeShare = rowShare.scope === scope && focused && groupKey(focused.attempt) === rowShare.challengeKey
     ? rowShare : undefined;
-  const latestDetail = drawerDetailRef.current.scope === scope ? drawerDetailRef.current : drawerDetail;
   const matchingDrawerDetail = activeShare && latestDetail.scope === scope && latestDetail.key === activeShare.key
     ? latestDetail : undefined;
   const rowShareRow = activeShare
@@ -1190,10 +1228,10 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
   const focusedAttempt = focused?.attempt;
   const focusedObservation = focused?.observation;
   const scorecard = focused ? h(Scorecard, {
-    externalBoard: boardState.settled ? boardState : undefined,
+    externalBoard: boardState,
     onShare: openShareFor,
     onDetailState: handleDetailState,
-    hasHistoryScore: scored.length > 0,
+    hasHistoryScore: hasChallengeFinalScore,
     row: focused,
     comparison,
     query,
@@ -1229,13 +1267,14 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
         h('dt', null, label), h('dd', null, value ?? '—'))))),
     h(HistoryNotice, { history }),
     h('div', { className: 'pg-submit-scoring-grid', 'data-score-dismissed': !focused },
-      h('section', { className: 'pg-history-list', 'aria-label': msg('提交历史', 'Submission history') },
+      h('section', { className: 'pg-history-list', 'aria-label': msg('提交历史', 'Submission history'), ref: listRef },
         h('div', { className: 'pg-history-search' },
           h('div', { className: 'pg-history-switch', role: 'group', 'aria-label': msg('列表显示方式', 'List view') },
             ...[[true, msg('按赛题', 'By challenge')], [false, msg('按提交', 'By submission')]].map(([value, label]) =>
               button(label, () => { setGrouped(value); setDismissed(null); goBack(); }, { key: String(value), 'aria-pressed': value === grouped }))),
           h('input', {
             type: 'search',
+            ref: searchInputRef,
             value: search,
             placeholder: challenge || status
               ? msg('在筛选结果中搜索赛题或编号', 'Search filtered titles or IDs')
@@ -1269,11 +1308,16 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
                   ? h('small', null, statusText)
                   : null)
               : h('small', null, statusText);
+            const itemKey = grouped ? groupKey(attempt) : rowKey(attempt);
             return h('button', {
-              key: grouped ? groupKey(attempt) : rowKey(attempt),
+              key: itemKey,
               type: 'button',
               className: 'pg-history-item',
               'aria-pressed': Boolean(activeRow),
+              ref: (node) => {
+                if (node) listItemButtons.current.set(itemKey, node);
+                else listItemButtons.current.delete(itemKey);
+              },
               onClick: (event) => {
                 listFocus.current = event.currentTarget;
                 showScores(false);
@@ -1301,7 +1345,7 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
       focused ? h(HistoryDivider) : null,
       focused ? h('div', { className: 'pg-history-panel-wrap' },
         grouped ? h('section', { className: 'pg-history-panel', ref: panel },
-          button(msg('‹ 返回列表', '‹ Back to list'), goBack, { className: 'pg-button pg-history-back' }),
+          button(msg('‹ 返回列表', '‹ Back to list'), goBack, { className: 'pg-button pg-history-back', ref: backButtonRef }),
           h('div', { className: 'pg-history-panel-head' },
             h('h2', null, attemptChallengeTitle(focused.attempt)),
             h('small', null, msg(`${groupRows.length} 次提交 · ${scored.length} 次有效评分`,
@@ -1318,7 +1362,7 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
               button(msg('清除对比', 'Clear comparison'), () => setCompare([]))) : null,
             h('div', { className: 'pg-submit-table-card' }, tableView)))
           : h('section', { className: 'pg-history-panel pg-history-panel-submission', ref: panel },
-            button(msg('‹ 返回列表', '‹ Back to list'), goBack, { className: 'pg-button pg-history-back' }),
+            button(msg('‹ 返回列表', '‹ Back to list'), goBack, { className: 'pg-button pg-history-back', ref: backButtonRef }),
             h('div', { className: 'pg-history-sub-bar' },
               h('span', null, partial
                 ? msg(`按提交查看 · 本题已加载 ${groupRows.length} 次提交（${scored.length} 次有效评分）`,
@@ -1333,10 +1377,16 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
         grouped && drawerOpen ? h(ScorecardDrawer, {
           onClose: closeDrawer,
           blocked: showRowShare,
-          fallback: () => [
-            focusedKey ? rowButtons.current.get(focusedKey) : null,
-            panel.current?.querySelector?.('.pg-history-back'),
-          ],
+          fallback: () => {
+            const back = backButtonRef.current || panel.current?.querySelector?.('.pg-history-back');
+            const visibleBack = back && (typeof back.getClientRects !== 'function' || back.getClientRects().length > 0) ? back : null;
+            return [
+              focusedKey ? rowButtons.current.get(focusedKey) : null,
+              visibleBack,
+              rowButtons.current.values().next().value,
+              focusListTarget(),
+            ];
+          },
           drawerFocus,
           headingNode,
         }, scorecard) : null) : null),
@@ -1475,8 +1525,11 @@ export function SubmitPage({ active, account, accountName, authStatus, authRevis
       artifact: reviewed.result.artifact, completedAt: reviewed.completedAt } : undefined;
   const archived = archivedTasks.some(({ id }) => id === selected);
   const { challenge: activeChallenge = '', status: activeStatus = '' } = filtersByAccount.scope === accountScope ? filtersByAccount : {};
-  const tasks = [...taskSessions, ...archivedTasks].map((task) => projections?.[task.id]?.state === 'ready'
-    ? { ...task, projectionValues: projections[task.id].values } : task);
+  const tasks = React.useMemo(
+    () => [...taskSessions, ...archivedTasks].map((task) => projections?.[task.id]?.state === 'ready'
+      ? { ...task, projectionValues: projections[task.id].values } : task),
+    [taskSessions, archivedTasks, projections],
+  );
   const workspaceOf = (item, task) => workspaces?.find((workspace) => (item.workspaceId && workspace.workspaceId === item.workspaceId)
     || workspace.sessionIds?.includes(item.id) || ((item.cwd || task?.cwd) && workspace.path === (item.cwd || task?.cwd)));
   const workspaceId = session?.workspaceId ?? (session && workspaceOf(session, state.task)?.workspaceId);

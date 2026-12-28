@@ -514,7 +514,7 @@ async function mountScorecard(t, { attempt = submitFinal, board = { ok: true, ch
   });
   const pane = f.renderElement(f.openScores(), { history: { items: [attempt] } });
   const extracted = f.component(pane, 'Scorecard');
-  const element = { ...extracted, props: { ...extracted.props, onShare: undefined } };
+  const element = { ...extracted, props: { ...extracted.props, onShare: undefined, externalBoard: undefined } };
   const view = renderWithEffects(f, element);
   t.after(() => view.unmount());
   view.update({});
