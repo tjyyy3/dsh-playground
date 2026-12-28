@@ -2142,22 +2142,45 @@ test('[B14] workspace reset clears stale cliUpdate, transient auth outage preser
   assert.equal(f.find(afterBaseSwitch, (n) => n.props?.['data-check'] === 'cli').props['data-status'], 'optional');
   assert.doesNotMatch(text(afterBaseSwitch), /0\.1\.58/);
 
-  // 3. Re-populate cliUpdate + verified CLI in ws-1, then switch workspace to ws-2: stale cliUpdate must NOT restore CLI pass!
-  authPanel().props.onStatusChange('authenticated', { id: 'acc-a', name: 'Alice' }, 'https://beta.example.test', { current: '0.1.58', latest: '0.1.63', observedAt: 120 }, '', { status: 'aligned' });
+  // 2b. Repeated same-identity auth callback replaying the identical cached cliUpdate after base-only switch MUST stay ignored!
+  authPanel().props.onStatusChange('authenticated', { id: 'acc-a', name: 'Alice' }, 'https://beta.example.test', { ...staleCliUpdate }, '', { status: 'aligned' });
+  assert.equal(selection.cliUpdate, undefined);
+  const afterBaseReplay = renderSettingsDiag();
+  assert.equal(f.find(afterBaseReplay, (n) => n.props?.['data-check'] === 'cli').props['data-status'], 'optional');
+  assert.doesNotMatch(text(afterBaseReplay), /0\.1\.58/);
+
+  // 3. Fresh cliUpdate with a new observedAt IS accepted cleanly after the switch.
+  const freshCliUpdate = { current: '0.1.58', latest: '0.1.63', observedAt: 120 };
+  authPanel().props.onStatusChange('authenticated', { id: 'acc-a', name: 'Alice' }, 'https://beta.example.test', freshCliUpdate, '', { status: 'aligned' });
+  assert.equal(selection.cliUpdate?.observedAt, 120);
   await f.find(renderSettingsDiag(), (n) => n.type === 'button' && text(n) === '检测环境').props.onClick();
   assert.equal(selection.cliResult?.version, '0.1.58');
   assert.equal(selection.cliUpdate?.current, '0.1.58');
 
+  // 4. Switch workspace to ws-2: stale cliUpdate clears, AND repeated cached callbacks replaying freshCliUpdate stay ignored until a newer observedAt arrives.
   f.find(renderMain(), (n) => n.type?.name === 'SettingsPage').props.onBack();
   f.find(renderMain(), (n) => n.type === 'select' && n.props['aria-label'] === '工作区').props.onChange({ target: { value: 'ws-2' } });
   assert.equal(selection.diagnosticsResult, null);
   assert.equal(selection.cliResult, undefined);
   assert.equal(selection.cliUpdate, undefined);
+
+  authPanel().props.onStatusChange('authenticated', { id: 'acc-a', name: 'Alice' }, 'https://beta.example.test', { ...freshCliUpdate }, '', { status: 'aligned' });
+  assert.equal(selection.cliUpdate, undefined, 'replayed cached cliUpdate after workspace switch must remain ignored');
   const homeEl = f.find(renderMain(), (n) => n.type?.name === 'HomePanel');
   const homeTree = f.render(homeEl.type, homeEl.props);
   const workCard = f.find(homeTree, (n) => n.props?.className === 'pg-home-work');
   assert.equal(f.find(workCard, (n) => n.props?.['data-check'] === 'cli').props['data-status'], 'optional');
   assert.doesNotMatch(text(workCard), /0\.1\.58/);
+
+  // 5. A genuinely new cliUpdate observation (new observedAt: 240) in ws-2 IS accepted cleanly.
+  const newerCliUpdate = { current: '0.1.59', latest: '0.1.63', observedAt: 240 };
+  authPanel().props.onStatusChange('authenticated', { id: 'acc-a', name: 'Alice' }, 'https://beta.example.test', newerCliUpdate, '', { status: 'aligned' });
+  assert.equal(selection.cliUpdate?.observedAt, 240);
+  assert.equal(selection.cliUpdate?.current, '0.1.59');
+  const homeAfterFresh = f.render(f.find(renderMain(), (n) => n.type?.name === 'HomePanel').type, f.find(renderMain(), (n) => n.type?.name === 'HomePanel').props);
+  const workAfterFresh = f.find(homeAfterFresh, (n) => n.props?.className === 'pg-home-work');
+  assert.equal(f.find(workAfterFresh, (n) => n.props?.['data-check'] === 'cli').props['data-status'], 'pass');
+  assert.match(text(workAfterFresh), /0\.1\.59/);
 });
 
 test('[G1] concurrent full diagnostics and standalone CLI checks never let an older observation overwrite a newer one', async (t) => {

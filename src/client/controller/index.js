@@ -344,12 +344,17 @@ function ControllerPanel(props) {
   const latestCliSeqRef = React.useRef(0);
   const latestAuthSeqRef = React.useRef(0);
   const settledAuthIdentityRef = React.useRef(selection.authIdentity ?? null);
+  const discardedCliUpdateRef = React.useRef(selection.discardedCliUpdate ?? null);
   const sameCliUpdate = (left, right) => left?.current === right?.current
     && left?.latest === right?.latest
     && left?.observedAt === right?.observedAt;
   const resetDiagnosticsContext = () => {
     cliScopeRef.current.abort('version');
     latestCliSeqRef.current = nextDiagnosticsSequence();
+    if (selection.cliUpdate) {
+      discardedCliUpdateRef.current = selection.cliUpdate;
+      selection.discardedCliUpdate = selection.cliUpdate;
+    }
     selection.diagnosticsResult = null;
     setDiagnosticsResult(null);
     selection.cliResult = undefined;
@@ -515,7 +520,6 @@ function ControllerPanel(props) {
       || previousIdentity.accountKey !== nextIdentity.accountKey
       || previousIdentity.baseKey !== nextIdentity.baseKey
     ));
-    const previousCliUpdate = selection.cliUpdate;
     setAuthReason(reason);
     setCredentialDrift(drift ?? null);
     if (authContextChanged) {
@@ -537,14 +541,17 @@ function ControllerPanel(props) {
     setUploadAccount(status === 'authenticated' ? uploadAccountIdentity(user) : undefined);
     setConfiguredBase(baseUrl || '');
     // A cache replay keeps its identity. Rechecking the same version pair is new evidence.
-    if (authContextChanged) {
-      if (update && !sameCliUpdate(previousCliUpdate, update)) {
+    if (update && discardedCliUpdateRef.current && sameCliUpdate(discardedCliUpdateRef.current, update)) {
+      // Keep ignoring repeated replays of a cliUpdate discarded on a previous context switch.
+    } else {
+      if (update) {
+        discardedCliUpdateRef.current = null;
+        selection.discardedCliUpdate = null;
+      }
+      if (!sameCliUpdate(selection.cliUpdate, update)) {
         selection.cliUpdate = update;
         setCliUpdate(update);
       }
-    } else if (!sameCliUpdate(selection.cliUpdate, update)) {
-      selection.cliUpdate = update;
-      setCliUpdate(update);
     }
   });
   const [diagnosticRelease, setDiagnosticRelease] = React.useState(null);
