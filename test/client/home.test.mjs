@@ -1324,8 +1324,10 @@ test('[home-polish] readiness renders passing steps compactly while keeping next
   const styleNode = page.f.find(tree, (node) => node.type === 'style');
   const styleCss = (styleNode?.props?.children || []).flat(Infinity).join('');
   assert.match(styleCss, /\.pg-home-hero\{[^}]*justify-content:space-between|\.pg-home-hero\s*\{[^}]*justify-content:\s*space-between/);
+  assert.doesNotMatch(styleCss, /li\[data-compact=true\]\s+strong\s*\{[^}]*flex:\s*none/, 'compact titles must be shrinkable at 330px card width');
+  assert.match(styleCss, /li\[data-compact=true\]\s+strong\s*\{[^}]*min-width:\s*0[^}]*text-overflow:\s*ellipsis/);
 
-  // 2. Passing steps (host, workspace, cli, account) render as compact single-line rows with inline metadata and full tooltip detail.
+  // 2. Passing steps (host, workspace, cli, account) render as compact single-line rows with inline metadata, keyboard focus access, and full accessible detail.
   const rowOf = (root, id) => page.f.find(root, (node) => node.type === 'li' && node.props?.['data-check'] === id);
   for (const [id, expectedMeta] of [
     ['host', '0.2.2-rc.5'],
@@ -1339,7 +1341,12 @@ test('[home-polish] readiness renders passing steps compactly while keeping next
     const meta = page.f.find(row, (node) => node.props?.className === 'pg-home-step-meta');
     assert.equal(text(meta), expectedMeta);
     const main = page.f.find(row, (node) => node.props?.className === 'pg-home-step-main');
+    assert.equal(main.props.tabIndex, 0, `${id} compact row detail is keyboard-focusable`);
     assert.ok(typeof main.props.title === 'string' && main.props.title.length > 0, `${id} keeps full detail in title tooltip`);
+    const detailId = main.props['aria-describedby'];
+    assert.ok(typeof detailId === 'string' && detailId.length > 0, `${id} links accessible detail via aria-describedby`);
+    const detailEl = page.f.find(row, (node) => node.props?.id === detailId && node.props?.className === 'pg-home-step-detail');
+    assert.equal(text(detailEl), main.props.title);
   }
 
   // 3. Active next step (controller) and optional step (subagent) remain expanded with <small> detail visible.

@@ -213,7 +213,7 @@ function stepGlyph(status, done, index) {
   return String(index + 1).padStart(2, '0');
 }
 
-function readiness({ workspace, health, checking, canCheck, runCheck, checkCli, copyState, copyInstallCommand, actions }) {
+function readiness({ readinessId, workspace, health, checking, canCheck, runCheck, checkCli, copyState, copyInstallCommand, actions }) {
   const byId = Object.fromEntries(health.items.map((item) => [item.id, item]));
   const hostItem = byId.host;
   const subagentItem = byId.subagent;
@@ -319,6 +319,7 @@ function readiness({ workspace, health, checking, canCheck, runCheck, checkCli, 
     HealthCheckTransportNotice({ summary: health }),
     h('ol', { className: 'pg-home-readiness' }, steps.map((step, index) => {
       const compact = Boolean(step.done && step.status === 'pass' && !step.extra && !step.keepExpanded);
+      const detailId = compact ? `${readinessId}-${step.id}-detail` : undefined;
       return h('li', {
         key: step.id,
         'data-check': step.id,
@@ -328,10 +329,17 @@ function readiness({ workspace, health, checking, canCheck, runCheck, checkCli, 
         'data-compact': compact ? 'true' : undefined,
       },
       h('span', { className: 'pg-home-step', 'aria-hidden': true }, stepGlyph(step.status, step.done, index)),
-      h('div', { className: 'pg-home-step-main', title: compact ? step.detail : undefined },
+      h('div', {
+        className: 'pg-home-step-main',
+        title: compact ? step.detail : undefined,
+        tabIndex: compact ? 0 : undefined,
+        'aria-describedby': detailId,
+      },
         h('strong', null, step.title),
         compact
-          ? (step.compactMeta ? h('span', { className: 'pg-home-step-meta' }, step.compactMeta) : null)
+          ? h(React.Fragment, null,
+            step.compactMeta ? h('span', { className: 'pg-home-step-meta' }, step.compactMeta) : null,
+            h('span', { id: detailId, className: 'pg-home-step-detail' }, step.detail))
           : h('small', null, step.detail),
         step.extra || null),
       h('span', { className: 'pg-home-step-status' }, step.statusLabel),
@@ -339,7 +347,7 @@ function readiness({ workspace, health, checking, canCheck, runCheck, checkCli, 
     })));
 }
 
-function myWork({ workspace, health, diagnostics, checking, canCheck, runCheck, checkCli, copyState, copyInstallCommand, controllerId, taskRows, authStatus, latest, activity, now, actions, savedList }) {
+function myWork({ readinessId, workspace, health, diagnostics, checking, canCheck, runCheck, checkCli, copyState, copyInstallCommand, controllerId, taskRows, authStatus, latest, activity, now, actions, savedList }) {
   const running = taskRows?.filter((row) => row.state === 'running').length ?? 0;
   const { finalScore, referenceScore, scoring } = attemptScore(latest);
   const score = formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax);
@@ -390,7 +398,7 @@ function myWork({ workspace, health, diagnostics, checking, canCheck, runCheck, 
           homeAction(msg('打开主控', 'Open controller'), actions.controller, true),
           homeAction(msg('看提交', 'View submissions'), actions.submissions),
           actions.authoring ? homeAction(msg('出题工坊', 'Authoring Studio'), actions.authoring) : null))
-      : readiness({ workspace, health, checking, canCheck, runCheck, checkCli, copyState, copyInstallCommand, actions }), savedList);
+      : readiness({ readinessId, workspace, health, checking, canCheck, runCheck, checkCli, copyState, copyInstallCommand, actions }), savedList);
 }
 
 function competitionsSection(block, now, actions) {
@@ -450,6 +458,7 @@ export function HomePanel({ active = true, sections, revision = 0, query, accoun
   const [attempt, setAttempt] = React.useState(null);
   const [detail, setDetail] = React.useState(null);
   const heading = React.useRef(null);
+  const readinessId = React.useId();
   const entries = React.useRef(new Map());
   const { diagnostics, checking, runCheck } = useEnvironmentDiagnostics({
     query,
@@ -535,7 +544,7 @@ export function HomePanel({ active = true, sections, revision = 0, query, accoun
             actions.authoring ? homeAction(msg('出题工坊', 'Authoring Studio'), actions.authoring) : null),
           h('p', { className: 'pg-note pg-home-browse-hint' }, msg('浏览公开赛题无需登录。', 'Browse public challenges without signing in.'))),
         statsRow(sections)),
-      myWork({ workspace, health, diagnostics, checking, canCheck, runCheck, checkCli, copyState, copyInstallCommand,
+      myWork({ readinessId, workspace, health, diagnostics, checking, canCheck, runCheck, checkCli, copyState, copyInstallCommand,
         controllerId, taskRows, authStatus, now,
         latest: authStatus === 'authenticated' && attempt?.account === account && attempt?.webBase === webBase ? attempt?.value : undefined,
         activity: authStatus === 'authenticated' && attempt?.account === account && attempt?.webBase === webBase ? attempt?.activity : undefined,
