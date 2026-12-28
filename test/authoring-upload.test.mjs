@@ -1115,3 +1115,337 @@ test('[review-fix-r3] atomic orphan reclaim preserves reservations with publishe
   assert.equal(drifted.error, 'upload_plan_failed');
   assert.equal(dryCalls, 2);
 });
+
+test('[A20/B18+B19] uploadStatus distinguishes transient identity verification failure from sign-out and isolates accounts', async (t) => {
+  let mode = 'ok';
+  let abortTarget;
+  const f = await uploadFixture(t, {
+    identifyUploadAccount: async (signal) => {
+      if (mode === 'transient') throw new Error('network timeout');
+      if (mode === 'signed_out') return undefined;
+      if (mode === 'missing_id') return { name: 'Name Only', token: account.token };
+      if (mode === 'other_user') return { id: 18, name: 'Other author', token: 'other-token' };
+      if (mode === 'abort_during_check') {
+        abortTarget.abort();
+        signal.throwIfAborted();
+      }
+      return account;
+    },
+  });
+
+  await f.invoke('prepare');
+  const initialPlan = await f.plan();
+  assert.deepEqual(initialPlan.account, { accountId: '17' });
+  const confirmed = await f.confirm(initialPlan);
+  assert.equal(confirmed.status, 'received');
+  assert.deepEqual(confirmed.account, { accountId: '17' });
+
+  // Normal authenticated read returns operations plus verified account scope.
+  const healthy = await f.invoke('uploadStatus');
+  assert.deepEqual(healthy.operations, [confirmed]);
+  assert.deepEqual(healthy.account, { accountId: '17' });
+
+  // Transient identity verification failure MUST surface account_verification_failed, not silent empty operations or account_required.
+  mode = 'transient';
+  assert.deepEqual(await f.invoke('uploadStatus'), { operations: [], error: 'account_verification_failed' });
+  assert.deepEqual(await f.plan(), { status: 'unavailable', error: 'account_verification_failed' });
+
+  // Pre-confirm transient identity failure fails closed with account_verification_failed and dispatches no upload.
+  mode = 'ok';
+  await writeFile(join(f.taskDir, 'instruction.md'), '# New version for confirm transient test\n');
+  await f.invoke('prepare');
+  const pendingPlan = await f.plan();
+  assert.equal(pendingPlan.status, 'confirm_upload');
+  mode = 'transient';
+  const confirmTransient = await f.confirm(pendingPlan);
+  assert.deepEqual(confirmTransient, { status: 'unavailable', error: 'account_verification_failed' });
+  assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 1);
+
+  // Pre-confirm sign-out returns account_required; pre-confirm account switch returns confirm_again with verified account scope.
+  mode = 'ok';
+  const signOutPlan = await f.plan();
+  assert.equal(signOutPlan.status, 'confirm_upload');
+  mode = 'signed_out';
+  assert.deepEqual(await f.confirm(signOutPlan), { status: 'unavailable', error: 'account_required' });
+
+  mode = 'ok';
+  const switchPlan = await f.plan();
+  assert.equal(switchPlan.status, 'confirm_upload');
+  mode = 'other_user';
+  assert.deepEqual(await f.confirm(switchPlan), {
+    status: 'unavailable',
+    error: 'confirm_again',
+    account: { accountId: '18' },
+  });
+  assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 1);
+
+  // Genuine sign-out returns account_required; missing identity returns account_identity_missing.
+  mode = 'signed_out';
+  assert.deepEqual(await f.invoke('uploadStatus'), { operations: [], error: 'account_required' });
+  assert.deepEqual(await f.plan(), { status: 'unavailable', error: 'account_required' });
+
+  mode = 'missing_id';
+  assert.deepEqual(await f.invoke('uploadStatus'), { operations: [], error: 'account_identity_missing' });
+
+  // Genuine account switch isolates previous account's upload history.
+  mode = 'other_user';
+  const otherStatus = await f.invoke('uploadStatus');
+  assert.deepEqual(otherStatus, { operations: [], account: { accountId: '18' } });
+
+  // Aborting during plan's identity check returns confirm_again instead of account_required.
+  mode = 'abort_during_check';
+  abortTarget = new AbortController();
+  assert.deepEqual(
+    await f.service.plan({ ...f.input, visibility: 'private' }, abortTarget.signal),
+    { status: 'unavailable', error: 'confirm_again' },
+  );
+});
+
+test('[A20/B19] Host apply() identifyUploadAccount classifies transient /auth/me failures, 401 sign-out, and concurrent token swaps', async (t) => {
+  const { apply } = await import('../index.js');
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'dsh-authoring-apply-'));
+  const savedEnvToken = process.env.PLAYGROUND_TOKEN;
+  delete process.env.PLAYGROUND_TOKEN;
+  t.after(async () => {
+    if (savedEnvToken === undefined) delete process.env.PLAYGROUND_TOKEN;
+    else process.env.PLAYGROUND_TOKEN = savedEnvToken;
+    await rm(root, { recursive: true, force: true });
+  });
+  let providedQueries;
+  const disposers = [];
+  let token = 'tok-a';
+  const browser = { signal: new AbortController().signal };
+  const workspace = { id: 'workspace', path: '/workspace' };
+  const authQueue = [];
+  const tokenChanges = [];
+  const fetchCalls = [];
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    fetchCalls.push({ pathname: new URL(url).pathname, auth: options.headers.authorization });
+    const nextToken = tokenChanges.shift();
+    if (nextToken !== undefined) token = nextToken;
+    const handler = authQueue.shift();
+    return handler ? handler(url, options) : Response.json({ id: 17, name: 'Author A' });
+  });
+  t.after(() => fetchMock.mock.restore());
+
+  const ctx = {
+    get: (name) => name === 'credentials' ? { resolve: async () => (token ? { source: 'file', value: token } : undefined) } : undefined,
+    tools: { register() {} },
+    inject(deps, fn) {
+      if (deps.includes('workspaceRegistry')) {
+        const scope = {
+          get: (name) => name === 'connection' ? { browserPeer: browser } : undefined,
+          invocation: { peer: browser },
+          tools: { register() {} },
+          workspaceRegistry: { list: () => [workspace] },
+          credentials: { onChange: () => () => {} },
+          sessionProjections: { register() {} },
+          sessionController: {},
+          agents: {},
+          workingDirectory: { get: () => '' },
+          commands: { register() {} },
+          effect(fnEffect) { disposers.push(fnEffect()); },
+          inject(_subDeps, subFn) {
+            subFn({
+              provide(name, service) { if (name === 'playgroundQueries') providedQueries = service; },
+              typert: { register() {} },
+              systemPrompt: { context() {}, getContextOrder: () => 0 },
+            });
+          },
+        };
+        fn(scope);
+      }
+    },
+  };
+  apply(ctx, { baseUrl: 'https://play.invalid/api', credentialsPath: join(root, 'credentials.absent') });
+  t.after(async () => {
+    for (const dispose of disposers) await dispose?.();
+  });
+
+  const verifiedCtx = { get: () => ({ browserPeer: browser }), invocation: { peer: browser } };
+  const status = () => providedQueries.authoring.call({ ctx: verifiedCtx }, { action: 'uploadStatus', workspaceId: 'workspace' });
+
+  // 1. Transient HTTP 503 or network error -> account_verification_failed (never silent empty or account_required).
+  authQueue.push(() => new Response('upstream unavailable', { status: 503 }));
+  assert.deepEqual(await status(), { operations: [], error: 'account_verification_failed' });
+  authQueue.push(() => Promise.reject(new TypeError('fetch failed')));
+  assert.deepEqual(await status(), { operations: [], error: 'account_verification_failed' });
+
+  // 2. Definite HTTP 401 -> account_required.
+  authQueue.push(() => new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401 }));
+  assert.deepEqual(await status(), { operations: [], error: 'account_required' });
+
+  // 3. Concurrent token swap mid-/auth/me retries once with the new token and resolves Account B.
+  token = 'tok-a';
+  tokenChanges.push('tok-b');
+  authQueue.push(
+    () => Response.json({ id: 17, name: 'Author A' }),
+    () => Response.json({ id: 22, name: 'Author B' }),
+  );
+  const swapped = await status();
+  assert.deepEqual(swapped.account, { accountId: '22' });
+  assert.equal(swapped.error, undefined);
+
+  // 4. Continuous token churn across both attempts -> account_verification_failed (not unauthenticated).
+  token = 'tok-1';
+  tokenChanges.push('tok-2', 'tok-3');
+  authQueue.push(
+    () => Response.json({ id: 17, name: 'Author A' }),
+    () => Response.json({ id: 22, name: 'Author B' }),
+  );
+  assert.deepEqual(await status(), { operations: [], error: 'account_verification_failed' });
+
+  // 5. Token cleared mid-/auth/me -> account_required (both on success and when /auth/me throws transiently!).
+  token = 'tok-a';
+  tokenChanges.push('');
+  authQueue.push(() => Response.json({ id: 17, name: 'Author A' }));
+  assert.deepEqual(await status(), { operations: [], error: 'account_required' });
+
+  token = 'tok-a';
+  tokenChanges.push('');
+  authQueue.push(() => new Response('upstream unavailable', { status: 503 }));
+  assert.deepEqual(await status(), { operations: [], error: 'account_required' });
+
+  token = 'tok-a';
+  tokenChanges.push('');
+  authQueue.push(() => Promise.reject(new TypeError('fetch failed')));
+  assert.deepEqual(await status(), { operations: [], error: 'account_required' });
+
+  // 5b. Token swapped to tok-b while tok-a's /auth/me fails transiently -> retries once and resolves Account B.
+  token = 'tok-a';
+  tokenChanges.push('tok-b');
+  authQueue.push(
+    () => new Response('upstream unavailable', { status: 503 }),
+    () => Response.json({ id: 22, name: 'Author B' }),
+  );
+  const recoveredSwap = await status();
+  assert.deepEqual(recoveredSwap.account, { accountId: '22' });
+  assert.equal(recoveredSwap.error, undefined);
+
+  // 6. No token at all -> account_required without calling fetch.
+  const callsBefore = fetchCalls.length;
+  token = '';
+  assert.deepEqual(await status(), { operations: [], error: 'account_required' });
+  assert.equal(fetchCalls.length, callsBefore);
+});
+
+test('[A20/P2-5] uploadStatus scopes records to draftId, excludes workspace-only legacy entries for drafts, and keeps explicit dedup associations', async (t) => {
+  const { uploadJournal } = await import('../lib/authoring-upload-journal.js');
+  const f = await uploadFixture(t);
+  const inputA = { workspaceId: 'workspace', draftId: 'draft-a', taskDir: f.taskDir };
+  const inputB = { workspaceId: 'workspace', draftId: 'draft-b', taskDir: f.taskDir };
+  const inputC = { workspaceId: 'workspace', draftId: 'draft-c', taskDir: f.taskDir };
+
+  await f.service.prepare(inputA);
+  const planA = await f.service.plan({ ...inputA, visibility: 'private' });
+  const receivedA = await f.service.confirm({ ...inputA, confirmationId: planA.confirmationId });
+  assert.equal(receivedA.status, 'received');
+
+  // Write a pre-existing workspace-only record with no draftId into the same workspace.
+  const journal = uploadJournal(await realpath(f.dataDir));
+  const legacyId = digest('workspace-only-legacy-op');
+  journal.write({
+    version: 2, id: legacyId, attempt: 1, status: 'rejected', httpStatus: 403,
+    site: 'https://site.invalid/api', workspaceId: 'workspace',
+    accountId: '17', accountName: 'Fixture author', endpoint: 'https://worker.invalid/api/task-packages',
+    visibility: 'private', sha256: '9'.repeat(64), sizeBytes: 120, idempotencyKey: 'task-package:legacy-workspace-only',
+    startedAt: '2026-11-28T00:00:00Z',
+  });
+
+  // Draft A sees only its own upload (not the workspace-only legacy record).
+  const statusA = await f.service.uploadStatus({ workspaceId: 'workspace', draftId: 'draft-a' });
+  assert.deepEqual(statusA.operations.map((item) => item.id), [receivedA.id]);
+
+  // Unrelated Draft B sees neither Draft A's upload nor the workspace-only legacy record.
+  const statusB = await f.service.uploadStatus({ workspaceId: 'workspace', draftId: 'draft-b' });
+  assert.deepEqual(statusB.operations, []);
+
+  // Workspace-level status without a draftId still sees all records in the workspace.
+  const statusWorkspace = await f.service.uploadStatus({ workspaceId: 'workspace' });
+  assert.deepEqual(statusWorkspace.operations.map((item) => item.id), [receivedA.id, legacyId]);
+
+  // When Draft B explicitly plans the identical sealed package and associates with Draft A's receipt,
+  // Draft B now sees it, while unrelated Draft C still sees nothing.
+  await f.service.prepare(inputB);
+  const dedupB = await f.service.plan({ ...inputB, visibility: 'private' });
+  assert.equal(dedupB.status, 'received');
+  assert.equal(dedupB.id, receivedA.id);
+  const statusBAfter = await f.service.uploadStatus({ workspaceId: 'workspace', draftId: 'draft-b' });
+  assert.deepEqual(statusBAfter.operations.map((item) => item.id), [receivedA.id]);
+  const statusC = await f.service.uploadStatus({ workspaceId: 'workspace', draftId: 'draft-c' });
+  assert.deepEqual(statusC.operations, []);
+});
+
+test('[A20/R3-P1-1&2] invalidateUploadConfirmations mid-confirm preserves sign-out/account scope and stopUpload reports identity divergence', async (t) => {
+  let onIdentify;
+  let currentAccount = account;
+  const uploadEntered = Promise.withResolvers();
+  const finishUpload = Promise.withResolvers();
+  const f = await uploadFixture(t, {
+    identifyUploadAccount: async (signal) => {
+      if (onIdentify) {
+        const hook = onIdentify;
+        onIdentify = undefined;
+        return hook(signal);
+      }
+      return currentAccount;
+    },
+    upload: async (options, bytes) => {
+      uploadEntered.resolve(options.signal);
+      await finishUpload.promise;
+      return uploaded(options, bytes);
+    },
+  });
+  await f.invoke('prepare');
+
+  // Case 1: invalidateUploadConfirmations() fires while confirm() identity check detects sign-out.
+  const signOutPlan = await f.plan();
+  assert.equal(signOutPlan.status, 'confirm_upload');
+  onIdentify = async () => {
+    f.service.invalidateUploadConfirmations();
+    return undefined;
+  };
+  assert.deepEqual(await f.confirm(signOutPlan), { status: 'unavailable', error: 'account_required' });
+  assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 0);
+
+  // Case 2: invalidateUploadConfirmations() fires while confirm() identity check detects Account B.
+  const switchPlan = await f.plan();
+  assert.equal(switchPlan.status, 'confirm_upload');
+  onIdentify = async () => {
+    f.service.invalidateUploadConfirmations();
+    return { id: 18, name: 'Author B', token: 'other-tok' };
+  };
+  assert.deepEqual(await f.confirm(switchPlan), {
+    status: 'unavailable',
+    error: 'confirm_again',
+    account: { accountId: '18' },
+  });
+  assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 0);
+
+  // Case 3: stopUpload() during an in-flight upload reports account_required on sign-out and verified account on switch.
+  const peer = new AbortController().signal;
+  await f.invoke('prepare', {}, peer);
+  const runningPlan = await f.plan('private', {}, peer);
+  const inflight = f.confirm(runningPlan, peer);
+  try {
+    const uploadSignal = await uploadEntered.promise;
+    currentAccount = undefined;
+    assert.deepEqual(
+      await f.invoke('stopUpload', { confirmationId: runningPlan.confirmationId }, peer),
+      { status: 'unavailable', error: 'account_required' },
+    );
+    assert.equal(uploadSignal.aborted, false);
+
+    currentAccount = { id: 18, name: 'Author B', token: 'other-tok' };
+    assert.deepEqual(
+      await f.invoke('stopUpload', { confirmationId: runningPlan.confirmationId }, peer),
+      { status: 'unavailable', error: 'confirm_again', account: { accountId: '18' } },
+    );
+    assert.equal(uploadSignal.aborted, false);
+  } finally {
+    currentAccount = account;
+    finishUpload.resolve();
+  }
+  const done = await inflight;
+  assert.equal(done.status, 'received');
+});
