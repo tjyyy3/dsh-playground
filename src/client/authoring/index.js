@@ -328,9 +328,9 @@ export function AuthoringPanel(props) {
       const directory = await pickAuthorDirectory();
       if (!operation.isCurrent() || !directory || directory === draft?.directory) return;
       scope.abort('draft');
-      // Keep an existing chat with the directory it was fixing or uploading,
-      // and isolate standalone directory switches into a fresh draft.
-      const target = !draft || draft.hasFixRequest || draft.hasUpload || (!draft.authoringSessionId && draft.directory) ? newDraft() : draft;
+      // Keep an existing chat with its initial directory selection; switching away
+      // from a bound directory starts a fresh draft so prior uploads cannot repopulate.
+      const target = !draft || draft.hasFixRequest || draft.hasUpload || draft.directory ? newDraft() : draft;
       target.directory = directory;
       target.hasPreview = false;
       target.preflight = null;

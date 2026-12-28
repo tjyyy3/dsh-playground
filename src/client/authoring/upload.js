@@ -16,6 +16,7 @@ const statusLabel = (value) => ({
 function errorText(code) {
   return {
     account_required: msg('请在连接设置中核实 Playground 账号。', 'Verify your Playground account in Connection settings.'),
+    account_mismatch: msg('请在连接设置中核实 Playground 账号。', 'Verify your Playground account in Connection settings.'),
     account_identity_missing: msg('当前账号缺少用户编号或邮箱，无法核实上传身份。请在连接设置中切换到有用户编号或邮箱的账号。',
       'This account needs a user ID or email to verify uploads. In Connection settings, switch to an account with a user ID or email.'),
     account_verification_failed: msg('暂时无法核实 Playground 账号，请稍后刷新状态。',
@@ -157,7 +158,7 @@ function mergeOperations(before, updates, replace = false) {
   return operations.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 }
 
-const IDENTITY_CLEARING_ERRORS = new Set(['account_required', 'account_identity_missing']);
+const IDENTITY_CLEARING_ERRORS = new Set(['account_required', 'account_identity_missing', 'account_mismatch']);
 
 function uploadAccountKey(account) {
   if (!account || typeof account !== 'object') return '';
@@ -186,6 +187,7 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
   const held = React.useRef(null);
   const operationUpdates = React.useRef(0);
   const planEpochRef = React.useRef(0);
+  const statusEpochRef = React.useRef(0);
   const canRefresh = Boolean(workspaceId && authoring && accountVerified);
 
   function cancelServerConfirmation(authoringFn, target, confirmationId) {
@@ -211,6 +213,8 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
 
   function fenceAccountDivergence(errorCode = 'account_required') {
     planEpochRef.current++;
+    statusEpochRef.current++;
+    scope.abort('status');
     scope.abort('upload');
     scope.abort('stop');
     operationUpdates.current++;
@@ -229,6 +233,7 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
     if (prevScopeRef.current === scope) return;
     prevScopeRef.current = scope;
     planEpochRef.current++;
+    statusEpochRef.current++;
     releaseHeldConfirmation();
     operationUpdates.current = 0;
     accountDivergedRef.current = false;
@@ -249,6 +254,7 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
     if (wasVerified && !accountVerified) {
       planEpochRef.current++;
       if (!accountKey) {
+        statusEpochRef.current++;
         scope.abort('status');
         scope.abort('upload');
         scope.abort('stop');
@@ -298,9 +304,10 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
     const operation = scope.begin('status');
     if (!operation) return;
     const revision = operationUpdates.current;
+    const statusEpoch = statusEpochRef.current;
     try {
       const value = await authoring({ action: 'uploadStatus', workspaceId, ...(draft?.id ? { draftId: draft.id } : {}) }, operation.signal);
-      if (!operation.isCurrent()) return;
+      if (!operation.isCurrent() || statusEpoch !== statusEpochRef.current) return;
       if (!value || typeof value !== 'object') {
         setRefreshError('upload_status_failed');
         return;
@@ -329,7 +336,7 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
       setOperations((before) => mergeOperations(before, value.operations, replace));
       setRefreshError('');
     } catch {
-      if (operation.isCurrent()) setRefreshError('upload_status_failed');
+      if (operation.isCurrent() && statusEpoch === statusEpochRef.current) setRefreshError('upload_status_failed');
     } finally { operation.finish(); }
   };
   React.useEffect(() => releaseHeldConfirmation, []);
@@ -402,6 +409,7 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
       || !accountVerifiedRef.current || accountDivergedRef.current) return;
     const operation = scope.begin('upload');
     if (!operation) return;
+    onHasHistory?.();
     setBusy('upload');
     setError('');
     try {

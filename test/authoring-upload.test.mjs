@@ -1161,6 +1161,24 @@ test('[A20/B18+B19] uploadStatus distinguishes transient identity verification f
   assert.deepEqual(confirmTransient, { status: 'unavailable', error: 'account_verification_failed' });
   assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 1);
 
+  // Pre-confirm sign-out returns account_required; pre-confirm account switch returns confirm_again with verified account scope.
+  mode = 'ok';
+  const signOutPlan = await f.plan();
+  assert.equal(signOutPlan.status, 'confirm_upload');
+  mode = 'signed_out';
+  assert.deepEqual(await f.confirm(signOutPlan), { status: 'unavailable', error: 'account_required' });
+
+  mode = 'ok';
+  const switchPlan = await f.plan();
+  assert.equal(switchPlan.status, 'confirm_upload');
+  mode = 'other_user';
+  assert.deepEqual(await f.confirm(switchPlan), {
+    status: 'unavailable',
+    error: 'confirm_again',
+    account: { accountId: '18' },
+  });
+  assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 1);
+
   // Genuine sign-out returns account_required; missing identity returns account_identity_missing.
   mode = 'signed_out';
   assert.deepEqual(await f.invoke('uploadStatus'), { operations: [], error: 'account_required' });
