@@ -1,6 +1,5 @@
 import * as React from 'react';
 import { attemptScore, compareAttemptRevisions, formatAttemptScore, keepsWorkerProgress, parsePlatformTime, platformReceivedBundle, refreshedAttemptFields, scoreDimensions, submissionNeedsAttention, supersedesTransientLateZero } from '../../../lib/task/evidence.js';
-import { publicChallengeUrl } from '../../../lib/links.js';
 import { cleanDetail } from '../../../lib/redaction.js';
 import { isScorecardRedacted } from '../../../lib/score-optimization.js';
 import { metricLabel, resolveText } from '../shared/locale.js';
@@ -9,10 +8,13 @@ import { h } from '../shared/react.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { css } from '../shared/styles.js';
 import { safeMessage } from '../shared/errors.js';
+import { stripMarkdownSyntax } from '../shared/share-image.js';
+import { ShareCardModal } from '../shared/share-modal.js';
 import { webRootOf } from '../shared/web-address.js';
 import { attemptKey, clock, displayAttemptTime as displayTime, receiptAttemptId, submissionCountsLine, submissionLimitsOf, taskAttemptScope, taskBundleMissingIds, withHistoryAttempt, withLatestAttempt } from './attempts.js';
 import { evaluationDiagnosticsBlock, quotaBadge, scoringQueueBlock, subtypeBadge } from './attempt-diagnostics.js';
 import { ArchivedTaskRow, TaskArchiveControl } from './list.js';
+import { buildResultSummaryText, buildScoreHistoryFromAttempts, renderScorecardShareCanvas, scorecardShareFilename } from './scorecard-share.js';
 import { SelectedTask } from './workflow.js';
 import { uniqueAttemptOwner, compareFinalScores, lifecycle, sortSubmissionRows, submissionStatus, submissionTotals } from './submit-evidence.js';
 import { submitCss } from './submit-styles.js';
@@ -33,45 +35,9 @@ const rowKey = ({ id, challengeId, baseUrl }) => JSON.stringify([challengeId, id
 const button = (label, onClick, props) => h('button', { type: 'button', className: 'pg-button', onClick, ...props }, label);
 const historyContext = () => msg('当前账号 · 包括在终端或其他工具中完成的提交', 'Current account · Includes submissions made in the terminal and other tools');
 const description = () => msg('按时间从新到旧 · 包括在终端和其他工具中完成的提交', 'Newest first · Includes submissions made in the terminal and other tools');
-const summaryText = (value) => cleanDetail(value, { preserveLayout: true })
-  .replace(/^[ \t]{0,3}\[[^\]\r\n]+\]:[^\r\n]*$/gm, '')
-  .replace(/!?\[([^\]\r\n]*)\](?:\((?:[^\s()]|\([^\s()]*\))*(?:[ \t]+["'][^"'\r\n]*["'])?\)?|\[[^\]\r\n]*\])/g, '$1')
-  .replace(/^[ \t]*(?:>[ \t]*)+/gm, '')
-  .replace(/^[ \t]{0,3}(?:#{1,6}(?:[ \t]+|$)|[-+*][ \t]+|\d+[.)][ \t]+)/gm, '')
-  .replace(/[ \t]+#{1,6}[ \t]*$/gm, '')
-  .replace(/^[ \t]{0,3}(?:=+|-+)[ \t]*$/gm, '')
-  .replace(/`+|\*+|~{2,}/g, '')
-  .replace(/(?<![\p{L}\p{N}_])_+|_+(?![\p{L}\p{N}_])/gu, '').trim();
+const summaryText = (value) => stripMarkdownSyntax(cleanDetail(value, { preserveLayout: true }));
 
 const attemptChallengeTitle = (attempt) => msg(attempt?.challengeTitleZh || attempt?.challengeTitle, attempt?.challengeTitle || attempt?.challengeTitleZh) || attempt?.challengeId;
-
-function resultSummary(attempt, topScore) {
-  const title = cleanDetail(summaryText(msg(attempt?.challengeTitleZh || attempt?.challengeTitle, attempt?.challengeTitle || attempt?.challengeTitleZh))) || msg('Playground 赛题', 'Playground challenge');
-  const { finalScore, scoring } = attemptScore(attempt);
-  const benchmark = Number.isFinite(topScore)
-    ? finalScore >= topScore ? msg('（已追平或领先公开榜最高分）', ' (Matched or exceeded the top public score)')
-      : msg(`（距公开榜首差 ${formatAttemptScore(Number((topScore - finalScore).toPrecision(12)))}）`,
-        ` (${formatAttemptScore(Number((topScore - finalScore).toPrecision(12)))} behind the top public score)`)
-    : '';
-  const localPath = /^(?:[\\/~]|\.{1,2}[\\/]|[a-z]:)/i;
-  // Reject unwrapped paths before redaction can reduce them to a filename.
-  const tags = [attempt.modelTag, attempt.harness].filter((tag) => typeof tag === 'string' && tag.trim()
-    && !localPath.test(tag.trim()) && cleanDetail(tag) === tag.trim()).map(summaryText)
-    .filter((tag) => tag && !localPath.test(tag)).map((tag) => cleanDetail(tag));
-  // Share the public origin only; exclude credentials, query strings and local paths.
-  let webBase = 'https://play.bohrium.com';
-  try {
-    const base = new URL(attempt.baseUrl);
-    if (['https:', 'http:'].includes(base.protocol)) webBase = base.origin;
-  } catch {}
-  const challengeId = /^[a-z0-9][a-z0-9._-]{0,199}$/i.test(attempt.challengeId) ? attempt.challengeId : '';
-  return [msg('【Bohrium Playground 战绩】', 'Bohrium Playground result'),
-    `${msg('赛题：', 'Challenge: ')}${title}`,
-    `${msg('最终得分：', 'Final score: ')}${formatAttemptScore(finalScore, scoring.scoreMax)}${benchmark}`,
-    `${msg('提交编号：', 'Attempt: ')}#${attempt.id}`,
-    tags.length ? `${msg('模型 / Harness：', 'Model / Harness: ')}${tags.join(' · ')}` : null,
-    challengeId ? `${msg('赛题链接：', 'Challenge link: ')}${publicChallengeUrl(webBase, challengeId)}` : null].filter(Boolean).join('\n');
-}
 
 const readerUnavailable = (code) => ['account_changed', 'authentication_required', 'identity_unknown'].includes(code);
 const HISTORY_FRESH_MS = 60_000;
@@ -485,7 +451,7 @@ function LinkedTaskPane({ session, link, openConversation, openError, query, acc
         button(msg('打开任务对话', 'Open task chat'), () => openConversation(session.id))),
       openError ? h('p', { className: 'pg-error', role: 'alert' }, openError) : null,
       h(TaskHistory, { history, active, tasks: [], openScore: (attempt) => { onSelectSubmission?.(); setPicked(attempt); } }),
-      picked && account != null && authStatus === 'authenticated' && !history.accountInvalid ? h(Scorecard, { key: authRevision, row: relatedRow(picked, []), query, account, active: active && authStatus === 'authenticated' && account != null && !history.accountInvalid, handoff, onAnalyzeScore, onRefresh: setPicked, invalidateReader: history.invalidateReader }) : null));
+      picked && account != null && authStatus === 'authenticated' && !history.accountInvalid ? h(Scorecard, { key: authRevision, row: relatedRow(picked, []), query, account, active: active && authStatus === 'authenticated' && account != null && !history.accountInvalid, handoff, onAnalyzeScore, onRefresh: setPicked, invalidateReader: history.invalidateReader, challengeHistory: history.items }) : null));
 }
 
 function detailReadError(error) {
@@ -495,18 +461,23 @@ function detailReadError(error) {
   return msg('评分详情读取失败。', 'Could not load score details.');
 }
 
-function Scorecard({ row, comparison, query, account, active, openTask, onRefresh, onClose, headingRef, validationFlow, openValidationController, onAnalyzeScore, handoff, openEarlier, renderFactorySlot, invalidateReader }) {
+function Scorecard({ row, comparison, query, account, active, openTask, onRefresh, onClose, headingRef, validationFlow, openValidationController, onAnalyzeScore, handoff, openEarlier, renderFactorySlot, invalidateReader, liveMemberships, challengeHistory }) {
   const attempt = row.attempt;
   const scope = useRequestScope([rowKey(attempt), row.observation, active, query, row.session?.id, account, validationFlow?.scope]);
   const [detail, setDetail] = React.useState({});
   const [leaderboard, setLeaderboard] = React.useState({});
-  const [copyResult, setCopyResult] = React.useState({});
-  const copyTimer = React.useRef();
+  const [shareState, setShareState] = React.useState({});
   const load = async (refresh = false) => {
     if (!query || !active || account == null) return;
     const read = scope.begin('detail');
     if (!read) return;
-    setDetail({ scope, busy: true });
+    // Preserve the current scope's loaded attempt during refresh so dimensions and details
+    // never flicker or disappear while re-fetching.
+    setDetail((previous) => ({
+      scope,
+      attempt: previous.scope === scope ? previous.attempt : undefined,
+      busy: true,
+    }));
     try {
       const value = await query({ action: 'attempt', attemptId: attempt.id, challengeId: attempt.challengeId,
         ...(account != null ? { includeScoringDetails: true, expectedAccountId: String(account) } : {}),
@@ -536,7 +507,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   };
   React.useEffect(() => {
     void load();
-    return () => { scope.abort('detail'); clearTimeout(copyTimer.current); };
+    return () => { scope.abort('detail'); };
   }, [scope]);
   const current = detail.scope === scope ? detail : {};
   const expectsDetail = Boolean(query && active && account != null);
@@ -587,27 +558,16 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const myPct = sotaScale > 0 ? Math.max(0, Math.min(100, (Math.max(0, finalScore) / sotaScale) * 100)) : 0;
   const topPct = sotaScale > 0 ? Math.max(0, Math.min(100, (Math.max(0, topScore) / sotaScale) * 100)) : 0;
   const topCompact = topScore !== undefined ? compactScore(topScore, 2) : undefined;
-  const copied = copyResult.scope === scope && copyResult.copied === true;
-  const copy = async () => {
-    if (!active || !Number.isFinite(finalScore)) return;
-    const read = scope.begin('copy');
-    if (!read) return;
-    clearTimeout(copyTimer.current);
-    const summary = resultSummary(value, topScore);
-    setCopyResult({});
-    try {
-      await globalThis.navigator.clipboard.writeText(summary);
-      if (read.isCurrent()) {
-        setCopyResult({ scope, copied: true });
-        copyTimer.current = setTimeout(() => { if (scope.isCurrent()) setCopyResult({}); }, 2500);
-      }
-    } catch {
-      if (read.isCurrent()) setCopyResult({ scope, value: summary });
-    } finally { read.finish(); }
-  };
+  const shareOpen = shareState.scope === scope && shareState.open === true;
   const scorecardRedacted = isScorecardRedacted(fresh) || isScorecardRedacted(value);
   const dimensions = scorecardRedacted ? [] : scoreDimensions(fresh);
   const optimizationDimensions = feedback?.redacted === true || scorecardRedacted ? [] : dimensions;
+  const competitionName = value.competitionName || stateOf(row.session)?.task?.competitionName;
+  const scoreHistory = React.useMemo(
+    () => buildScoreHistoryFromAttempts(challengeHistory, value),
+    [challengeHistory, value],
+  );
+  const shareRenderKey = JSON.stringify([rowKey(value), finalScore, scoreMax, topScore, competitionName, scoreHistory, Boolean(current.busy)]);
   const source = submissionStatus(value, row.bundleMissing);
   const missing = value.bundleNotReceived === true;
   const received = platformReceivedBundle(value);
@@ -631,14 +591,34 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
         quotaBadge(value) || subtypeBadge(value)
           ? h('div', { className: 'pg-score-badges' }, quotaBadge(value), subtypeBadge(value))
           : null),
-      onClose ? h('button', {
-        type: 'button',
-        className: 'pg-button pg-score-close',
-        'aria-label': msg('关闭评分详情', 'Close scorecard'),
-        title: msg('关闭评分详情', 'Close scorecard'),
-        onClick: () => { if (active && scope.isCurrent()) onClose(); },
-      }, h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
-        h('path', { d: 'M4 4l8 8M12 4l-8 8', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' }))) : null),
+      h('div', { className: 'pg-score-heading-actions' },
+        Number.isFinite(finalScore) ? h('button', {
+          type: 'button',
+          className: 'pg-button pg-score-icon-btn pg-score-share-trigger',
+          'data-action': 'share-result',
+          'aria-label': msg('分享战绩', 'Share result'),
+          title: msg('分享战绩', 'Share result'),
+          onClick: () => { if (active && scope.isCurrent()) setShareState({ scope, open: true }); },
+        }, h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+          h('path', { d: 'M8 2.5v7M5.25 5.25 8 2.5l2.75 2.75M3.5 9.5v3a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1v-3' }))) : null,
+        h('button', {
+          type: 'button',
+          className: 'pg-button pg-score-icon-btn pg-score-refresh',
+          'aria-label': msg('刷新此条提交结果', 'Refresh this submission'),
+          title: msg('刷新此条提交结果', 'Refresh this submission'),
+          disabled: Boolean(current.busy),
+          'data-busy': current.busy ? 'true' : undefined,
+          onClick: () => { if (active && scope.isCurrent()) return load(true); },
+        }, h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+          h('path', { d: 'M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.75h-2.75' }))),
+        onClose ? h('button', {
+          type: 'button',
+          className: 'pg-button pg-score-icon-btn pg-score-close',
+          'aria-label': msg('关闭评分详情', 'Close scorecard'),
+          title: msg('关闭评分详情', 'Close scorecard'),
+          onClick: () => { if (active && scope.isCurrent()) onClose(); },
+        }, h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+          h('path', { d: 'M4 4l8 8M12 4l-8 8', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' }))) : null)),
     heroScore !== undefined ? h('div', { className: 'pg-score-hero' },
       h('div', { className: 'pg-score-hero-row' },
         h('span', { className: 'pg-score-hero-label' }, heroIsFinal ? msg('最终分数', 'Final score') : msg('参考分（非最终分）', 'Reference score (not final)')),
@@ -749,19 +729,26 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
         [msg('评测包', 'Evaluation bundle'), missing ? msg('未收到', 'Missing') : received ? msg('已接收', 'Received') : '—'],
         [msg('提交者', 'Submitter'), value.authorName || relationText(row)],
       ].map(([name, fact]) => h('div', { key: name }, h('dt', null, name), h('dd', null, fact))))),
-    h('div', { className: 'pg-actions' },
-      Number.isFinite(finalScore) ? button(h('span', null, copied ? msg('✓ 已复制', '✓ Copied') : msg('复制战绩摘要', 'Copy result summary')), copy,
-        { className: 'pg-button pg-submit-copy', 'data-copy-label': msg('复制战绩摘要', 'Copy result summary'), 'data-copied': copied ? 'true' : undefined }) : null,
-      button(msg('刷新结果', 'Refresh result'), () => load(true), { disabled: current.busy }),
-      row.session ? button(msg('打开参赛任务', 'Open participation task'), () => { if (active && scope.isCurrent()) openTask(row.session.id); }) : null),
-    h('span', { className: 'pg-sr-only', role: 'status' }, copied ? msg('已复制战绩摘要', 'Result summary copied') : ''),
-    copyResult.scope === scope && copyResult.value ? h('label', { className: 'pg-submit-summary' },
-      msg('无法访问剪贴板。请选中文本手动复制。', 'Clipboard access failed. Select and copy the text manually.'),
-      h('textarea', { className: 'pg-input', rows: 8, readOnly: true, value: copyResult.value,
-        'aria-label': msg('战绩摘要', 'Result summary') })) : null);
+    row.session ? h('div', { className: 'pg-actions' },
+      button(msg('打开参赛任务', 'Open participation task'), () => { if (active && scope.isCurrent()) openTask(row.session.id); })) : null,
+    shareOpen && Number.isFinite(finalScore) ? h(ShareCardModal, {
+      onClose: () => setShareState({}),
+      loading: Boolean(current.busy),
+      renderKey: shareRenderKey,
+      subtitle: `${attemptChallengeTitle(value) || attemptChallengeTitle(attempt)} · #${attempt.id}`,
+      filename: scorecardShareFilename(value),
+      summaryText: buildResultSummaryText(value, topScore),
+      renderCanvas: ({ theme }) => renderScorecardShareCanvas({
+        attempt: value,
+        topScore,
+        competitionName,
+        liveMemberships,
+        scoreHistory,
+      }, { theme }),
+    }) : null);
 }
 
-function ScoringPane({ history, account, challenge, status, query, attempts, tasks, owners, openTask, active, picked, setPicked, compare, setCompare, headingRef, validationFlow, openValidationController, onAnalyzeScore, handoff, onSelectSubmission, renderFactorySlot }) {
+function ScoringPane({ history, account, challenge, status, query, attempts, tasks, owners, openTask, active, picked, setPicked, compare, setCompare, headingRef, validationFlow, openValidationController, onAnalyzeScore, handoff, onSelectSubmission, renderFactorySlot, liveMemberships }) {
   const scope = useRequestScope([account, query, active, history.accountInvalid]);
   const [updates, setUpdates] = React.useState({});
   const focusScore = React.useRef(null);
@@ -859,7 +846,10 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
         loaded?.length && !filtered.length ? h('p', { className: 'pg-note' }, msg('已加载记录中没有匹配的提交。', 'No matching submissions in the loaded history.')) : null,
         history.nextCursor ? h('footer', null, button(loadMoreLabel(history.busy), history.loadMore, { disabled: history.busy })) : null),
       focused ? h(Scorecard, { row: focused, comparison, query, account, active, openTask, headingRef, onClose: close,
-        validationFlow, openValidationController, onAnalyzeScore, handoff, invalidateReader: history.invalidateReader, openEarlier: (attempt) => pick(attempt, true), renderFactorySlot,
+        validationFlow, openValidationController, onAnalyzeScore, handoff, invalidateReader: history.invalidateReader, openEarlier: (attempt) => pick(attempt, true), renderFactorySlot, liveMemberships,
+        challengeHistory: (loaded || []).filter((item) => item.attempt.challengeId === focused.attempt.challengeId
+          && (!focused.attempt.baseUrl || !item.attempt.baseUrl || item.attempt.baseUrl === focused.attempt.baseUrl))
+          .map((item) => item.attempt),
         onRefresh: (value) => {
           if (!scope.isCurrent()) return;
           setUpdates((previous) => ({ scope, items: { ...(previous.scope === scope ? previous.items : {}),
@@ -951,7 +941,7 @@ export function SubmitPage({ active, account, accountName, authStatus, authRevis
   });
   const viewScope = useRequestScope([active, accountScope, view, selected, destination, resolution?.kind]);
   const feedback = taskFeedback?.(viewScope) ?? { announcement, openError, archiveError, archiveBusy: archive?.busy };
-  const history = useHistory(query, scoreActive, { account, authRevision, platformBase }, 6);
+  const history = useHistory(query, scoreActive, { account, authRevision, platformBase }, 15);
   const session = byId[selected];
   const reviewRoute = arrived ? { id: destination.validationId, scope: validationFlow?.scope } : requestedReview;
   const sameReviewScope = reviewRoute?.scope === validationFlow?.scope;
@@ -1133,7 +1123,7 @@ export function SubmitPage({ active, account, accountName, authStatus, authRevis
         : authStatus === 'unauthenticated' ? msg('登录后可查看提交历史。', 'Sign in to view submissions.')
           : msg('暂时无法确认账号，请在连接设置中重新检测。', 'Could not verify the account. Check sign-in again in Connection settings.'))
       : h(ScoringPane, { key: JSON.stringify([account, authRevision]), account, history, challenge: activeChallenge, status: activeStatus, query, attempts: store.attempts, tasks, owners, active: scoreActive,
-      openTask, validationFlow, openValidationController, onAnalyzeScore, handoff, onSelectSubmission, renderFactorySlot, headingRef: scoreHeading, picked: arrived && !failed && !pending ? destination.attempt : pickedAttempt,
+      openTask, validationFlow, openValidationController, onAnalyzeScore, handoff, onSelectSubmission, renderFactorySlot, liveMemberships: controllerSelection?.starfieldSchedules?.memberships, headingRef: scoreHeading, picked: arrived && !failed && !pending ? destination.attempt : pickedAttempt,
       setPicked: pickScore,
       compare: !arrived && comparison.scope === accountScope ? comparison.keys : [], setCompare: (change) =>
         setComparison((previous) => ({ scope: accountScope, keys: typeof change === 'function' ? change(previous.scope === accountScope ? previous.keys : []) : change })) }));

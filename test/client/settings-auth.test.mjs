@@ -828,7 +828,7 @@ test('[score feedback] a credential write in another tab hides feedback until th
   const next = deferred();
   const oldFeedback = detailReply;
   detailReply = late.promise;
-  const refresh = f.btn(first.update(), '刷新结果').props.onClick();
+  const refresh = f.find(first.update(), (node) => node.type === 'button' && node.props?.['aria-label'] === '刷新此条提交结果').props.onClick();
   authReply = next.promise;
   await actions.saveToken('synthetic-new-token');
   assert.match(text(showPage()), /正在核对当前账号/);
@@ -898,7 +898,7 @@ test('[score feedback] a detail response invalidating the account clears the ent
   assert.match(text(view.update()), /Previous reader feedback/);
 
   detail = { ok: false, error: { code: 'account_changed' } };
-  await f.btn(view.update(), '刷新结果').props.onClick();
+  await f.find(view.update(), (node) => node.type === 'button' && node.props?.['aria-label'] === '刷新此条提交结果').props.onClick();
   const blocked = scores();
   assert.match(text(f.renderElement(f.component(blocked, 'HistoryNotice'))), /账号已更改.*重新检测/);
   assert.equal(f.component(blocked, 'Scorecard'), undefined);

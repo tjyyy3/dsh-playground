@@ -2246,3 +2246,88 @@ test('[starfield] empty cached evidence prefers populated historyItems during lo
   assert.equal(fAuthEmpty.find(emptyTree, (n) => n.props?.['data-challenge-id'] === 'history-populated-1' && n.props?.['data-star']), undefined, 'preserves authoritative fresh empty [] result');
   assert.equal(fAuthEmpty.find(emptyTree, (n) => n.props?.['data-account-evidence-notice'] === 'true'), undefined);
 });
+
+test('[starfield] single-challenge detail panel exposes Share result alongside View statement for scored challenges and opens ShareCardModal with real competitionName and SOTA', async (t) => {
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const drawnTexts = [];
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      activeElement: null,
+      documentElement: { lang: 'zh-CN', className: '', hasAttribute: () => false, getAttribute: () => null, style: {} },
+      body: { hasAttribute: () => false, getAttribute: () => null, appendChild() {}, removeChild() {} },
+      addEventListener() {},
+      removeEventListener() {},
+      createElement(tag) {
+        if (tag === 'canvas') {
+          const ctx = {
+            font: '12px sans-serif', fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt',
+            textAlign: 'left', textBaseline: 'top',
+            save() {}, restore() {}, translate() {}, setTransform() {}, scale() {}, clip() {}, setLineDash() {},
+            createRadialGradient() { return { addColorStop() {} }; },
+            createLinearGradient() { return { addColorStop() {} }; },
+            beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, bezierCurveTo() {}, quadraticCurveTo() {},
+            strokeRect() {}, fillRect() {}, fill() {}, stroke() {},
+            fillText(v) { drawnTexts.push(String(v)); },
+            measureText(v) { return { width: Array.from(String(v)).length * 8 }; },
+          };
+          return {
+            width: 0, height: 0, style: {},
+            getContext: (kind) => (kind === '2d' ? ctx : null),
+            toBlob: (cb, type) => cb(new Blob(['png'], { type: type || 'image/png' })),
+            toDataURL: () => 'data:image/png;base64,AAAA',
+          };
+        }
+        throw new Error(`Unexpected tag ${tag}`);
+      },
+    },
+  });
+  t.after(() => {
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc);
+    else delete globalThis.document;
+  });
+
+  const f = await starfieldFixture(t, {
+    attempts: [
+      { id: 101, challengeId: 'scored-ch', challengeTitle: 'Quantum Control', challengeTitleZh: '量子控制优化', score: 62, createdAt: '2026-12-20T08:00:00Z', scoringState: { scoreIsFinal: true, displayScore: 62, scoreMax: 100 } },
+      { id: 102, challengeId: 'scored-ch', challengeTitle: 'Quantum Control', challengeTitleZh: '量子控制优化', score: 88.5, createdAt: '2026-12-22T08:00:00Z', scoringState: { scoreIsFinal: true, displayScore: 88.5, scoreMax: 100 } },
+      { id: 103, challengeId: 'unscored-ch', challengeTitle: 'Pending Challenge', challengeTitleZh: '排队中赛题', createdAt: '2026-12-23T08:00:00Z', scoringState: { state: 'queued', scoreIsFinal: false } },
+    ],
+    sota: { 'scored-ch': 95 },
+    periods: [{ slug: '1', labelZh: '第一期', challengeIds: ['scored-ch', 'unscored-ch'] }],
+  });
+
+  // Select the unscored challenge -> Share result button must NOT render.
+  let tree = f.renderStarfield();
+  f.find(tree, (n) => n.props?.['data-challenge-id'] === 'unscored-ch' && n.props?.className === 'pg-star-group').props.onClick();
+  tree = f.renderStarfield();
+  assert.equal(f.find(tree, (n) => n.props?.['data-action'] === 'share-challenge'), undefined, 'unscored challenge hides Share result');
+
+  // Select the scored challenge -> Share result renders right alongside View statement.
+  f.find(tree, (n) => n.props?.['data-challenge-id'] === 'scored-ch' && n.props?.className === 'pg-star-group').props.onClick();
+  tree = f.renderStarfield();
+  const actions = f.find(tree, (n) => n.props?.className === 'pg-sf-actions');
+  assert.ok(f.find(actions, (n) => n.props?.['data-action'] === 'open-statement'));
+  const shareBtn = f.find(actions, (n) => n.props?.['data-action'] === 'share-challenge');
+  assert.ok(shareBtn, 'scored challenge shows Share result button beside View statement');
+  assert.equal(text(shareBtn), '分享战绩');
+
+  // Clicking Share result opens ShareCardModal with the best scored attempt (#102), competitionName, and SOTA 95.
+  shareBtn.props.onClick();
+  tree = f.renderStarfield();
+  const modalEl = f.component(tree, 'ShareCardModal');
+  assert.ok(modalEl, 'ShareCardModal opens from Starfield detail panel');
+  const modalView = renderWithEffects(f, modalEl);
+  t.after(() => modalView.unmount());
+  const modal = modalView.update(modalEl.props);
+  assert.match(text(modal), /量子控制优化 · #102/);
+  const drawn = drawnTexts.join('\n');
+  assert.ok(drawn.includes('88.5'), 'poster renders best scored attempt value');
+  assert.match(drawn, /SOTA 95/, 'poster includes real SOTA from Starfield');
+  assert.match(drawn, /玻尔AI产品周赛/, 'poster includes real competitionName from Starfield nebula');
+
+  // Closing ShareCardModal unmounts the dialog cleanly.
+  f.find(modal, (n) => n.props?.['aria-label'] === '关闭分享弹窗').props.onClick();
+  tree = f.renderStarfield();
+  assert.equal(f.component(tree, 'ShareCardModal'), undefined);
+});

@@ -14,8 +14,12 @@ import {
   historyTask,
   isHistory,
   liveStatus,
+  renderWithEffects,
   rerender,
   settle,
+  submitFinal,
+  submitFixture,
+  submitOlder,
   text,
   withReceipt,
 } from './harness.mjs';
@@ -375,4 +379,442 @@ test('task history rows show lightweight dual quota pills and nonScoredSubtype f
   const subtype = f.find(items[0], (node) => node.props?.className === 'pg-subtype-pill');
   assert.equal(text(subtype), 'evaluation_error');
   assert.equal(f.find(items[1], (node) => node.props?.className === 'pg-subtype-pill'), undefined);
+});
+
+function mockScorecardExportDom(t, { allowBlob = true, allowContext = true, blobNull = false, clipboardWrite, clipboardWriteText, ClipboardItemCtor } = {}) {
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const prevItem = Object.getOwnPropertyDescriptor(globalThis, 'ClipboardItem');
+  const prevCreateUrl = globalThis.URL?.createObjectURL;
+  const prevRevokeUrl = globalThis.URL?.revokeObjectURL;
+
+  const drawnTexts = [];
+  const downloads = [];
+  const revokedUrls = [];
+
+  const createCtx = () => {
+    const ctx = {
+      font: '12px sans-serif',
+      fillStyle: '#000',
+      strokeStyle: '#000',
+      lineWidth: 1,
+      lineCap: 'butt',
+      textAlign: 'left',
+      textBaseline: 'top',
+      save() {},
+      restore() {},
+      translate() {},
+      setTransform() {},
+      scale() {},
+      clip() {},
+      setLineDash() {},
+      createRadialGradient() { return { addColorStop() {} }; },
+      createLinearGradient() { return { addColorStop() {} }; },
+      beginPath() {},
+      closePath() {},
+      moveTo() {},
+      lineTo() {},
+      arc() {},
+      bezierCurveTo() {},
+      quadraticCurveTo() {},
+      strokeRect() {},
+      fillRect() {},
+      fill() {},
+      stroke() {},
+      fillText(value) { drawnTexts.push(String(value)); },
+      measureText(value) { return { width: Array.from(String(value)).length * 8 }; },
+    };
+    return ctx;
+  };
+
+  const listeners = new Map();
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      activeElement: null,
+      documentElement: { lang: 'zh-CN', className: '', hasAttribute: () => false, getAttribute: () => null, style: {} },
+      body: { hasAttribute: () => false, getAttribute: () => null, appendChild() {}, removeChild() {} },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        listeners.get(type)?.delete(fn);
+      },
+      dispatchKey(event) {
+        for (const fn of [...(listeners.get('keydown') || [])]) fn(event);
+      },
+      createElement(tag) {
+        if (tag === 'canvas') {
+          const ctx = createCtx();
+          return {
+            width: 0,
+            height: 0,
+            style: {},
+            getContext: (kind) => (allowContext && kind === '2d' ? ctx : null),
+            toBlob: allowBlob
+              ? (cb, type) => cb(blobNull ? null : new Blob(['png-bytes'], { type: type || 'image/png' }))
+              : undefined,
+            toDataURL: () => 'data:image/png;base64,AAAA',
+          };
+        }
+        if (tag === 'a') {
+          const link = {
+            href: '',
+            download: '',
+            rel: '',
+            style: {},
+            click() { downloads.push({ href: this.href, download: this.download }); },
+            remove() {},
+          };
+          return link;
+        }
+        throw new Error(`Unexpected tag ${tag}`);
+      },
+    },
+  });
+
+  const clipboard = {};
+  if (clipboardWrite) clipboard.write = clipboardWrite;
+  if (clipboardWriteText) clipboard.writeText = clipboardWriteText;
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: Object.keys(clipboard).length ? { clipboard } : {},
+  });
+
+  if (ClipboardItemCtor !== undefined) {
+    Object.defineProperty(globalThis, 'ClipboardItem', { configurable: true, value: ClipboardItemCtor });
+  } else {
+    delete globalThis.ClipboardItem;
+  }
+
+  globalThis.URL.createObjectURL = () => 'blob:scorecard-export-1';
+  globalThis.URL.revokeObjectURL = (url) => revokedUrls.push(url);
+
+  t.after(() => {
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc);
+    else delete globalThis.document;
+    if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav);
+    else delete globalThis.navigator;
+    if (prevItem) Object.defineProperty(globalThis, 'ClipboardItem', prevItem);
+    else delete globalThis.ClipboardItem;
+    if (prevCreateUrl) globalThis.URL.createObjectURL = prevCreateUrl;
+    else delete globalThis.URL.createObjectURL;
+    if (prevRevokeUrl) globalThis.URL.revokeObjectURL = prevRevokeUrl;
+    else delete globalThis.URL.revokeObjectURL;
+  });
+
+  return { drawnTexts, downloads, revokedUrls, dispatchKey: (event) => globalThis.document.dispatchKey(event) };
+}
+
+async function mountScorecard(t, { attempt = submitFinal, board = { ok: true, challengeId: 'fixture', topScore: 94.5, sampleCount: 12 }, query, browser } = {}) {
+  const f = await submitFixture(t, {
+    browser,
+    query: query || (async (input) => (input.action === 'challenge_leaderboard' ? board : attempt)),
+  });
+  const pane = f.renderElement(f.openScores(), { history: { items: [attempt] } });
+  const element = f.component(pane, 'Scorecard');
+  const view = renderWithEffects(f, element);
+  t.after(() => view.unmount());
+  view.update({});
+  await settle();
+  return { f, element, view, tree: () => view.update({}) };
+}
+
+function scorecardShareButton(f, root, label = '分享战绩') {
+  return f.find(root, (node) => node.type === 'button' && node.props?.['data-action'] === 'share-result' && node.props?.['aria-label'] === label);
+}
+
+function openScorecardShareModal(t, page, label = '分享战绩') {
+  const trigger = scorecardShareButton(page.f, page.tree(), label);
+  assert.ok(trigger, 'Scorecard header exposes Share result icon button');
+  trigger.props.onClick();
+  const modalEl = page.f.component(page.tree(), 'ShareCardModal');
+  assert.ok(modalEl, 'clicking Share result opens ShareCardModal');
+  const modal = renderWithEffects(page.f, modalEl);
+  t.after(() => modal.unmount());
+  return { modal, tree: () => modal.update(page.f.component(page.tree(), 'ShareCardModal')?.props || modalEl.props) };
+}
+
+test('[scorecard] renders unified Share result button and header refresh icon, preserves fresh dimensions while refreshing, and hides Share on provisional scores', async (t) => {
+  const pendingRefresh = deferred();
+  let detailCalls = 0;
+  const detailedAttempt = {
+    ...submitFinal,
+    scorecard: JSON.stringify({ dimensions: { accuracy: 0.91 } }),
+    scoringDetails: { summary: 'Detailed scoring summary' },
+  };
+  const page = await mountScorecard(t, {
+    attempt: submitFinal,
+    query: (input) => {
+      if (input.action === 'challenge_leaderboard') return Promise.resolve({ ok: true, challengeId: 'fixture', topScore: 94.5, sampleCount: 12 });
+      detailCalls += 1;
+      return detailCalls === 1 ? Promise.resolve(detailedAttempt) : pendingRefresh.promise;
+    },
+  });
+  const tree = page.tree();
+  // Unified single share icon trigger in header, no bulky bottom refresh or 3 separate share buttons.
+  assert.equal(page.f.btn(tree, '分享战绩'), undefined);
+  assert.equal(page.f.btn(tree, '复制战绩摘要'), undefined);
+  assert.equal(page.f.btn(tree, '复制分享图'), undefined);
+  assert.equal(page.f.btn(tree, '下载 PNG'), undefined);
+  assert.equal(page.f.btn(tree, '刷新结果'), undefined);
+
+  // Subtle icon-only Share, Refresh, and Close buttons sit together in header actions.
+  const headerActions = page.f.find(tree, (node) => node.props?.className === 'pg-score-heading-actions');
+  assert.ok(headerActions);
+  const shareIcon = scorecardShareButton(page.f, headerActions, '分享战绩');
+  const refreshIcon = page.f.find(headerActions, (node) => node.type === 'button' && node.props?.['aria-label'] === '刷新此条提交结果');
+  const closeIcon = page.f.find(headerActions, (node) => node.type === 'button' && node.props?.['aria-label'] === '关闭评分详情');
+  assert.ok(shareIcon && refreshIcon && closeIcon);
+  assert.equal(refreshIcon.props.disabled, false);
+
+  // Refreshing the same scope keeps fresh dimensions & details visible (no flicker/data loss).
+  assert.match(text(tree), /0\.91/);
+  const refreshPromise = refreshIcon.props.onClick();
+  const busyTree = page.tree();
+  const busyRefreshIcon = page.f.find(busyTree, (node) => node.type === 'button' && node.props?.['aria-label'] === '刷新此条提交结果');
+  assert.equal(busyRefreshIcon.props.disabled, true);
+  assert.equal(busyRefreshIcon.props['data-busy'], 'true');
+  assert.match(text(busyTree), /0\.91/, 'preserves fresh dimensions while refreshing the same scope');
+  assert.match(text(busyTree), /Detailed scoring summary/, 'preserves fresh feedback while refreshing');
+  pendingRefresh.resolve({ ...detailedAttempt, scorecard: JSON.stringify({ dimensions: { accuracy: 0.95 } }) });
+  await refreshPromise;
+  assert.match(text(page.tree()), /0\.95/);
+
+  // Provisional scores hide Share result.
+  const provisional = await mountScorecard(t, {
+    attempt: { ...submitFinal, scoringState: { state: 'provisional', scoreIsFinal: false, provisionalScore: 60 } },
+  });
+  assert.equal(scorecardShareButton(provisional.f, provisional.tree(), '分享战绩'), undefined);
+
+  // English labels.
+  const en = await mountScorecard(t, {
+    browser: { localStorage: { getItem: (key) => (key.endsWith('language') ? 'en' : null) } },
+  });
+  assert.ok(scorecardShareButton(en.f, en.tree(), 'Share result'));
+  const enRefresh = en.f.find(en.tree(), (node) => node.type === 'button' && node.props?.['aria-label'] === 'Refresh this submission');
+  assert.ok(enRefresh);
+});
+
+test('[scorecard] ShareCardModal renders live preview, theme toggle, privacy note, Esc/backdrop close, and handles PNG copy & unsupported fallback', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const written = [];
+  class FakeClipboardItem {
+    constructor(data) { this.data = data; }
+  }
+  const env = mockScorecardExportDom(t, {
+    clipboardWrite: async (items) => written.push(...items),
+    ClipboardItemCtor: FakeClipboardItem,
+  });
+
+  const page = await mountScorecard(t, {
+    attempt: {
+      ...submitFinal,
+      challengeTitle: 'Scorecard C:\\Users\\alice\\secret.py alice@example.com asp_tok99',
+      scoringState: { state: 'final', scoreIsFinal: true, displayScore: 0.003, scoreMax: 0.00425 },
+    },
+    board: { ok: true, challengeId: 'fixture', topScore: 0.00425, sampleCount: 3 },
+  });
+
+  const share = openScorecardShareModal(t, page);
+  let modalTree = share.tree();
+  assert.ok(page.f.find(modalTree, (node) => node.props?.role === 'dialog' && node.props?.['aria-modal'] === 'true'));
+  assert.equal(page.f.find(modalTree, (node) => node.props?.className === 'pg-share-preview-img')?.props?.src, 'data:image/png;base64,AAAA');
+  assert.match(text(modalTree), /已自动脱敏，不含本地路径、账号与私密日志/);
+  assert.ok(page.f.btn(modalTree, '复制分享图'));
+  assert.ok(page.f.btn(modalTree, '下载 PNG'));
+  assert.ok(page.f.btn(modalTree, '复制文字摘要'));
+
+  // Quick Light/Dark theme switch updates the modal theme immediately.
+  page.f.btn(modalTree, '深色').props.onClick();
+  modalTree = share.tree();
+  assert.equal(page.f.find(modalTree, (node) => node.props?.role === 'dialog').props['data-share-theme'], 'dark');
+  page.f.btn(modalTree, '浅色').props.onClick();
+  modalTree = share.tree();
+  assert.equal(page.f.find(modalTree, (node) => node.props?.role === 'dialog').props['data-share-theme'], 'light');
+
+  await page.f.btn(modalTree, '复制分享图').props.onClick();
+  assert.equal(written.length, 1);
+  assert.ok((await written[0].data['image/png']) instanceof Blob);
+  const drawn = env.drawnTexts.join('\n');
+  assert.ok(drawn.includes('0.003'));
+  assert.match(drawn, /SOTA 0\.00425/);
+  assert.doesNotMatch(drawn, /\/ 0\.00425/, 'omits / scoreMax denominator when SOTA is present');
+  assert.doesNotMatch(drawn, /C:\\|Users|alice|secret\.py|@|asp_/i);
+
+  modalTree = share.tree();
+  assert.equal(text(page.f.find(modalTree, (node) => node.props?.className?.includes('pg-score-share-status'))), '已复制分享图');
+  assert.equal(text(page.f.find(modalTree, (node) => node.props?.role === 'status')), '已复制分享图');
+
+  // Escape key closes modal and clears pending timer cleanly.
+  env.dispatchKey({ key: 'Escape' });
+  assert.equal(page.f.component(page.tree(), 'ShareCardModal'), undefined, 'Escape closes ShareCardModal');
+  share.modal.unmount();
+
+  // Backdrop click closes modal.
+  const reopened = openScorecardShareModal(t, page);
+  const backdrop = page.f.find(reopened.tree(), (node) => node.props?.['data-share-modal-backdrop'] === 'true');
+  const fakeBackdropNode = {};
+  backdrop.props.onClick({ target: fakeBackdropNode, currentTarget: fakeBackdropNode });
+  assert.equal(page.f.component(page.tree(), 'ShareCardModal'), undefined, 'backdrop click closes ShareCardModal');
+  reopened.modal.unmount();
+
+  // Switching attempt closes an open ShareCardModal.
+  const beforeSwitch = openScorecardShareModal(t, page);
+  const nextProps = { row: { ...page.element.props.row, attempt: submitOlder, observation: 'older-share' } };
+  page.view.update(nextProps);
+  await settle();
+  assert.equal(page.f.component(page.view.update(nextProps), 'ShareCardModal'), undefined);
+  beforeSwitch.modal.unmount();
+
+  // Clipboard image write unsupported -> clear bilingual fallback message, timer cleaned on unmount.
+  delete globalThis.ClipboardItem;
+  const fallbackPage = await mountScorecard(t);
+  const fallbackShare = openScorecardShareModal(t, fallbackPage);
+  await fallbackPage.f.btn(fallbackShare.tree(), '复制分享图').props.onClick();
+  const fallbackTree = fallbackShare.tree();
+  assert.equal(
+    text(fallbackPage.f.find(fallbackTree, (node) => node.props?.className?.includes('pg-score-share-status'))),
+    '剪贴板不支持图片，请点下载 PNG',
+  );
+  fallbackShare.modal.unmount();
+  const writesAfterUnmount = fallbackPage.f.stateWrites.length;
+  t.mock.timers.tick(6000);
+  assert.equal(fallbackPage.f.stateWrites.length, writesAfterUnmount, 'unmount cancelled fallback share status timer');
+});
+
+test('[scorecard] Download PNG in ShareCardModal triggers object-URL download, defers URL revocation, and resets status after timeout', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const env = mockScorecardExportDom(t);
+  const page = await mountScorecard(t);
+  const share = openScorecardShareModal(t, page);
+
+  await page.f.btn(share.tree(), '下载 PNG').props.onClick();
+  assert.deepEqual(env.downloads, [{ href: 'blob:scorecard-export-1', download: 'playground-fixture-21.png' }]);
+  assert.deepEqual(env.revokedUrls, [], 'defers ObjectURL revocation to a later macrotask');
+
+  const tree = share.tree();
+  assert.equal(text(page.f.find(tree, (node) => node.props?.className?.includes('pg-score-share-status'))), '已保存 PNG');
+  assert.equal(text(page.f.find(tree, (node) => node.props?.role === 'status')), '已保存 PNG');
+
+  t.mock.timers.tick(1000);
+  assert.deepEqual(env.revokedUrls, ['blob:scorecard-export-1']);
+
+  t.mock.timers.tick(2000);
+  assert.equal(page.f.find(share.tree(), (node) => node.props?.className?.includes('pg-score-share-status')), undefined);
+});
+
+test('[scorecard] overlapping text/image copy requests in ShareCardModal share one channel and late async completion after scope change or unmount is ignored', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const textWrite = deferred();
+  let imageWrite = deferred();
+  class FakeClipboardItem {
+    constructor(data) { this.data = data; }
+  }
+  mockScorecardExportDom(t, {
+    clipboardWriteText: () => textWrite.promise,
+    clipboardWrite: () => imageWrite.promise,
+    ClipboardItemCtor: FakeClipboardItem,
+  });
+
+  const page = await mountScorecard(t);
+  const share = openScorecardShareModal(t, page);
+
+  // 1. Start summary text copy, then immediately supersede with Copy image.
+  const pendingText = page.f.btn(share.tree(), '复制文字摘要').props.onClick();
+  const pendingImage = page.f.btn(share.tree(), '复制分享图').props.onClick();
+  imageWrite.resolve();
+  await pendingImage;
+
+  // Late completion of the superseded summary copy must not touch copyResult or conflict with role="status".
+  textWrite.resolve();
+  await pendingText;
+
+  let tree = share.tree();
+  assert.equal(text(page.f.find(tree, (node) => node.props?.className?.includes('pg-score-share-status'))), '已复制分享图');
+  assert.equal(text(page.f.find(tree, (node) => node.props?.role === 'status')), '已复制分享图');
+  assert.equal(page.f.btn(tree, '✓ 已复制'), undefined);
+
+  // 2. Start Copy image, supersede with summary copy (which resolves immediately), then resolve stale image write late.
+  imageWrite = deferred();
+  globalThis.navigator.clipboard.writeText = async () => {};
+  const staleImage = page.f.btn(share.tree(), '复制分享图').props.onClick();
+  await page.f.btn(share.tree(), '复制文字摘要').props.onClick();
+  imageWrite.resolve();
+  await staleImage;
+
+  tree = share.tree();
+  assert.equal(page.f.find(tree, (node) => node.props?.className?.includes('pg-score-share-status')), undefined);
+  assert.ok(page.f.btn(tree, '✓ 已复制'));
+  assert.equal(text(page.f.find(tree, (node) => node.props?.role === 'status')), '已复制战绩摘要');
+
+  // 3. Late async completion after theme/scope change is ignored and schedules no timers.
+  imageWrite = deferred();
+  const preSwitch = page.f.btn(share.tree(), '复制分享图').props.onClick();
+  page.f.btn(share.tree(), '深色').props.onClick();
+  share.tree();
+  const writesAfterSwitch = page.f.stateWrites.length;
+  imageWrite.resolve();
+  await preSwitch;
+  t.mock.timers.tick(5000);
+  assert.equal(page.f.stateWrites.length, writesAfterSwitch, 'late async completion after scope change performs no state writes');
+  assert.equal(page.f.find(share.tree(), (node) => node.props?.className?.includes('pg-score-share-status')), undefined);
+
+  // 4. Late async completion after unmount is ignored and schedules no timers.
+  imageWrite = deferred();
+  const preUnmount = page.f.btn(share.tree(), '复制分享图').props.onClick();
+  share.modal.unmount();
+  const writesAfterUnmount = page.f.stateWrites.length;
+  imageWrite.resolve();
+  await preUnmount;
+  t.mock.timers.tick(5000);
+  assert.equal(page.f.stateWrites.length, writesAfterUnmount, 'late async completion after unmount performs no state writes');
+});
+
+test('[scorecard] ShareCardModal distinguishes clipboard permission denied, render failure, and encode failure from unsupported clipboard', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  class FakeClipboardItem {
+    constructor(data) { this.data = data; }
+  }
+
+  // Permission denied
+  mockScorecardExportDom(t, {
+    clipboardWrite: async () => { throw Object.assign(new Error('Denied'), { name: 'NotAllowedError' }); },
+    ClipboardItemCtor: FakeClipboardItem,
+  });
+  const deniedPage = await mountScorecard(t);
+  const deniedShare = openScorecardShareModal(t, deniedPage);
+  await deniedPage.f.btn(deniedShare.tree(), '复制分享图').props.onClick();
+  let status = deniedPage.f.find(deniedShare.tree(), (node) => node.props?.className?.includes('pg-score-share-status'));
+  assert.equal(status.props['data-tone'], 'warning');
+  assert.equal(text(status), '剪贴板权限被拒绝，请允许写入或点下载 PNG');
+
+  // Canvas render failure (getContext returns null) -> error, never blames clipboard or tells user to click Download PNG
+  mockScorecardExportDom(t, {
+    allowContext: false,
+    clipboardWrite: async () => {},
+    ClipboardItemCtor: FakeClipboardItem,
+  });
+  const renderFailPage = await mountScorecard(t);
+  const renderFailShare = openScorecardShareModal(t, renderFailPage);
+  await renderFailPage.f.btn(renderFailShare.tree(), '复制分享图').props.onClick();
+  status = renderFailPage.f.find(renderFailShare.tree(), (node) => node.props?.className?.includes('pg-score-share-status'));
+  assert.equal(status.props['data-tone'], 'error');
+  assert.equal(text(status), '分享图生成失败，请稍后重试。');
+  assert.doesNotMatch(text(status), /剪贴板|下载 PNG/);
+
+  // PNG encoding failure (toBlob returns null) -> error, never tells user to click Download PNG
+  mockScorecardExportDom(t, {
+    blobNull: true,
+    clipboardWrite: async () => {},
+    ClipboardItemCtor: FakeClipboardItem,
+  });
+  const encodeFailPage = await mountScorecard(t);
+  const encodeFailShare = openScorecardShareModal(t, encodeFailPage);
+  await encodeFailPage.f.btn(encodeFailShare.tree(), '复制分享图').props.onClick();
+  status = encodeFailPage.f.find(encodeFailShare.tree(), (node) => node.props?.className?.includes('pg-score-share-status'));
+  assert.equal(status.props['data-tone'], 'error');
+  assert.equal(text(status), '分享图编码失败，请稍后重试。');
+  assert.doesNotMatch(text(status), /剪贴板|下载 PNG/);
 });

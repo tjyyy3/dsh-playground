@@ -1141,3 +1141,29 @@ test('[G2] Scorecard next-round optimization card and historical validation disc
     assert.ok(copy.includes(phrase), `missing Scorecard phrase: ${phrase}`);
   }
 });
+
+test('Starfield ShareCardModal renders cleanly in English with zero CJK leaks', async (t) => {
+  const f = await starfieldFixture(t, {
+    browser: englishBrowser(),
+    attempts: [
+      { id: 77, challengeId: 'lit', challengeTitle: 'Spectra Benchmark', challengeTitleZh: '光谱基准', score: 88, createdAt: '2026-12-25T00:00:00Z', scoringState: { scoreIsFinal: true, displayScore: 88, scoreMax: 100 } },
+    ],
+    periods: [{ slug: '2026-12', labelZh: '2026-12期', challengeIds: ['lit'] }],
+    sota: { lit: 95 },
+  });
+  let tree = f.renderStarfield();
+  f.find(tree, (n) => n.props?.['data-challenge-id'] === 'lit' && n.props?.className === 'pg-star-group').props.onClick();
+  tree = f.renderStarfield();
+  const shareBtn = f.find(tree, (n) => n.props?.['data-action'] === 'share-challenge');
+  assert.ok(shareBtn, 'Starfield rail renders English Share result button');
+  assert.equal(text(shareBtn), 'Share result');
+  shareBtn.props.onClick();
+  tree = f.renderStarfield();
+  const modalEl = f.component(tree, 'ShareCardModal');
+  assert.ok(modalEl);
+  const modalTree = expandComponents(f, f.render(modalEl.type, modalEl.props));
+  const copy = assertNoUnintendedCjk(modalTree, { label: 'ShareCardModal' });
+  for (const phrase of ['Share result', 'Light', 'Dark', 'Copy image', 'Download PNG', 'Copy text summary', 'Redacted automatically']) {
+    assert.ok(copy.includes(phrase), `missing ShareCardModal English phrase: ${phrase}`);
+  }
+});
