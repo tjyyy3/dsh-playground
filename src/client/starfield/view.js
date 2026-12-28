@@ -43,6 +43,7 @@ const RAIL_WIDTH_MIN = 260;
 const RAIL_WIDTH_MAX = 580;
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const accountEvidenceMemory = new Map();
+const rejectedAccountAuth = new Map();
 function saveAccountEvidenceMemory(authScope, items, savedAt = Date.now()) {
   accountEvidenceMemory.delete(authScope);
   accountEvidenceMemory.set(authScope, {
@@ -51,6 +52,27 @@ function saveAccountEvidenceMemory(authScope, items, savedAt = Date.now()) {
   });
   while (accountEvidenceMemory.size > 8) {
     accountEvidenceMemory.delete(accountEvidenceMemory.keys().next().value);
+  }
+}
+
+function markAccountAuthRejected(authScope, authRevision, code) {
+  rejectedAccountAuth.delete(authScope);
+  rejectedAccountAuth.set(authScope, { authRevision, code });
+  while (rejectedAccountAuth.size > 8) {
+    rejectedAccountAuth.delete(rejectedAccountAuth.keys().next().value);
+  }
+}
+
+function clearAccountEvidenceCache(authScope) {
+  try {
+    const parsed = readStorageJson(ACCOUNT_EVIDENCE_STORAGE_KEY);
+    if (parsed?.authScope === authScope) {
+      const storage = globalThis.window?.localStorage;
+      if (typeof storage?.removeItem === 'function') storage.removeItem(ACCOUNT_EVIDENCE_STORAGE_KEY);
+      else writeStorageJson(ACCOUNT_EVIDENCE_STORAGE_KEY, null);
+    }
+  } catch {
+    // Ignore restricted storage errors.
   }
 }
 
@@ -106,11 +128,11 @@ const NON_TRANSIENT_AUTH_ERRORS = new Set([
 ]);
 const isNonTransientAuthError = (code) => NON_TRANSIENT_AUTH_ERRORS.has(code);
 
-function readAccountEvidenceEntry(entry, { allowStale = false } = {}) {
+function readAccountEvidenceEntry(entry, { allowStale = false, bounded = true } = {}) {
   if (!entry || !Array.isArray(entry.items)) return null;
   const maxAge = allowStale ? ACCOUNT_EVIDENCE_STALE_MAX_MS : ACCOUNT_EVIDENCE_TTL_MS;
   if (Date.now() - (entry.savedAt ?? 0) > maxAge) return null;
-  return entry.items.slice(0, ACCOUNT_EVIDENCE_MAX_ITEMS);
+  return bounded ? entry.items.slice(0, ACCOUNT_EVIDENCE_MAX_ITEMS) : entry.items;
 }
 
 function loadAccountEvidenceMemory(authScope, options) {
@@ -596,8 +618,10 @@ export function StarfieldView({
 
   // 2. Full account-wide attempt evidence when signed in (with in-memory + localStorage SWR across restarts,
   // plus Stale-If-Error fallback and SubmitPage historyItems fallback while loading/retrying).
+  const initialRejection = verified ? rejectedAccountAuth.get(authScope) : null;
+  const initiallyRejected = Boolean(initialRejection && initialRejection.authRevision === authRevision);
   const [accountEvidenceState, setAccountEvidenceState] = React.useState(() => {
-    if (!verified) return null;
+    if (!verified || initiallyRejected) return null;
     const memEntry = accountEvidenceMemory.get(authScope);
     const memItems = readAccountEvidenceEntry(memEntry);
     if (memItems) return { authScope, authRevision, items: memItems, savedAt: memEntry.savedAt, authoritative: false };
@@ -608,7 +632,9 @@ export function StarfieldView({
     }
     return null;
   });
-  const [accountEvidenceErrorState, setAccountEvidenceErrorState] = React.useState(null);
+  const [accountEvidenceErrorState, setAccountEvidenceErrorState] = React.useState(() => (
+    initiallyRejected ? { authScope, authRevision, code: initialRejection.code } : null
+  ));
   const [accountEvidenceRetrying, setAccountEvidenceRetrying] = React.useState(false);
   const [manualRetry, setManualRetry] = React.useState({ authScope: '', seq: 0 });
   const lastConsumedManualRetryRef = React.useRef({ authScope: '', seq: 0 });
@@ -627,19 +653,24 @@ export function StarfieldView({
     if (scopeMode !== 'account') clearAccountEvidenceRetryTimer();
   }, [scopeMode, clearAccountEvidenceRetryTimer]);
 
+  const persistedRejection = verified ? rejectedAccountAuth.get(authScope) : null;
   const accountEvidenceError = verified
     && accountEvidenceErrorState?.authScope === authScope
     && accountEvidenceErrorState?.authRevision === authRevision
     ? accountEvidenceErrorState
-    : null;
+    : (persistedRejection && persistedRejection.authRevision === authRevision
+      ? { authScope, authRevision, code: persistedRejection.code }
+      : null);
   const authRejected = isNonTransientAuthError(accountEvidenceError?.code);
 
   const stateEntry = verified && !authRejected && accountEvidenceState?.authScope === authScope
     ? accountEvidenceState
     : null;
-  const freshStateItems = stateEntry ? readAccountEvidenceEntry(stateEntry) : null;
+  const freshStateItems = stateEntry
+    ? readAccountEvidenceEntry(stateEntry, { bounded: !stateEntry.authoritative })
+    : null;
   const liveStateItems = stateEntry?.authoritative
-    ? readAccountEvidenceEntry(stateEntry, { allowStale: true })
+    ? readAccountEvidenceEntry(stateEntry, { allowStale: true, bounded: false })
     : null;
   const isAuthoritativeEmpty = Boolean(
     stateEntry?.authoritative
@@ -738,6 +769,8 @@ export function StarfieldView({
         const rejected = isNonTransientAuthError(errorCode);
         if (rejected) {
           accountEvidenceMemory.delete(authScope);
+          clearAccountEvidenceCache(authScope);
+          markAccountAuthRejected(authScope, authRevision, errorCode);
           setAccountEvidenceState((prev) => (prev?.authScope === authScope ? null : prev));
         }
         setAccountEvidenceErrorState({ authScope, authRevision, code: errorCode });
@@ -774,6 +807,7 @@ export function StarfieldView({
         }
         const normalized = list.map((item) => (item?.baseUrl || !resolvedBase ? item : { ...item, baseUrl: resolvedBase }));
         const savedAt = Date.now();
+        rejectedAccountAuth.delete(authScope);
         saveAccountEvidenceMemory(authScope, normalized, savedAt);
         saveAccountEvidenceCache(authScope, normalized, savedAt);
         setAccountEvidenceState({ authScope, authRevision, items: normalized, savedAt, authoritative: true });

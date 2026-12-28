@@ -1557,6 +1557,10 @@ test('[submit-page] history rows and scorecard render lightweight dual quota pil
     ...submitFinal, id: 802, countsTowardQuota: true,
     scoringState: { ...submitFinal.scoringState, displayScore: 91, scoreMax: 100 },
   };
+  const freeFinalScored = {
+    ...submitFinal, id: 806, countsTowardQuota: false,
+    scoringState: { ...submitFinal.scoringState, displayScore: 60.46, scoreMax: 100 },
+  };
   const unknownQuota = {
     id: 803, challengeId: 'fixture', challengeTitle: 'Fixture challenge',
     status: 'submitted', createdAt: '2026-12-10T07:00:00Z',
@@ -1583,13 +1587,13 @@ test('[submit-page] history rows and scorecard render lightweight dual quota pil
     const f = await submitFixture(t, lang === 'en'
       ? { browser: { localStorage: { getItem: (key) => key.endsWith('language') ? 'en' : null } } }
       : {});
-    const tree = f.renderElement(f.openScores(), { history: { items: [freeFailed, chargedScored, unknownQuota] } });
+    const tree = f.renderElement(f.openScores(), { history: { items: [freeFailed, chargedScored, freeFinalScored, unknownQuota] } });
     const rows = findAll(tree, (node) => node.type === 'tr').slice(1);
     const pills = rows.map((tr) => {
       const pill = f.find(tr, (node) => node.props?.className === 'pg-quota-pill');
       return pill ? [text(pill), pill.props['data-quota']] : null;
     });
-    assert.deepEqual(pills, [[expectedFree, 'free'], [expectedCharged, 'charged'], null], `table pills (${lang})`);
+    assert.deepEqual(pills, [[expectedFree, 'free'], [expectedCharged, 'charged'], null, null], `table pills (${lang})`);
     assert.equal(text(f.find(rows[0], (node) => node.props?.className === 'pg-subtype-pill')), 'evaluation_error');
     // Score cell remains clean and uncrowded by quota badges.
     const scoreCell = f.find(rows[1], (node) => node.props?.className === 'pg-submit-score-cell');

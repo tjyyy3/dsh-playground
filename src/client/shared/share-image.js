@@ -660,12 +660,24 @@ export function canvasToPngBlob(canvas) {
   });
 }
 
-export async function copyCanvasAsPng(canvas, { navigatorRef = globalThis.navigator, ClipboardItemCtor = globalThis.ClipboardItem } = {}) {
+export async function copyCanvasAsPng(canvas, { navigatorRef = globalThis.navigator, ClipboardItemCtor = globalThis.ClipboardItem, preencodedBlob } = {}) {
   if (typeof navigatorRef?.clipboard?.write !== 'function' || typeof ClipboardItemCtor !== 'function') {
     return { ok: false, reason: 'clipboard_unsupported' };
   }
-  if (!canvas || typeof canvas.toBlob !== 'function') {
+  const hasPreencoded = preencodedBlob && typeof preencodedBlob === 'object';
+  if (!hasPreencoded && (!canvas || typeof canvas.toBlob !== 'function')) {
     return { ok: false, reason: 'encode_failed' };
+  }
+
+  if (hasPreencoded) {
+    try {
+      const item = new ClipboardItemCtor({ 'image/png': preencodedBlob });
+      await navigatorRef.clipboard.write([item]);
+      return { ok: true };
+    } catch (error) {
+      const reason = error?.name === 'NotAllowedError' ? 'clipboard_denied' : 'clipboard_failed';
+      return { ok: false, reason, error };
+    }
   }
 
   // Construct ClipboardItem synchronously with a Promise-valued PNG blob inside the user
@@ -738,6 +750,7 @@ export async function downloadCanvasAsPng(
     urlRef = globalThis.URL,
     setTimeoutFn = globalThis.setTimeout,
     revokeDelayMs = 1000,
+    preencodedBlob,
   } = {},
 ) {
   if (!documentRef || typeof documentRef.createElement !== 'function') {
@@ -789,6 +802,10 @@ export async function downloadCanvasAsPng(
       return { ok: false, reason: 'download_failed', error };
     }
   };
+
+  if (preencodedBlob && typeof preencodedBlob === 'object' && typeof urlRef?.createObjectURL === 'function') {
+    return downloadBlob(preencodedBlob);
+  }
 
   // Synchronous path first so link.click() stays inside the direct user gesture
   // (avoids Safari/WebKit dropping async downloads while still using an ObjectURL).

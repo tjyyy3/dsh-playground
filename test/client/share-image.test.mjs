@@ -710,3 +710,17 @@ test('resolveScorecardCompetitionName resolves official competition badges via r
   // Unknown challenges do not show a synthetic "Other challenges" badge
   assert.equal(scorecard.resolveScorecardCompetitionName({ id: 9003, challengeId: 'unlisted-custom-id' }), '');
 });
+
+test('[B01] buildResultSummaryText strips embedded relative paths and secrets consistently with share images', async (t) => {
+  const { scorecard } = await loadShareModules(t, 'en');
+  const summary = scorecard.buildResultSummaryText({
+    id: 4242,
+    challengeId: 'quantum-test',
+    challengeTitle: 'Control ../secret/model.py alice@example.com',
+    modelTag: 'gpt-test ./local/weights.bin',
+    harness: 'runner ../private/run.json',
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 81.25, scoreMax: 100 },
+  }, 90);
+  assert.match(summary, /Model \/ Harness: gpt-test · runner/);
+  assert.doesNotMatch(summary, /\.\.\/|\.\/|private|secret|weights\.bin|run\.json|alice@|已隐藏|路径|邮箱/i);
+});
