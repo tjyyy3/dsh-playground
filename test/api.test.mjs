@@ -8,7 +8,6 @@ import {
   createPlaygroundClient,
   normalizeApiBase,
   normalizeAttempt,
-  normalizeUserAgent,
   PlaygroundApiError,
   readManifestVersion,
 } from '../lib/api.js';
@@ -1650,20 +1649,12 @@ test('[G0] buildUserAgent formats RFC 9110 plugin User-Agent and createPlaygroun
     buildUserAgent('1.2.3'),
     'dsh-playground/1.2.3 (+https://github.com/tjyyy3/dsh-playground)',
   );
-  for (const bad of [null, undefined, '', 'not-semver', '1.0.0\r\nX-Evil: 1']) {
+  for (const bad of [null, undefined, '', 'not-semver', '1.0.0\r\nX-Evil: 1', 'alice@hostname', '1.0.0 (unclosed']) {
     assert.equal(
       buildUserAgent(bad),
       'dsh-playground/unknown (+https://github.com/tjyyy3/dsh-playground)',
     );
   }
-  assert.equal(
-    normalizeUserAgent('custom-agent/2.0\r\n\u0000\u4e2d', '0.9.0'),
-    'custom-agent/2.0',
-  );
-  assert.equal(
-    normalizeUserAgent('   \r\n  ', '0.9.0'),
-    'dsh-playground/0.9.0 (+https://github.com/tjyyy3/dsh-playground)',
-  );
 
   const manifestVersion = readManifestVersion();
   assert.ok(manifestVersion, 'package.json exposes a valid SemVer version');
@@ -1679,31 +1670,52 @@ test('[G0] buildUserAgent formats RFC 9110 plugin User-Agent and createPlaygroun
         userAgent: headers.get('user-agent'),
         customHeaders: [...headers.keys()].filter((name) => name.startsWith('x-')),
       });
-      if (String(url).includes('/api/challenges')) {
+      const href = String(url);
+      if (href.includes('/api/challenges')) {
         return jsonResponse({ total: 0, items: [] });
       }
-      return new Response('<html></html>', { status: 200, headers: { 'content-type': 'text/html' } });
+      if (href.endsWith('/assets/index-test.js')) {
+        return new Response('export const schedule = {};', { status: 200, headers: { 'content-type': 'application/javascript' } });
+      }
+      return new Response('<!doctype html><script type="module" src="/assets/index-test.js"></script>', {
+        status: 200,
+        headers: { 'content-type': 'text/html' },
+      });
     },
   });
 
   await client.listChallenges();
   await client.getCompetitionSchedules({ force: true }).catch(() => {});
 
-  assert.ok(seen.length >= 2, 'captured both REST API and public schedule requests');
+  assert.ok(seen.some((entry) => entry.url.includes('/api/challenges')), 'captured REST API request');
+  assert.ok(seen.some((entry) => !entry.url.includes('/api/') && !entry.url.endsWith('.js')), 'captured public schedule HTML request');
+  assert.ok(seen.some((entry) => entry.url.endsWith('/assets/index-test.js')), 'captured public schedule JS bundle request');
   for (const entry of seen) {
     assert.equal(entry.userAgent, expectedDefaultUa, `expected User-Agent on ${entry.url}`);
     assert.deepEqual(entry.customHeaders, [], `no custom X-* headers on ${entry.url}`);
   }
 
-  let overriddenUa;
-  const customClient = createPlaygroundClient({
+  let versionedUa;
+  const versionedClient = createPlaygroundClient({
     baseUrl: 'https://example.test',
-    userAgent: 'dsh-playground/9.9.9 (+https://github.com/tjyyy3/dsh-playground)',
+    readVersion: () => '9.9.9-beta.1',
     fetchImpl: async (_url, init) => {
-      overriddenUa = new Headers(init?.headers).get('user-agent');
+      versionedUa = new Headers(init?.headers).get('user-agent');
       return jsonResponse({ total: 0, items: [] });
     },
   });
-  await customClient.listChallenges();
-  assert.equal(overriddenUa, 'dsh-playground/9.9.9 (+https://github.com/tjyyy3/dsh-playground)');
+  await versionedClient.listChallenges();
+  assert.equal(versionedUa, 'dsh-playground/9.9.9-beta.1 (+https://github.com/tjyyy3/dsh-playground)');
+
+  let fallbackUa;
+  const fallbackClient = createPlaygroundClient({
+    baseUrl: 'https://example.test',
+    readVersion: () => 'invalid/user@host',
+    fetchImpl: async (_url, init) => {
+      fallbackUa = new Headers(init?.headers).get('user-agent');
+      return jsonResponse({ total: 0, items: [] });
+    },
+  });
+  await fallbackClient.listChallenges();
+  assert.equal(fallbackUa, 'dsh-playground/unknown (+https://github.com/tjyyy3/dsh-playground)');
 });

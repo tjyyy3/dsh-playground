@@ -924,10 +924,13 @@ test('importing the release module never reads the package version or fails on a
   await writeFile(join(directory, 'package.json'), '{"type":"module","version":"broken"}');
   for (const file of ['releases.js', 'release-versions.js', 'api.js', 'redaction.js', 'timestamp.js', 'task/evidence.js']) await copyFile(new URL(`../lib/${file}`, import.meta.url), join(directory, 'lib', file));
   const imported = await import(pathToFileURL(join(directory, 'lib/releases.js')).href);
+  const importedApi = await import(pathToFileURL(join(directory, 'lib/api.js')).href);
   await writeFile(join(directory, 'package.json'), '{"type":"module","version":"1.0.0"}');
   assert.equal((await imported.queryReleases({ check: false })).currentVersion, '1.0.0');
+  assert.equal(importedApi.readManifestVersion(), '1.0.0');
   await writeFile(join(directory, 'package.json'), 'not json');
   assert.equal((await imported.queryReleases({ check: false })).error, 'version_unavailable');
+  assert.equal(importedApi.readManifestVersion(), null);
 });
 
 test('[G0] release checks send RFC 9110 User-Agent on npm dist-tags, metadata, tarball HEAD, and GitHub Releases', async () => {
