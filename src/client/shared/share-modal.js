@@ -3,7 +3,7 @@ import { useDrawerFocus } from './drawer.js';
 import { getPreference, msg, usePluginLanguage } from './preferences.js';
 import { h } from './react.js';
 import { useRequestScope } from './request-scope.js';
-import { copyCanvasAsPng, downloadCanvasAsPng, resolveShareTheme } from './share-image.js';
+import { canvasToPngBlob, copyCanvasAsPng, downloadCanvasAsPng, resolveShareTheme } from './share-image.js';
 
 export const shareModalCss = `
   .pg-share-backdrop {
@@ -75,7 +75,7 @@ export const shareModalCss = `
     border-top:1px solid var(--pg-line); background:var(--pg-panel);
   }
   .pg-share-modal-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
-  .pg-share-modal-actions .pg-button { min-height:34px; font-size:12.5px; }
+  .pg-share-modal-actions .pg-button { min-height:34px; font-size:12.5px; transition:border-color 140ms ease,color 140ms ease,background-color 140ms ease; }
   .pg-share-modal-actions .pg-submit-copy { display:inline-grid; place-items:center; }
   .pg-share-modal-actions .pg-submit-copy > span,.pg-share-modal-actions .pg-submit-copy::after { grid-area:1 / 1; }
   .pg-share-modal-actions .pg-submit-copy::after { content:attr(data-copy-label); visibility:hidden; }
@@ -100,6 +100,7 @@ export function ShareCardModal({
   const [copyResult, setCopyResult] = React.useState({});
   const [shareResult, setShareResult] = React.useState({});
   const exportTimer = React.useRef();
+  const preencodedRef = React.useRef({ canvas: null, blob: null });
   const scope = useRequestScope([renderKey, filename, summaryText, theme, language]);
   const focus = useDrawerFocus();
 
@@ -136,6 +137,20 @@ export function ShareCardModal({
     }
   }, [renderCanvas, renderKey, theme, language]);
 
+  // Pre-encode the rendered canvas to a PNG Blob in the background so clicking Copy/Download feels instant.
+  React.useEffect(() => {
+    const canvas = rendered.canvas;
+    preencodedRef.current = { canvas, blob: null };
+    if (!canvas || typeof canvas.toBlob !== 'function') return undefined;
+    let active = true;
+    canvasToPngBlob(canvas).then((blob) => {
+      if (active && blob && preencodedRef.current.canvas === canvas) {
+        preencodedRef.current = { canvas, blob };
+      }
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [rendered.canvas]);
+
   const copied = copyResult.scope === scope && copyResult.copied === true;
   const manualSummary = copyResult.scope === scope ? copyResult.value : '';
   const currentShare = shareResult.scope === scope ? shareResult : {};
@@ -164,7 +179,8 @@ export function ShareCardModal({
     if (!read) return;
     clearTimeout(exportTimer.current);
     setCopyResult({});
-    setShareResult({ scope, busy: mode });
+    const targetKind = mode === 'copy' ? 'copied' : 'downloaded';
+    setShareResult((prev) => (prev.scope === scope && prev.kind === targetKind ? prev : {}));
     const scheduleClear = (ms) => {
       exportTimer.current = setTimeout(() => { if (scope.isCurrent()) setShareResult({}); }, ms);
     };
@@ -174,12 +190,13 @@ export function ShareCardModal({
         canvas = renderCanvas({ theme })?.canvas;
       }
       if (!canvas) throw new Error('Share canvas unavailable');
+      const preencodedBlob = preencodedRef.current.canvas === canvas ? preencodedRef.current.blob : null;
       if (mode === 'copy') {
-        const outcome = await copyCanvasAsPng(canvas);
+        const outcome = await copyCanvasAsPng(canvas, { preencodedBlob });
         if (!read.isCurrent()) return;
         if (outcome.ok) {
           setShareResult({ scope, kind: 'copied', tone: 'success', message: msg('已复制分享图', 'Share image copied') });
-          scheduleClear(3000);
+          scheduleClear(2500);
         } else if (outcome.reason === 'clipboard_unsupported') {
           setShareResult({ scope, kind: 'fallback', tone: 'warning', message: msg('剪贴板不支持图片，请点下载 PNG', 'Clipboard does not support images. Click Download PNG.') });
           scheduleClear(4500);
@@ -194,11 +211,11 @@ export function ShareCardModal({
           scheduleClear(4500);
         }
       } else {
-        const outcome = await downloadCanvasAsPng(canvas, filename);
+        const outcome = await downloadCanvasAsPng(canvas, filename, { preencodedBlob });
         if (!read.isCurrent()) return;
         if (outcome.ok) {
           setShareResult({ scope, kind: 'downloaded', tone: 'success', message: msg('已保存 PNG', 'PNG saved') });
-          scheduleClear(3000);
+          scheduleClear(2500);
         } else if (outcome.reason === 'encode_failed') {
           setShareResult({ scope, kind: 'error', tone: 'error', message: msg('分享图编码失败，请稍后重试。', 'Could not encode the share image. Please try again.') });
           scheduleClear(4500);
@@ -296,27 +313,17 @@ export function ShareCardModal({
       h('button', {
         type: 'button',
         className: 'pg-button pg-submit-copy',
-        disabled: Boolean(currentShare.busy),
         'data-copy-label': msg('复制分享图', 'Copy image'),
         'data-copied': currentShare.kind === 'copied' ? 'true' : undefined,
         onClick: () => runImageExport('copy'),
-      }, h('span', null, currentShare.kind === 'copied'
-        ? msg('✓ 已复制', '✓ Copied')
-        : currentShare.busy === 'copy'
-          ? msg('复制中…', 'Copying…')
-          : msg('复制分享图', 'Copy image'))),
+      }, h('span', null, currentShare.kind === 'copied' ? msg('✓ 已复制', '✓ Copied') : msg('复制分享图', 'Copy image'))),
       h('button', {
         type: 'button',
         className: 'pg-button pg-submit-copy',
-        disabled: Boolean(currentShare.busy),
         'data-copy-label': msg('下载 PNG', 'Download PNG'),
         'data-copied': currentShare.kind === 'downloaded' ? 'true' : undefined,
         onClick: () => runImageExport('download'),
-      }, h('span', null, currentShare.kind === 'downloaded'
-        ? msg('✓ 已下载', '✓ Downloaded')
-        : currentShare.busy === 'download'
-          ? msg('下载中…', 'Saving…')
-          : msg('下载 PNG', 'Download PNG'))),
+      }, h('span', null, currentShare.kind === 'downloaded' ? msg('✓ 已下载', '✓ Downloaded') : msg('下载 PNG', 'Download PNG'))),
       h('button', {
         type: 'button',
         className: 'pg-button pg-submit-copy',
