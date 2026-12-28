@@ -1719,3 +1719,105 @@ test('[G0] buildUserAgent formats RFC 9110 plugin User-Agent and createPlaygroun
   await fallbackClient.listChallenges();
   assert.equal(fallbackUa, 'dsh-playground/unknown (+https://github.com/tjyyy3/dsh-playground)');
 });
+
+test('[B09] normalizeAttempt preserves milestone achieved flag and status while omitting absent fields', () => {
+  const normalized = normalizeAttempt({
+    id: 88,
+    scoringDetails: {
+      milestones: [
+        { id: 'M1', level: 'L1', weight_pct: 40, achieved: true, reason: 'Passed tier 1' },
+        { id: 'M2', level: 'L2', weightPct: 60, achieved: false, status: 'missed', reason: 'Out of tolerance' },
+        { id: 'M3', level: 'L3', passed: true },
+      ],
+    },
+  }, { includeScoringDetails: true });
+  assert.deepEqual(normalized.scoringDetails.milestones, [
+    { id: 'M1', level: 'L1', weightPct: 40, reason: 'Passed tier 1', achieved: true },
+    { id: 'M2', level: 'L2', weightPct: 60, reason: 'Out of tolerance', achieved: false, status: 'missed' },
+    { id: 'M3', level: 'L3', achieved: true },
+  ]);
+});
+
+test('[A9] getCompetitionSchedules cancels chunked bundle stream on sole-caller abort and protects shared-flight callers', async () => {
+  const html = '<!doctype html><script type="module" src="/assets/index-stream.js"></script>';
+  const bundleBody = `
+    const slots = Object.freeze([{key: "a", challengeId: "weekly-stream-1"}]);
+    const bohr = Object.freeze([{slug: "1", labelZh: "第一期", startAt: "2026-10-21T16:00:00+08:00", endAt: "2026-12-31T16:00:00+08:00", layout: "challenges", slots}]
+      .map(p => Object.freeze({ ...p, challengeIds: Object.freeze(p.slots.map(s => s.challengeId).filter(Boolean)) })));
+    const sfP = [{key: "p1", name: {zh: "第一期"}, openAt: "2026-10-21", endAt: "2026-12-31"}];
+    const sfQ = [{code: "Q1", period: "p1", direction: "optics", challengeId: "sf-1"}];
+    const pkuT = [{key: "science", name: {zh: "科学挑战", en: "Science"}, desc: {zh: "科学", en: "Science"}}];
+    const pkuU = [{id: "science-1", track: "science", name: {zh: "第一期", en: "Round 1"}, startAt: "2026-10-21T16:00:00+08:00", endAt: "2026-12-31T16:00:00+08:00", challenges: [{id: "pku-1"}]}];
+  `;
+
+  // 1. Sole caller aborting mid-stream cancels both fetch signal and response body stream.
+  let bundleSignal;
+  let streamCancelled = false;
+  const streamStarted = Promise.withResolvers();
+  const singleClient = createPlaygroundClient({
+    baseUrl: 'https://example.test',
+    fetchImpl: async (url, init) => {
+      if (!String(url).endsWith('.js')) {
+        return new Response(html, { status: 200, headers: { 'content-type': 'text/html' } });
+      }
+      bundleSignal = init?.signal;
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(bundleBody.slice(0, 64)));
+          streamStarted.resolve();
+        },
+        cancel() {
+          streamCancelled = true;
+        },
+      }), { status: 200, headers: { 'content-type': 'application/javascript' } });
+    },
+  });
+  const soleAbort = new AbortController();
+  const soleRead = singleClient.getCompetitionSchedules({ revalidate: true, signal: soleAbort.signal });
+  await streamStarted.promise;
+  assert.equal(bundleSignal.aborted, false);
+  soleAbort.abort(Object.assign(new Error('sole-cancelled'), { name: 'AbortError' }));
+  await assert.rejects(soleRead, /sole-cancelled/);
+  assert.equal(bundleSignal.aborted, true);
+  assert.equal(streamCancelled, true);
+
+  // 2. Shared flight: aborting 1 of 2 callers keeps the bundle stream alive for caller 2.
+  let sharedSignal;
+  let sharedCancelled = false;
+  let sharedController;
+  const sharedStarted = Promise.withResolvers();
+  const sharedClient = createPlaygroundClient({
+    baseUrl: 'https://example.test',
+    fetchImpl: async (url, init) => {
+      if (!String(url).endsWith('.js')) {
+        return new Response(html, { status: 200, headers: { 'content-type': 'text/html' } });
+      }
+      sharedSignal = init?.signal;
+      return new Response(new ReadableStream({
+        start(controller) {
+          sharedController = controller;
+          controller.enqueue(new TextEncoder().encode(bundleBody.slice(0, 64)));
+          sharedStarted.resolve();
+        },
+        cancel() {
+          sharedCancelled = true;
+        },
+      }), { status: 200, headers: { 'content-type': 'application/javascript' } });
+    },
+  });
+  const abortA = new AbortController();
+  const abortB = new AbortController();
+  const readA = sharedClient.getCompetitionSchedules({ revalidate: true, signal: abortA.signal });
+  const readB = sharedClient.getCompetitionSchedules({ revalidate: true, signal: abortB.signal });
+  await sharedStarted.promise;
+
+  abortA.abort(Object.assign(new Error('caller-a-cancelled'), { name: 'AbortError' }));
+  await assert.rejects(readA, /caller-a-cancelled/);
+  assert.equal(sharedSignal.aborted, false, 'shared fetch must stay active while caller B is waiting');
+  assert.equal(sharedCancelled, false);
+
+  sharedController.enqueue(new TextEncoder().encode(bundleBody.slice(64)));
+  sharedController.close();
+  const resB = await readB;
+  assert.deepEqual(resB['bohr-product'].periods[0].challengeIds, ['weekly-stream-1']);
+});

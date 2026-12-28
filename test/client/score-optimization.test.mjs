@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { normalizeAttempt } from '../../lib/api.js';
 import {
   buildOptimizationPayload,
   buildOptimizationPrompt,
   extractScoreDiagnosis,
   isScorecardRedacted,
 } from '../../lib/score-optimization.js';
+import { scoreDimensions } from '../../lib/task/evidence.js';
 import {
   clientFixture,
   controllerHandoffHarness,
@@ -925,4 +927,201 @@ test('[score-optimization] Scorecard keeps non-completed historical validation r
       }
     });
   }
+});
+
+test('[B08] scoreDimensions and extractScoreDiagnosis preserve object dimensions in mixed-format scorecards', async (t) => {
+  const mixedAttempt = {
+    id: 301,
+    challengeId: 'mixed-card-1',
+    challengeTitle: 'Mixed Scorecard Bench',
+    score: 43.9,
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 43.9, scoreMax: 100 },
+    scorecard: JSON.stringify({
+      dimensions: {
+        format: 0.9,
+        accuracy: { score: 15, max: 40 },
+        completeness: { value: 20, maxScore: 40 },
+        style: { score: 8, max: 8 },
+        metadata: { note: 'ignored' },
+      },
+    }),
+  };
+
+  // scoreDimensions extracts both numeric and {score, max} entries and preserves max metadata.
+  assert.deepEqual(scoreDimensions(mixedAttempt), [
+    ['format', 0.9],
+    ['accuracy', 15, 40],
+    ['completeness', 20, 40],
+    ['style', 8, 8],
+  ]);
+
+  // Array-shaped dimensions and redacted scorecards are handled cleanly.
+  assert.deepEqual(
+    scoreDimensions({
+      scorecard: JSON.stringify({
+        dimensions: [
+          { label: 'reasoning', score: 12, max: 30 },
+          ['format', 0.95],
+        ],
+      }),
+    }),
+    [['reasoning', 12, 30], ['format', 0.95]],
+  );
+  assert.deepEqual(
+    scoreDimensions({ scorecard: JSON.stringify({ redacted: true, dimensions: { accuracy: { score: 5, max: 40 } } }) }),
+    [],
+  );
+
+  // Passing scoreDimensions(mixedAttempt) into extractScoreDiagnosis surfaces the high-weight object losses first.
+  const diag = extractScoreDiagnosis({
+    attempt: mixedAttempt,
+    score: 43.9,
+    scoreMax: 100,
+    dimensions: scoreDimensions(mixedAttempt),
+    formatDimensionLabel: (label) => label,
+    language: 'en',
+  });
+  assert.deepEqual(
+    diag.weakDimensions.map(({ label, score, max, loss }) => [label, score, max, loss]),
+    [
+      ['accuracy', 15, 40, 25],
+      ['completeness', 20, 40, 20],
+      ['format', 0.9, undefined, undefined],
+    ],
+  );
+
+  // Even if a caller passes only legacy numeric 2-tuples alongside attempt.scorecard, extractScoreDiagnosis supplements object dimensions.
+  const supplemented = extractScoreDiagnosis({
+    attempt: mixedAttempt,
+    score: 43.9,
+    scoreMax: 100,
+    dimensions: [['format', 0.9]],
+    formatDimensionLabel: (label) => label,
+    language: 'en',
+  });
+  assert.deepEqual(
+    supplemented.weakDimensions.map(({ label, score, max, loss }) => [label, score, max, loss]),
+    [
+      ['accuracy', 15, 40, 25],
+      ['completeness', 20, 40, 20],
+      ['format', 0.9, undefined, undefined],
+    ],
+  );
+
+  // End-to-end Scorecard UI renders and dispatches the high-weight object dimensions from a mixed scorecard.
+  const dispatches = [];
+  const f = await submitFixture(t, {
+    query: async (input) => {
+      if (input.action === 'challenge_leaderboard') {
+        return { ok: true, challengeId: mixedAttempt.challengeId, baseUrl: 'https://example.test', sampleCount: 4, topScore: 88 };
+      }
+      if (input.action === 'attempt') return { ...mixedAttempt, baseUrl: 'https://example.test' };
+      return { ok: true, items: [{ ...mixedAttempt, baseUrl: 'https://example.test' }] };
+    },
+  });
+  const scoreEl = f.component(f.renderElement(f.openScores(), {
+    history: { items: [{ ...mixedAttempt, baseUrl: 'https://example.test' }] },
+    handoff: {
+      direct: { workspaceId: 'ws-1', workspaceName: 'Lab WS', sessionId: 'ctrl-1', controllerCount: 1 },
+      start: (payload, options) => dispatches.push({ payload, options }),
+    },
+  }), 'Scorecard');
+  const scoreView = renderWithEffects(f, scoreEl);
+  t.after(() => scoreView.unmount());
+  scoreView.update();
+  await settle();
+  const optTree = f.renderElement(f.component(scoreView.update(), 'ScoreOptimizationCard'));
+  assert.match(text(optTree), /准确率 15\/40 \(-25\)/);
+  assert.match(text(optTree), /completeness 20\/40 \(-20\)/);
+  f.btn(optTree, '一键派发主控提分').props.onClick();
+  assert.equal(dispatches.length, 1);
+  assert.deepEqual(
+    dispatches[0].payload.optimization.weakDimensions.slice(0, 2),
+    [
+      { label: '准确率', score: 15, max: 40 },
+      { label: 'completeness', score: 20, max: 40 },
+    ],
+  );
+});
+
+test('[B09] normalized milestones preserve achieved flag and exclude already-achieved targets from optimization', () => {
+  const normalized = normalizeAttempt({
+    id: 401,
+    challengeId: 'milestone-bench',
+    status: 'scored',
+    score: 55,
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 55, scoreMax: 100 },
+    scoringDetails: {
+      milestones: [
+        { id: 'M1', level: 'L1', weight_pct: 30, achieved: true, reason: 'Baseline parser verified' },
+        { id: 'M2', level: 'partial', weight_pct: 25, achieved: true, reason: 'Organizer granted credit' },
+        { id: 'M3', level: 'L2', weight_pct: 35, achieved: false, reason: 'Converges slowly on stiff cases' },
+        { id: 'M4', level: 'pass', weight_pct: 10, achieved: false, reason: 'Explicitly marked unachieved' },
+      ],
+    },
+  }, { includeScoringDetails: true });
+
+  assert.equal(normalized.scoringDetails.milestones[0].achieved, true);
+  assert.equal(normalized.scoringDetails.milestones[1].achieved, true);
+  assert.equal(normalized.scoringDetails.milestones[2].achieved, false);
+  assert.equal(normalized.scoringDetails.milestones[3].achieved, false);
+
+  const diag = extractScoreDiagnosis({ attempt: normalized, language: 'en' });
+  assert.deepEqual(diag.unachievedMilestones, [
+    'M3 · L2 · 35% · Converges slowly on stiff cases',
+    'M4 · pass · 10% · Explicitly marked unachieved',
+  ]);
+  const prompt = buildOptimizationPrompt(diag, { language: 'en' });
+  assert.doesNotMatch(prompt, /Baseline parser verified|Organizer granted credit/);
+  assert.match(prompt, /M3 · L2 · 35% · Converges slowly on stiff cases/);
+  assert.match(prompt, /M4 · pass · 10% · Explicitly marked unachieved/);
+
+  // Explicit achieved: false takes precedence even when passed: true or is_achieved: false is present.
+  const direct = extractScoreDiagnosis({
+    attemptId: 402,
+    challengeId: 'milestone-bench',
+    score: 40,
+    milestones: [
+      { id: 'M_IS_OK', level: 'L1', is_achieved: true, reason: 'Skip me' },
+      { id: 'M_EXPLICIT_FALSE', achieved: false, passed: true, reason: 'Keep me' },
+    ],
+    language: 'en',
+  });
+  assert.deepEqual(direct.unachievedMilestones, ['M_EXPLICIT_FALSE · Keep me']);
+});
+
+test('[B10] challenge_id longer than 120 chars is preserved intact while control chars and newlines are neutralized', () => {
+  const longChallengeId = 'hackathon-2026-scientific-computing-frontier-benchmark-phase-2-quantum-optics-waveguide-optimization-problem-variant-alpha-0123456789abcdef0123456789abcdef-extended-suffix-v4';
+  assert.ok(longChallengeId.length > 150, 'fixture challenge_id exceeds 120 chars');
+
+  const diag = extractScoreDiagnosis({
+    attemptId: 501,
+    challengeId: longChallengeId,
+    challengeTitle: 'Long ID Challenge',
+    score: 72,
+    sotaScore: 90,
+    language: 'en',
+  });
+  assert.equal(diag.challengeId, longChallengeId);
+  assert.equal(diag.challengeId.includes('…'), false);
+
+  for (const language of ['en', 'zh']) {
+    const prompt = buildOptimizationPrompt(diag, { language });
+    assert.ok(prompt.includes(`challenge_id: ${longChallengeId}`), `header keeps full challenge_id (${language})`);
+    assert.ok(prompt.includes(JSON.stringify({ challenge_id: longChallengeId, attempt_id: 501 })), `metadata keeps full challenge_id (${language})`);
+    assert.equal(prompt.includes(`${longChallengeId.slice(0, 119)}…`), false);
+  }
+
+  // Control characters, ANSI escape codes, newlines, and bidi overrides are stripped/neutralized without truncating length.
+  const dirtyLongId = `  ${longChallengeId.slice(0, 90)}\r\n\x00\x1b[31m\u202e${longChallengeId.slice(90)}  `;
+  const cleaned = extractScoreDiagnosis({
+    attemptId: 502,
+    challengeId: dirtyLongId,
+    score: 60,
+    language: 'en',
+  });
+  assert.doesNotMatch(cleaned.challengeId, /[\r\n\x00-\x1f\x7f-\x9f\u202e]/);
+  assert.ok(cleaned.challengeId.startsWith(longChallengeId.slice(0, 90)));
+  assert.ok(cleaned.challengeId.endsWith(longChallengeId.slice(90)));
+  assert.ok(cleaned.challengeId.length > 150);
 });

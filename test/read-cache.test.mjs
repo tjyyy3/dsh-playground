@@ -1204,3 +1204,181 @@ test('[B1] disk pruning and invalidation never delete unrelated JSON files in di
   const afterReplaceAll = new Set(await readdir(diskDir));
   assert.equal(afterReplaceAll.has(beforeReplace[0]), true, 'unfiltered invalidate must not unlink a cache path replaced by foreign JSON');
 });
+
+test('[A9] readCache aborts underlying fetcher on sole/all-caller abort while protecting shared-flight and SWR revalidations', async () => {
+  let clock = 1_000_000;
+  const cache = createReadCache({ diskDir: null, now: () => clock });
+  const desc = { namespace: 'a9', key: 'shared', baseUrl: 'https://play.example/api', visibility: 'public' };
+
+  // 1. Sole caller abort cancels the fetcher signal and clears inFlight for the next caller.
+  let soleSignal;
+  let fetchCalls = 0;
+  const soleGate = Promise.withResolvers();
+  const soleAbort = new AbortController();
+  const soleRead = cache.read(desc, async ({ signal }) => {
+    fetchCalls += 1;
+    soleSignal = signal;
+    return soleGate.promise;
+  }, { freshMs: 1000, staleMs: 5000, signal: soleAbort.signal });
+  assert.equal(fetchCalls, 1);
+  assert.equal(soleSignal.aborted, false);
+  soleAbort.abort(Object.assign(new Error('sole-aborted'), { name: 'AbortError' }));
+  await assert.rejects(soleRead, /sole-aborted/);
+  assert.equal(soleSignal.aborted, true, 'sole caller abort must abort underlying fetcher signal');
+  assert.equal(cache.stats().inFlight, 0, 'aborted flight is evicted from inFlight immediately');
+
+  // 2. Two callers share a flight: aborting caller 1 keeps fetcher alive; aborting caller 2 aborts fetcher.
+  let sharedSignal;
+  const sharedGate = Promise.withResolvers();
+  const ac1 = new AbortController();
+  const ac2 = new AbortController();
+  const p1 = cache.read(desc, async ({ signal }) => {
+    fetchCalls += 1;
+    sharedSignal = signal;
+    return sharedGate.promise;
+  }, { freshMs: 1000, staleMs: 5000, signal: ac1.signal });
+  const p2 = cache.read(desc, async () => assert.fail('must coalesce onto active flight'), { freshMs: 1000, staleMs: 5000, signal: ac2.signal });
+  assert.equal(fetchCalls, 2);
+
+  ac1.abort(Object.assign(new Error('abort-1'), { name: 'AbortError' }));
+  await assert.rejects(p1, /abort-1/);
+  assert.equal(sharedSignal.aborted, false, 'shared fetcher must stay alive while caller 2 is waiting');
+
+  ac2.abort(Object.assign(new Error('abort-2'), { name: 'AbortError' }));
+  await assert.rejects(p2, /abort-2/);
+  assert.equal(sharedSignal.aborted, true, 'shared fetcher must abort once every foreground caller aborts');
+  assert.equal(cache.stats().inFlight, 0);
+
+  // 3. Seed cache, move into SWR window, start background revalidation, coalesce a foreground refresh,
+  // and abort the foreground caller: background SWR revalidation must NOT be aborted.
+  const seeded = await cache.read(desc, async () => ({ v: 1 }), { freshMs: 1000, staleMs: 5000 });
+  assert.deepEqual(seeded.value, { v: 1 });
+  clock += 2000;
+  let swrSignal;
+  const swrGate = Promise.withResolvers();
+  const swrHit = await cache.read(desc, async ({ signal }) => {
+    swrSignal = signal;
+    return swrGate.promise;
+  }, { freshMs: 1000, staleMs: 5000 });
+  assert.equal(swrHit.stale, true);
+  assert.equal(swrHit.revalidating, true);
+
+  const fgAbort = new AbortController();
+  const fgRefresh = cache.read(desc, async () => assert.fail('must coalesce onto background SWR flight'), {
+    freshMs: 1000,
+    staleMs: 5000,
+    refresh: true,
+    signal: fgAbort.signal,
+  });
+  fgAbort.abort(Object.assign(new Error('fg-abort'), { name: 'AbortError' }));
+  await assert.rejects(fgRefresh, /fg-abort/);
+  assert.equal(swrSignal.aborted, false, 'background SWR flight must survive foreground waiter abort');
+  swrGate.resolve({ v: 2 });
+  await swrHit.revalidation;
+  assert.deepEqual(cache.peek(desc)?.value, { v: 2 });
+});
+
+test('[A9] cached catalog() and challenge() cancel underlying network fetches on sole/all-caller abort and stay safe on shared flights', async () => {
+  const readCache = createReadCache({ diskDir: null });
+  let listSignal;
+  let schedSignal;
+  let detailSignal;
+  let listGate;
+  let schedGate;
+  let detailGate;
+  let listCalls = 0;
+  let detailCalls = 0;
+
+  const client = {
+    baseUrl: 'https://play.example/api',
+    readCache,
+    currentToken: async () => '',
+    listCompetitions: async () => ({ items: [] }),
+    getChallengeFacets: async () => ({ total: 1, disciplines: { physics: 1 } }),
+    listChallenges: async (_params, { signal }) => {
+      listCalls += 1;
+      listSignal = signal;
+      return new Promise((resolve, reject) => {
+        const onAbort = () => reject(signal.reason);
+        signal.addEventListener('abort', onAbort, { once: true });
+        listGate.promise.then((value) => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(value);
+        }, reject);
+      });
+    },
+    getCompetitionSchedules: async ({ signal } = {}) => {
+      schedSignal = signal;
+      return new Promise((resolve, reject) => {
+        const onAbort = () => reject(signal.reason);
+        signal.addEventListener('abort', onAbort, { once: true });
+        schedGate.promise.then((value) => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(value);
+        }, reject);
+      });
+    },
+    getChallenge: async (id, { signal }) => {
+      detailCalls += 1;
+      detailSignal = signal;
+      return new Promise((resolve, reject) => {
+        const onAbort = () => reject(signal.reason);
+        signal.addEventListener('abort', onAbort, { once: true });
+        detailGate.promise.then((value) => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(value);
+        }, reject);
+      });
+    },
+  };
+  const { catalog, challenge } = createCatalog({ client, readCache });
+
+  // 1. Sole caller aborting cached catalog() cancels both listChallenges and getCompetitionSchedules signals.
+  listGate = Promise.withResolvers();
+  schedGate = Promise.withResolvers();
+  const catAbort = new AbortController();
+  const catPromise = catalog({ per_page: 20 }, { signal: catAbort.signal });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(listCalls, 1);
+  assert.equal(listSignal.aborted, false);
+  assert.equal(schedSignal.aborted, false);
+  catAbort.abort(Object.assign(new Error('cat-cancelled'), { name: 'AbortError' }));
+  await assert.rejects(catPromise, /cat-cancelled/);
+  assert.equal(listSignal.aborted, true, 'cached catalog listChallenges fetch must abort on sole-caller cancel');
+  assert.equal(schedSignal.aborted, true, 'cached catalog getCompetitionSchedules fetch must abort on sole-caller cancel');
+
+  // 2. Shared cached challenge() flight: aborting 1 of 2 callers keeps getChallenge alive for caller 2.
+  detailGate = Promise.withResolvers();
+  const chAbortA = new AbortController();
+  const chAbortB = new AbortController();
+  const chA = challenge('c-shared', { signal: chAbortA.signal });
+  const chB = challenge('c-shared', { signal: chAbortB.signal });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(detailCalls, 1);
+
+  chAbortA.abort(Object.assign(new Error('ch-a-cancelled'), { name: 'AbortError' }));
+  await assert.rejects(chA, /ch-a-cancelled/);
+  assert.equal(detailSignal.aborted, false, 'shared challenge fetch must stay active for caller B');
+
+  detailGate.resolve({ id: 'c-shared', title: 'Shared Challenge', content: 'Body', contentGated: false });
+  const resB = await chB;
+  assert.equal(resB.ok, true);
+  assert.equal(resB.id, 'c-shared');
+
+  // 3. Shared cached challenge() flight where BOTH callers abort cancels getChallenge at the network layer.
+  detailGate = Promise.withResolvers();
+  const chAbortC = new AbortController();
+  const chAbortD = new AbortController();
+  const chC = challenge('c-both-abort', { signal: chAbortC.signal });
+  const chD = challenge('c-both-abort', { signal: chAbortD.signal });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(detailCalls, 2);
+
+  chAbortC.abort(Object.assign(new Error('ch-c-cancelled'), { name: 'AbortError' }));
+  await assert.rejects(chC, /ch-c-cancelled/);
+  assert.equal(detailSignal.aborted, false);
+
+  chAbortD.abort(Object.assign(new Error('ch-d-cancelled'), { name: 'AbortError' }));
+  await assert.rejects(chD, /ch-d-cancelled/);
+  assert.equal(detailSignal.aborted, true, 'shared challenge fetch must abort once all callers abort');
+});
