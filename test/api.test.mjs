@@ -1821,3 +1821,33 @@ test('[A9] getCompetitionSchedules cancels chunked bundle stream on sole-caller 
   const resB = await readB;
   assert.deepEqual(resB['bohr-product'].periods[0].challengeIds, ['weekly-stream-1']);
 });
+
+test('[A9] ordinary API request cancels independent chunked ReadableStream immediately on caller abort and timeout', async () => {
+  for (const mode of ['cancelled', 'timeout']) {
+    let streamCancelled = false;
+    const chunkSent = Promise.withResolvers();
+    const client = createPlaygroundClient({
+      baseUrl: 'https://example.test/api',
+      timeoutMs: mode === 'timeout' ? 30 : 10_000,
+      // Intentionally ignore init.signal when creating the ReadableStream to simulate an independent stream.
+      fetchImpl: async () => new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"items":['));
+          chunkSent.resolve();
+        },
+        cancel() {
+          streamCancelled = true;
+        },
+      }), { status: 200, headers: { 'content-type': 'application/json' } }),
+    });
+
+    const caller = new AbortController();
+    const pending = client.listChallenges({}, { signal: caller.signal });
+    await chunkSent.promise;
+    if (mode === 'cancelled') {
+      caller.abort(Object.assign(new Error('caller-stopped'), { name: 'AbortError' }));
+    }
+    await assert.rejects(pending, (error) => error instanceof PlaygroundApiError && error.code === mode);
+    assert.equal(streamCancelled, true, `independent stream must be cancelled on ${mode}`);
+  }
+});

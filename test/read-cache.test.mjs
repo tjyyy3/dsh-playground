@@ -1382,3 +1382,43 @@ test('[A9] cached catalog() and challenge() cancel underlying network fetches on
   await assert.rejects(chD, /ch-d-cancelled/);
   assert.equal(detailSignal.aborted, true, 'shared challenge fetch must abort once all callers abort');
 });
+
+test('[A9] late-resolving aborted readCache flight never overwrites fresher memory or disk cache entries', async (t) => {
+  const diskDir = await tempCacheDir(t, 'playground-late-abort-');
+  const cache = createReadCache({ diskDir });
+  const desc = { namespace: 'a9', key: 'late-overwrite', baseUrl: 'https://play.example/api', visibility: 'public' };
+
+  const staleGate = Promise.withResolvers();
+  const fetcherStarted = Promise.withResolvers();
+  let abortedSignal;
+  const ac1 = new AbortController();
+  // First fetcher intentionally ignores signal and resolves late after cancellation.
+  const firstRead = cache.read(desc, async ({ signal }) => {
+    abortedSignal = signal;
+    fetcherStarted.resolve();
+    return staleGate.promise;
+  }, { freshMs: 60_000, signal: ac1.signal });
+
+  await fetcherStarted.promise;
+  ac1.abort(Object.assign(new Error('cancelled-first'), { name: 'AbortError' }));
+  await assert.rejects(firstRead, /cancelled-first/);
+  assert.equal(abortedSignal.aborted, true);
+
+  // Second caller performs a fresh read and populates both memory and disk.
+  const freshRead = await cache.read(desc, async () => ({ version: 'fresh-v2' }), { freshMs: 60_000 });
+  assert.deepEqual(freshRead.value, { version: 'fresh-v2' });
+  await cache.flush();
+
+  // Now the earlier aborted fetcher resolves late with stale data; it must be dropped.
+  const droppedBefore = cache.stats().staleInFlightDropped;
+  staleGate.resolve({ version: 'stale-aborted-v1' });
+  await new Promise((r) => setImmediate(r));
+  await cache.flush();
+
+  assert.equal(cache.stats().staleInFlightDropped, droppedBefore + 1);
+  assert.deepEqual(cache.peek(desc)?.value, { version: 'fresh-v2' });
+
+  // A cold cache reading from disk must also see fresh-v2, never stale-aborted-v1.
+  const coldReader = createReadCache({ diskDir });
+  assert.deepEqual((await coldReader.peekAsync(desc))?.value, { version: 'fresh-v2' });
+});
