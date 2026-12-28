@@ -1395,12 +1395,15 @@ test('[S1] paginated all-challenge my_attempts excludes superseded anomalies on 
   assert.equal(first.nextCursor, '4');
   // #2 is superseded by #4 across pages; #3 (followed only by failed #5) and #1 remain active -> attention: 2
   assert.deepEqual(first.scoringTotals, { final: 1, attention: 2 });
+  // attentionSummary covers unloaded items (#3, #2, #1): #2 is retained in anomalies so a refresh of loaded #4 can still reconcile accurately
   assert.deepEqual(first.attentionSummary, {
-    superseding: [{ id: 4, challengeId: 'alpha', baseUrl: 'https://example.test/api', createdAt: '2026-11-27T04:00:00Z' }],
-    active: [
+    superseding: [],
+    anomalies: [
       { id: 3, challengeId: 'beta', baseUrl: 'https://example.test/api', createdAt: '2026-11-27T03:00:00Z' },
+      { id: 2, challengeId: 'alpha', baseUrl: 'https://example.test/api', createdAt: '2026-11-27T02:00:00Z' },
       { id: 1, challengeId: 'gamma', baseUrl: 'https://example.test/api', createdAt: '2026-11-27T01:00:00Z' },
     ],
+    transientLateZero: [],
   });
 });
 
@@ -1429,10 +1432,50 @@ test('[S1] paginated my_attempts exports undated higher-ID superseding peer on u
   assert.deepEqual(first.scoringTotals, { final: 2, attention: 0 });
   assert.deepEqual(first.attentionSummary, {
     superseding: [
-      { id: 3, challengeId: 'beta', baseUrl: 'https://example.test/api', createdAt: '2026-11-27T03:00:00Z' },
       { id: 9, challengeId: 'alpha', baseUrl: 'https://example.test/api' },
     ],
-    active: [],
+    anomalies: [],
+    transientLateZero: [],
+  });
+});
+
+test('[S1][R2] paginated my_attempts exports unloaded anomalies superseded only by loaded evaluating rows and unloaded transient late-zero peers', async (t) => {
+  const now = Date.parse('2026-12-28T10:05:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  let service, query;
+  const ctx = {
+    provide: (_, value) => { service = value; },
+    typert: { register: ({ invocations }) => { query = invocations.find((item) => item.method === 'query').parameters[0].codec.create(); } },
+  };
+  const signal = new AbortController().signal;
+  const client = {
+    baseUrl: 'https://example.test/api',
+    getCurrentUser: async () => ({ authenticated: true, user: { id: 'member' } }),
+    getUserSubmissions: async () => [
+      // Page 1 (limit 2): #12 evaluating on alpha (supersedes unloaded #10), #11 scored on gamma
+      { authorId: 'member', attemptId: 12, challengeId: 'alpha', time: '2026-12-28T10:04:00Z', status: 'evaluating', scoringState: { state: 'evaluating', scoreIsFinal: false } },
+      { authorId: 'member', attemptId: 11, challengeId: 'gamma', time: '2026-12-28T10:03:00Z', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 80 } },
+      // Page 2 (unloaded): #10 missing on alpha (superseded only by loaded #12!), #9 transient late_scored 0 on beta (5m old), #8 missing on beta (15m old)
+      { authorId: 'member', attemptId: 10, challengeId: 'alpha', time: '2026-12-28T10:01:00Z', status: 'failed', execStatus: 'failed', execLog: '[Not evaluated - bundle missing]' },
+      { authorId: 'member', attemptId: 9, challengeId: 'beta', time: '2026-12-28T10:00:00Z', status: 'late_scored', scoringState: { state: 'late_scored', scoreIsFinal: true, displayScore: 0 } },
+      { authorId: 'member', attemptId: 8, challengeId: 'beta', time: '2026-12-28T09:50:00Z', status: 'failed', execStatus: 'failed', execLog: '[Not evaluated - bundle missing]' },
+    ],
+  };
+  registerWorkbenchQueries(ctx, createWorkflow({ ctx, client }));
+  const first = await service.query(query.parse({ action: 'my_attempts', allChallenges: true, limit: 2 }), signal);
+  assert.deepEqual(first.items.map(({ id }) => id), [12, 11]);
+  assert.equal(first.nextCursor, '11');
+  // #10 is currently superseded by loaded #12 evaluating; #8 is active while #9 is transient -> attention: 1
+  assert.deepEqual(first.scoringTotals, { final: 1, attention: 1 });
+  assert.deepEqual(first.attentionSummary, {
+    superseding: [],
+    anomalies: [
+      { id: 10, challengeId: 'alpha', baseUrl: 'https://example.test/api', createdAt: '2026-12-28T10:01:00Z' },
+      { id: 8, challengeId: 'beta', baseUrl: 'https://example.test/api', createdAt: '2026-12-28T09:50:00Z' },
+    ],
+    transientLateZero: [
+      { id: 9, challengeId: 'beta', baseUrl: 'https://example.test/api', createdAt: '2026-12-28T10:00:00Z', graceExpiresAt: Date.parse('2026-12-28T10:00:00Z') + 10 * 60 * 1000 + 1 },
+    ],
   });
 });
 
