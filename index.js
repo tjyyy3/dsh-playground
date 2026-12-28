@@ -103,11 +103,18 @@ export function apply(ctx, config) {
           signal?.throwIfAborted();
           const token = await resolveToken();
           if (!token) return;
-          const auth = await client.getCurrentUser({ token, signal });
+          let auth;
+          let failure;
+          try {
+            auth = await client.getCurrentUser({ token, signal });
+          } catch (error) {
+            failure = error;
+          }
           signal?.throwIfAborted();
           const latestToken = await resolveToken();
           if (!latestToken) return;
           if (latestToken === token) {
+            if (failure) throw failure;
             return auth.authenticated ? { ...auth.user, token } : undefined;
           }
         }

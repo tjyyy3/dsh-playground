@@ -1134,8 +1134,11 @@ test('[A20/B18+B19] uploadStatus distinguishes transient identity verification f
   });
 
   await f.invoke('prepare');
-  const confirmed = await f.confirm(await f.plan());
+  const initialPlan = await f.plan();
+  assert.deepEqual(initialPlan.account, { accountId: '17' });
+  const confirmed = await f.confirm(initialPlan);
   assert.equal(confirmed.status, 'received');
+  assert.deepEqual(confirmed.account, { accountId: '17' });
 
   // Normal authenticated read returns operations plus verified account scope.
   const healthy = await f.invoke('uploadStatus');
@@ -1274,15 +1277,83 @@ test('[A20/B19] Host apply() identifyUploadAccount classifies transient /auth/me
   );
   assert.deepEqual(await status(), { operations: [], error: 'account_verification_failed' });
 
-  // 5. Token cleared mid-/auth/me -> account_required.
+  // 5. Token cleared mid-/auth/me -> account_required (both on success and when /auth/me throws transiently!).
   token = 'tok-a';
   tokenChanges.push('');
   authQueue.push(() => Response.json({ id: 17, name: 'Author A' }));
   assert.deepEqual(await status(), { operations: [], error: 'account_required' });
+
+  token = 'tok-a';
+  tokenChanges.push('');
+  authQueue.push(() => new Response('upstream unavailable', { status: 503 }));
+  assert.deepEqual(await status(), { operations: [], error: 'account_required' });
+
+  token = 'tok-a';
+  tokenChanges.push('');
+  authQueue.push(() => Promise.reject(new TypeError('fetch failed')));
+  assert.deepEqual(await status(), { operations: [], error: 'account_required' });
+
+  // 5b. Token swapped to tok-b while tok-a's /auth/me fails transiently -> retries once and resolves Account B.
+  token = 'tok-a';
+  tokenChanges.push('tok-b');
+  authQueue.push(
+    () => new Response('upstream unavailable', { status: 503 }),
+    () => Response.json({ id: 22, name: 'Author B' }),
+  );
+  const recoveredSwap = await status();
+  assert.deepEqual(recoveredSwap.account, { accountId: '22' });
+  assert.equal(recoveredSwap.error, undefined);
 
   // 6. No token at all -> account_required without calling fetch.
   const callsBefore = fetchCalls.length;
   token = '';
   assert.deepEqual(await status(), { operations: [], error: 'account_required' });
   assert.equal(fetchCalls.length, callsBefore);
+});
+
+test('[A20/P2-5] uploadStatus scopes records to draftId, excludes workspace-only legacy entries for drafts, and keeps explicit dedup associations', async (t) => {
+  const { uploadJournal } = await import('../lib/authoring-upload-journal.js');
+  const f = await uploadFixture(t);
+  const inputA = { workspaceId: 'workspace', draftId: 'draft-a', taskDir: f.taskDir };
+  const inputB = { workspaceId: 'workspace', draftId: 'draft-b', taskDir: f.taskDir };
+  const inputC = { workspaceId: 'workspace', draftId: 'draft-c', taskDir: f.taskDir };
+
+  await f.service.prepare(inputA);
+  const planA = await f.service.plan({ ...inputA, visibility: 'private' });
+  const receivedA = await f.service.confirm({ ...inputA, confirmationId: planA.confirmationId });
+  assert.equal(receivedA.status, 'received');
+
+  // Write a pre-existing workspace-only record with no draftId into the same workspace.
+  const journal = uploadJournal(await realpath(f.dataDir));
+  const legacyId = digest('workspace-only-legacy-op');
+  journal.write({
+    version: 2, id: legacyId, attempt: 1, status: 'rejected', httpStatus: 403,
+    site: 'https://site.invalid/api', workspaceId: 'workspace',
+    accountId: '17', accountName: 'Fixture author', endpoint: 'https://worker.invalid/api/task-packages',
+    visibility: 'private', sha256: '9'.repeat(64), sizeBytes: 120, idempotencyKey: 'task-package:legacy-workspace-only',
+    startedAt: '2026-11-28T00:00:00Z',
+  });
+
+  // Draft A sees only its own upload (not the workspace-only legacy record).
+  const statusA = await f.service.uploadStatus({ workspaceId: 'workspace', draftId: 'draft-a' });
+  assert.deepEqual(statusA.operations.map((item) => item.id), [receivedA.id]);
+
+  // Unrelated Draft B sees neither Draft A's upload nor the workspace-only legacy record.
+  const statusB = await f.service.uploadStatus({ workspaceId: 'workspace', draftId: 'draft-b' });
+  assert.deepEqual(statusB.operations, []);
+
+  // Workspace-level status without a draftId still sees all records in the workspace.
+  const statusWorkspace = await f.service.uploadStatus({ workspaceId: 'workspace' });
+  assert.deepEqual(statusWorkspace.operations.map((item) => item.id), [receivedA.id, legacyId]);
+
+  // When Draft B explicitly plans the identical sealed package and associates with Draft A's receipt,
+  // Draft B now sees it, while unrelated Draft C still sees nothing.
+  await f.service.prepare(inputB);
+  const dedupB = await f.service.plan({ ...inputB, visibility: 'private' });
+  assert.equal(dedupB.status, 'received');
+  assert.equal(dedupB.id, receivedA.id);
+  const statusBAfter = await f.service.uploadStatus({ workspaceId: 'workspace', draftId: 'draft-b' });
+  assert.deepEqual(statusBAfter.operations.map((item) => item.id), [receivedA.id]);
+  const statusC = await f.service.uploadStatus({ workspaceId: 'workspace', draftId: 'draft-c' });
+  assert.deepEqual(statusC.operations, []);
 });

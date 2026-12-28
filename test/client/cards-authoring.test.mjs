@@ -1357,6 +1357,299 @@ test('[A20/B18] UploadPanel preserves history on transient refresh/auth recheck/
   assert.equal(f.find(renderUpload(), (node) => node.type === 'section' && node.props['aria-label'] === '上传记录'), undefined);
 });
 
+test('[A20/P1-1] Host account divergence fences in-flight uploads, rejects divergent plans/receipts, and lifts only on reconciliation', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const sha256 = 'f'.repeat(64);
+  const taskDir = '/workspace/task';
+  const ready = {
+    status: 'ready', source: taskDir, snapshotAt: '2026-11-29T01:00:00Z', uploadAvailable: true,
+    preflight: { summary: { errors: 0, warnings: 0 }, metadata: {}, findings: [] },
+    archive: { sizeBytes: 500, sha256, counts: { agent: 1, runtime: 1, hidden: 1 } },
+  };
+  const opA = {
+    id: '1'.repeat(64), attempt: 1, status: 'received', account: { accountId: '17' }, accountName: 'Author A',
+    site: 'https://site.invalid/api', endpoint: 'https://worker.invalid/api/task-packages',
+    visibility: 'private', sha256, sizeBytes: 500, idempotencyKey: 'task-package:op-a-key',
+    maxSends: 3, timeout: 20 * 60 * 1000, startedAt: '2026-11-29T01:00:00Z',
+    receipt: { challengeId: '101' },
+  };
+  const opB = {
+    id: '2'.repeat(64), attempt: 1, status: 'received', account: { accountId: '18' }, accountName: 'Author B',
+    site: 'https://site.invalid/api', endpoint: 'https://worker.invalid/api/task-packages',
+    visibility: 'private', sha256, sizeBytes: 500, idempotencyKey: 'task-package:op-b-key',
+    maxSends: 3, timeout: 20 * 60 * 1000, startedAt: '2026-11-29T02:00:00Z',
+    receipt: { challengeId: '202' },
+  };
+  const cancelled = [];
+  let statusResponse = { operations: [opA], account: { accountId: '17' } };
+  let nextPlan;
+  let nextConfirm;
+  const { f, click, render, setAuthStatus } = await authoringReviewFixture(t, {
+    pickAuthorDirectory: async () => taskDir,
+    authoring: async (input) => {
+      if (input.action === 'prepare') return ready;
+      if (input.action === 'uploadStatus') return statusResponse;
+      if (input.action === 'cancelUpload') {
+        cancelled.push(input.confirmationId);
+        return { status: 'cancelled' };
+      }
+      if (input.action === 'plan') return nextPlan();
+      if (input.action === 'confirm') return nextConfirm();
+      return { status: 'cancelled' };
+    },
+  });
+  setAuthStatus('authenticated', { id: 17, name: 'Author A' }, 'https://site.invalid/api');
+  await click('开始预检');
+  const uploadEl = () => f.find(render(), (node) => node.type?.name === 'UploadPanel');
+  t.after(() => f.unmount(uploadEl().type));
+  await f.mount(uploadEl());
+  const renderUpload = () => f.render(uploadEl().type, uploadEl().props);
+  const receiptIds = () => findAll(renderUpload(), (node) => node.type?.name === 'Receipt').map((node) => node.props.operation.receipt?.challengeId);
+
+  assert.deepEqual(receiptIds(), ['101']);
+
+  // 1. A plan() returning Account B's confirmation is cancelled, fenced, and never shown under Account A.
+  nextPlan = async () => ({
+    status: 'confirm_upload', confirmationId: 'conf-b', canUpload: true, account: { accountId: '18' },
+    site: 'https://site.invalid/api', maxSends: 3, accountName: 'Author B',
+    endpoint: 'https://worker.invalid/api/task-packages', visibility: 'private',
+    sha256, sizeBytes: 500, idempotencyKey: 'task-package:conf-b-key', timeout: 20 * 60 * 1000,
+  });
+  await buttonLabeled(f, renderUpload(), '核对上传信息').props.onClick();
+  await Promise.resolve();
+  assert.deepEqual(cancelled, ['conf-b']);
+  assert.deepEqual(receiptIds(), []);
+  assert.equal(buttonLabeled(f, renderUpload(), '确认上传'), undefined);
+  assert.equal(buttonLabeled(f, renderUpload(), '核对上传信息'), undefined);
+  assert.match(text(renderUpload()), /核实 Playground 账号/);
+
+  // 2. Reconciling back to Account A lifts the fence and restores Account A's history and planning.
+  statusResponse = { operations: [opA], account: { accountId: '17' } };
+  await buttonLabeled(f, renderUpload(), '刷新').props.onClick();
+  assert.deepEqual(receiptIds(), ['101']);
+  assert.ok(buttonLabeled(f, renderUpload(), '核对上传信息'));
+
+  // 3. If uploadStatus detects divergence while a confirm() is in flight, the in-flight upload is aborted
+  //    and Account B's late receipt can NEVER render under Account A.
+  nextPlan = async () => ({
+    status: 'confirm_upload', confirmationId: 'conf-a', canUpload: true, account: { accountId: '17' },
+    site: 'https://site.invalid/api', maxSends: 3, accountName: 'Author A',
+    endpoint: 'https://worker.invalid/api/task-packages', visibility: 'private',
+    sha256, sizeBytes: 500, idempotencyKey: 'task-package:conf-a-key', timeout: 20 * 60 * 1000,
+  });
+  const pendingConfirm = Promise.withResolvers();
+  nextConfirm = () => pendingConfirm.promise;
+  await buttonLabeled(f, renderUpload(), '核对上传信息').props.onClick();
+  const confirmPromise = buttonLabeled(f, renderUpload(), '确认上传').props.onClick();
+  statusResponse = { operations: [opB], account: { accountId: '18' } };
+  await buttonLabeled(f, renderUpload(), '刷新').props.onClick();
+  assert.deepEqual(receiptIds(), []);
+  assert.equal(buttonLabeled(f, renderUpload(), '核对上传信息'), undefined);
+  pendingConfirm.resolve(opB);
+  await confirmPromise;
+  assert.deepEqual(receiptIds(), []);
+  assert.equal(buttonLabeled(f, renderUpload(), '核对上传信息'), undefined);
+
+  // 4. Even without an intervening refresh, a confirm() resolving with Account B's receipt is rejected and fenced.
+  statusResponse = { operations: [opA], account: { accountId: '17' } };
+  await buttonLabeled(f, renderUpload(), '刷新').props.onClick();
+  assert.deepEqual(receiptIds(), ['101']);
+  nextConfirm = async () => opB;
+  await buttonLabeled(f, renderUpload(), '核对上传信息').props.onClick();
+  await buttonLabeled(f, renderUpload(), '确认上传').props.onClick();
+  assert.deepEqual(receiptIds(), []);
+  assert.equal(buttonLabeled(f, renderUpload(), '核对上传信息'), undefined);
+});
+
+test('[A20/P2-3] AuthoringPanel retains last verified account across transient unavailable auth and clears on unauthenticated or switch', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const sha256 = '7'.repeat(64);
+  const taskDir = '/workspace/task';
+  const ready = {
+    status: 'ready', source: taskDir, snapshotAt: '2026-11-29T01:00:00Z', uploadAvailable: true,
+    preflight: { summary: { errors: 0, warnings: 0 }, metadata: {}, findings: [] },
+    archive: { sizeBytes: 500, sha256, counts: { agent: 1, runtime: 1, hidden: 1 } },
+  };
+  const opA = {
+    id: '3'.repeat(64), attempt: 1, status: 'received', account: { accountId: '17' }, accountName: 'Author A',
+    site: 'https://site.invalid/api', endpoint: 'https://worker.invalid/api/task-packages',
+    visibility: 'private', sha256, sizeBytes: 500, idempotencyKey: 'task-package:unavail-key',
+    maxSends: 3, timeout: 20 * 60 * 1000, startedAt: '2026-11-29T01:00:00Z',
+    receipt: { challengeId: '303' },
+  };
+  const f = await clientFixture(t);
+  const main = f.registrations.get('main');
+  const injected = main.definition.inject();
+  injected.authoringMemory.workspaceId = 'work';
+  const props = {
+    ...injected,
+    controllerSelection: { view: 'author', workspaceId: 'work' },
+    useControllerTarget: (select) => select(null),
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'work', title: 'Workspace' }] }),
+    renderSlot: () => null,
+  };
+  const top = () => f.render(main.Component, props);
+  const AuthoringPanel = f.find(top(), (node) => node.type?.name === 'AuthoringPanel').type;
+  const authoring = async (input) => input.action === 'prepare' ? ready : { operations: [opA], account: { accountId: '17' } };
+  let authState = { authStatus: 'authenticated', accountVerified: true, uploadAccount: { accountId: '17' }, accountIdentityMissing: false };
+  const renderPanel = () => f.render(AuthoringPanel, {
+    workspaceId: 'work', memory: injected.authoringMemory,
+    sessions: { ids: [], byId: {}, projectionsBySession: {} },
+    workspace: { workspaceId: 'work', title: 'Workspace' }, archivedSessionIds: [],
+    pickAuthorDirectory: async () => taskDir,
+    authoring,
+    ...authState,
+  });
+  await buttonLabeled(f, renderPanel(), '选择题目目录').props.onClick();
+  await buttonLabeled(f, renderPanel(), '开始预检').props.onClick();
+  const uploadEl = () => f.find(renderPanel(), (node) => node.type?.name === 'UploadPanel');
+  const initialKey = uploadEl().props.key;
+  t.after(() => { f.unmount(uploadEl().type); f.unmount(AuthoringPanel); });
+  await f.mount(uploadEl());
+  const renderUpload = () => f.render(uploadEl().type, uploadEl().props);
+  const receiptIds = () => findAll(renderUpload(), (node) => node.type?.name === 'Receipt').map((node) => node.props.operation.receipt?.challengeId);
+
+  assert.deepEqual(receiptIds(), ['303']);
+
+  // authenticated -> unavailable (even with uploadAccount dropped by parent) preserves UploadPanel key and history.
+  authState = { authStatus: 'unavailable', accountVerified: false, uploadAccount: undefined, accountIdentityMissing: false };
+  assert.equal(uploadEl().props.key, initialKey);
+  assert.deepEqual(receiptIds(), ['303']);
+  assert.match(text(renderUpload()), /暂时无法核实 Playground 账号/);
+  assert.equal(buttonLabeled(f, renderUpload(), '刷新').props.disabled, true);
+
+  // unavailable -> authenticated (same user) keeps key and history intact.
+  authState = { authStatus: 'authenticated', accountVerified: true, uploadAccount: { accountId: '17' }, accountIdentityMissing: false };
+  assert.equal(uploadEl().props.key, initialKey);
+  assert.deepEqual(receiptIds(), ['303']);
+  assert.equal(buttonLabeled(f, renderUpload(), '刷新').props.disabled, false);
+
+  // authenticated -> unavailable -> unauthenticated clears history immediately and rotates key.
+  authState = { authStatus: 'unavailable', accountVerified: false, uploadAccount: undefined, accountIdentityMissing: false };
+  assert.deepEqual(receiptIds(), ['303']);
+  authState = { authStatus: 'unauthenticated', accountVerified: false, uploadAccount: undefined, accountIdentityMissing: false };
+  assert.notEqual(uploadEl().props.key, initialKey);
+  assert.deepEqual(receiptIds(), []);
+  assert.equal(f.find(renderUpload(), (node) => node.type === 'section' && node.props['aria-label'] === '上传记录'), undefined);
+
+  // authenticated (17) -> unavailable -> authenticated (18) isolates immediately.
+  authState = { authStatus: 'authenticated', accountVerified: true, uploadAccount: { accountId: '17' }, accountIdentityMissing: false };
+  await buttonLabeled(f, renderUpload(), '刷新').props.onClick();
+  assert.deepEqual(receiptIds(), ['303']);
+  authState = { authStatus: 'unavailable', accountVerified: false, uploadAccount: undefined, accountIdentityMissing: false };
+  assert.deepEqual(receiptIds(), ['303']);
+  authState = { authStatus: 'authenticated', accountVerified: true, uploadAccount: { accountId: '18' }, accountIdentityMissing: false };
+  assert.notEqual(uploadEl().props.key, initialKey);
+  assert.deepEqual(receiptIds(), []);
+});
+
+test('[A20/P2-4] late plan responses are discarded and cancelled after preview change or verification drop', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const sha256 = '8'.repeat(64);
+  const taskDir = '/workspace/task';
+  let snapshotAt = '2026-11-29T01:00:00Z';
+  const makeReady = () => ({
+    status: 'ready', source: taskDir, snapshotAt, uploadAvailable: true,
+    preflight: { summary: { errors: 0, warnings: 0 }, metadata: {}, findings: [] },
+    archive: { sizeBytes: 500, sha256, counts: { agent: 1, runtime: 1, hidden: 1 } },
+  });
+  const cancelled = [];
+  let pendingPlan = Promise.withResolvers();
+  const { f, click, render, setAuthStatus } = await authoringReviewFixture(t, {
+    pickAuthorDirectory: async () => taskDir,
+    authoring: async (input) => {
+      if (input.action === 'prepare') return makeReady();
+      if (input.action === 'uploadStatus') return { operations: [], account: { accountId: '17' } };
+      if (input.action === 'cancelUpload') {
+        cancelled.push(input.confirmationId);
+        return { status: 'cancelled' };
+      }
+      if (input.action === 'plan') return pendingPlan.promise;
+      return { status: 'cancelled' };
+    },
+  });
+  setAuthStatus('authenticated', { id: 17, name: 'Author A' }, 'https://site.invalid/api');
+  await click('开始预检');
+  const uploadEl = () => f.find(render(), (node) => node.type?.name === 'UploadPanel');
+  t.after(() => f.unmount(uploadEl().type));
+  await f.mount(uploadEl());
+  const renderUpload = () => f.render(uploadEl().type, uploadEl().props);
+
+  // Case A: preview changes while plan() is in flight -> late confirmation is discarded and cancelled.
+  const firstPlan = buttonLabeled(f, renderUpload(), '核对上传信息').props.onClick();
+  snapshotAt = '2026-11-29T02:00:00Z';
+  const preflight = f.find(render(), (node) => node.type?.name === 'Preflight');
+  await buttonLabeled(f, f.render(preflight.type, preflight.props), '重新预检').props.onClick();
+  renderUpload();
+  pendingPlan.resolve({
+    status: 'confirm_upload', confirmationId: 'late-preview-conf', canUpload: true, account: { accountId: '17' },
+    site: 'https://site.invalid/api', maxSends: 3, accountName: 'Author A',
+    endpoint: 'https://worker.invalid/api/task-packages', visibility: 'private',
+    sha256, sizeBytes: 500, idempotencyKey: 'task-package:late-preview-key', timeout: 20 * 60 * 1000,
+  });
+  await firstPlan;
+  await Promise.resolve();
+  assert.equal(buttonLabeled(f, renderUpload(), '确认上传'), undefined);
+  assert.deepEqual(cancelled, ['late-preview-conf']);
+
+  // Case B: verification drops while plan() is in flight -> late confirmation is discarded and cancelled.
+  pendingPlan = Promise.withResolvers();
+  const secondPlan = buttonLabeled(f, renderUpload(), '核对上传信息').props.onClick();
+  setAuthStatus('checking');
+  renderUpload();
+  pendingPlan.resolve({
+    status: 'confirm_upload', confirmationId: 'late-auth-conf', canUpload: true, account: { accountId: '17' },
+    site: 'https://site.invalid/api', maxSends: 3, accountName: 'Author A',
+    endpoint: 'https://worker.invalid/api/task-packages', visibility: 'private',
+    sha256, sizeBytes: 500, idempotencyKey: 'task-package:late-auth-key', timeout: 20 * 60 * 1000,
+  });
+  await secondPlan;
+  await Promise.resolve();
+  setAuthStatus('authenticated', { id: 17, name: 'Author A' }, 'https://site.invalid/api');
+  assert.equal(buttonLabeled(f, renderUpload(), '确认上传'), undefined);
+  assert.deepEqual(cancelled, ['late-preview-conf', 'late-auth-conf']);
+});
+
+test('[A20/P2-5] changing task directory creates a fresh draftId so previous directory history does not repopulate', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const dirs = ['/workspace/task-a', '/workspace/task-b'];
+  const statusCalls = [];
+  const { f, click, render, setAuthStatus } = await authoringReviewFixture(t, {
+    pickAuthorDirectory: async () => dirs.shift(),
+    authoring: async (input) => {
+      if (input.action === 'uploadStatus') {
+        statusCalls.push(input);
+        return {
+          operations: input.draftId === firstDraftId ? [{
+            id: '4'.repeat(64), attempt: 1, status: 'received', account: { accountId: '17' }, accountName: 'Author A',
+            site: 'https://site.invalid/api', endpoint: 'https://worker.invalid/api/task-packages',
+            visibility: 'private', sha256: '4'.repeat(64), sizeBytes: 500, idempotencyKey: 'task-package:dir-a-key',
+            maxSends: 3, timeout: 20 * 60 * 1000, startedAt: '2026-11-29T01:00:00Z',
+            receipt: { challengeId: '404' },
+          }] : [],
+          account: { accountId: '17' },
+        };
+      }
+      return { status: 'cancelled' };
+    },
+  });
+  setAuthStatus('authenticated', { id: 17, name: 'Author A' }, 'https://site.invalid/api');
+  const uploadEl = () => f.find(render(), (node) => node.type?.name === 'UploadPanel');
+  const firstDraftId = uploadEl().props.draft.id;
+  t.after(() => f.unmount(uploadEl().type));
+  await f.mount(uploadEl());
+  const renderUpload = () => f.render(uploadEl().type, uploadEl().props);
+  assert.equal(findAll(renderUpload(), (node) => node.type?.name === 'Receipt').length, 1);
+
+  await click('更换题目目录');
+  const secondDraftId = uploadEl().props.draft.id;
+  assert.notEqual(secondDraftId, firstDraftId);
+  await f.mount(uploadEl());
+  assert.equal(findAll(renderUpload(), (node) => node.type?.name === 'Receipt').length, 0);
+  assert.equal(statusCalls.at(-1).draftId, secondDraftId);
+});
+
 test('PlaygroundCommandCard respects active language for challenge titles and keeps historical fallbacks', async (t) => {
   const payload = {
     playgroundCatalog: {

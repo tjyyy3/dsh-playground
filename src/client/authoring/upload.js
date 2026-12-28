@@ -166,7 +166,7 @@ function uploadAccountKey(account) {
   return '';
 }
 
-export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, archiveSha256, uploadAvailable, accountVerified, uploadAccount, accountIdentityMissing, warnings, expirePreview }) {
+export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, archiveSha256, uploadAvailable, accountVerified, uploadAccount, accountIdentityMissing, authStatus, warnings, onHasHistory, expirePreview }) {
   usePluginLanguage();
   const accountKey = uploadAccountKey(uploadAccount);
   const scope = useRequestScope([authoring, workspaceId, draft?.id, draft?.directory, accountKey]);
@@ -176,11 +176,22 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
   const [error, setError] = React.useState('');
   const [refreshError, setRefreshError] = React.useState('');
   const [busy, setBusy] = React.useState('');
+  const [accountDiverged, setAccountDiverged] = React.useState(false);
   const busyRef = React.useRef(busy);
   busyRef.current = busy;
+  const accountVerifiedRef = React.useRef(accountVerified);
+  accountVerifiedRef.current = accountVerified;
+  const accountDivergedRef = React.useRef(accountDiverged);
+  accountDivergedRef.current = accountDiverged;
   const held = React.useRef(null);
   const operationUpdates = React.useRef(0);
+  const planEpochRef = React.useRef(0);
   const canRefresh = Boolean(workspaceId && authoring && accountVerified);
+
+  function cancelServerConfirmation(authoringFn, target, confirmationId) {
+    if (!confirmationId) return;
+    void Promise.resolve().then(() => authoringFn({ action: 'cancelUpload', ...target, confirmationId })).catch(() => {});
+  }
 
   function releaseHeldConfirmation() {
     const entry = held.current;
@@ -193,13 +204,35 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
     setConfirmation(null);
   }
 
+  const isDivergentAccount = (value) => {
+    const responseAccount = uploadAccountKey(value?.account);
+    return Boolean(accountKey && responseAccount && responseAccount !== accountKey);
+  };
+
+  function fenceAccountDivergence(errorCode = 'account_required') {
+    planEpochRef.current++;
+    scope.abort('upload');
+    scope.abort('stop');
+    operationUpdates.current++;
+    clear();
+    setBusy('');
+    setOperations([]);
+    accountDivergedRef.current = true;
+    setAccountDiverged(true);
+    setRefreshError(errorCode);
+    setError('');
+  }
+
   const prevScopeRef = React.useRef(scope);
   const scopeChanged = prevScopeRef.current !== scope;
   React.useLayoutEffect(() => {
     if (prevScopeRef.current === scope) return;
     prevScopeRef.current = scope;
+    planEpochRef.current++;
     releaseHeldConfirmation();
     operationUpdates.current = 0;
+    accountDivergedRef.current = false;
+    setAccountDiverged(false);
     setConfirmation(null);
     setOperations([]);
     setError('');
@@ -214,18 +247,25 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
     const wasVerified = prevVerifiedRef.current;
     prevVerifiedRef.current = accountVerified;
     if (wasVerified && !accountVerified) {
+      planEpochRef.current++;
       if (!accountKey) {
         scope.abort('status');
+        scope.abort('upload');
+        scope.abort('stop');
         releaseHeldConfirmation();
         operationUpdates.current = 0;
+        accountDivergedRef.current = false;
+        setAccountDiverged(false);
         setConfirmation(null);
         setOperations([]);
         setError('');
         setRefreshError('');
         setBusy('');
       } else if (busyRef.current !== 'upload') {
+        scope.abort('upload');
         releaseHeldConfirmation();
         setConfirmation(null);
+        setBusy('');
       }
     }
   }, [accountVerified, accountKey, scope]);
@@ -236,17 +276,22 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
   React.useLayoutEffect(() => {
     if (prevPreviewRef.current === previewKey) return;
     prevPreviewRef.current = previewKey;
+    planEpochRef.current++;
+    scope.abort('upload');
+    scope.abort('stop');
     releaseHeldConfirmation();
     setConfirmation(null);
     setError('');
-  }, [previewKey]);
+    setBusy('');
+  }, [previewKey, scope]);
 
   const resetAll = scopeChanged || signedOutWithoutKey;
   const visibleOperations = resetAll ? [] : operations;
   const visibleConfirmation = resetAll || unverifiedReset || previewChanged ? null : confirmation;
   const visibleError = resetAll || previewChanged ? '' : error;
   const visibleRefreshError = resetAll ? '' : refreshError;
-  const visibleBusy = resetAll ? '' : busy;
+  const visibleBusy = resetAll || unverifiedReset || previewChanged ? '' : busy;
+  const visibleAccountDiverged = resetAll ? false : accountDiverged;
 
   const refresh = async () => {
     if (!canRefresh) return;
@@ -262,9 +307,8 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
       }
       if (value.error) {
         if (IDENTITY_CLEARING_ERRORS.has(value.error)) {
-          operationUpdates.current++;
-          setOperations([]);
-          if (busyRef.current !== 'upload') clear();
+          fenceAccountDivergence(value.error);
+          return;
         }
         setRefreshError(value.error);
         return;
@@ -273,16 +317,15 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
         setRefreshError('upload_status_failed');
         return;
       }
-      const responseAccount = uploadAccountKey(value.account);
-      if (accountKey && responseAccount && responseAccount !== accountKey) {
-        operationUpdates.current++;
-        setOperations([]);
-        if (busyRef.current !== 'upload') clear();
-        setRefreshError('account_required');
+      if (isDivergentAccount(value) || value.operations.some(isDivergentAccount)) {
+        fenceAccountDivergence('account_required');
         return;
       }
+      accountDivergedRef.current = false;
+      setAccountDiverged(false);
       // A status read started before a confirmation response may omit its operation.
       const replace = revision === operationUpdates.current;
+      if (value.operations.length) onHasHistory?.();
       setOperations((before) => mergeOperations(before, value.operations, replace));
       setRefreshError('');
     } catch {
@@ -304,12 +347,15 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
 
   function record(value) {
     operationUpdates.current++;
+    onHasHistory?.();
     setOperations((before) => mergeOperations(before, [value]));
   }
 
   async function open(retryOperationId) {
+    if (!accountVerifiedRef.current || accountDivergedRef.current) return;
     const operation = scope.begin('upload');
     if (!operation) return;
+    const planEpoch = planEpochRef.current;
     clear();
     setBusy('dry-run');
     setError('');
@@ -321,7 +367,21 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
         visibility: 'private',
         ...(retryOperationId ? { retryOperationId } : {}),
       }, operation.signal);
-      if (!operation.isCurrent()) return;
+      const stale = !operation.isCurrent() || planEpoch !== planEpochRef.current
+        || !accountVerifiedRef.current || accountDivergedRef.current;
+      if (stale) {
+        if (value?.status === 'confirm_upload') cancelServerConfirmation(authoring, target, value.confirmationId);
+        return;
+      }
+      if (isDivergentAccount(value)) {
+        if (value?.status === 'confirm_upload') cancelServerConfirmation(authoring, target, value.confirmationId);
+        fenceAccountDivergence('account_required');
+        return;
+      }
+      if (IDENTITY_CLEARING_ERRORS.has(value?.error)) {
+        fenceAccountDivergence(value.error);
+        return;
+      }
       if (value.status === 'confirm_upload') {
         held.current = { authoring, request: { action: 'cancelUpload', ...target, confirmationId: value.confirmationId } };
         setConfirmation(value);
@@ -329,16 +389,17 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
       else if (value.error === 'prepare_again') expirePreview();
       else setError(value.error || 'upload_plan_failed');
     } catch {
-      if (operation.isCurrent()) setError('upload_plan_failed');
+      if (operation.isCurrent() && planEpoch === planEpochRef.current) setError('upload_plan_failed');
     } finally {
-      if (operation.isCurrent()) setBusy('');
+      if (operation.isCurrent() && planEpoch === planEpochRef.current) setBusy('');
       operation.finish();
     }
   }
 
   async function submit() {
     const entry = held.current;
-    if (!entry || !confirmation?.canUpload || scope.pending('upload')) return;
+    if (!entry || !confirmation?.canUpload || scope.pending('upload')
+      || !accountVerifiedRef.current || accountDivergedRef.current) return;
     const operation = scope.begin('upload');
     if (!operation) return;
     setBusy('upload');
@@ -346,6 +407,14 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
     try {
       const value = await entry.authoring({ ...entry.request, action: 'confirm' }, operation.signal);
       if (!operation.isCurrent()) return;
+      if (isDivergentAccount(value)) {
+        fenceAccountDivergence('account_required');
+        return;
+      }
+      if (IDENTITY_CLEARING_ERRORS.has(value?.error)) {
+        fenceAccountDivergence(value.error);
+        return;
+      }
       if (value.id) record(value);
       else if (value.status === 'cancelled') { /* Stopped before dispatch. */ }
       else if (value.error === 'prepare_again') expirePreview();
@@ -377,12 +446,18 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
     } finally { operation.finish(); }
   }
 
-  const showConfirmation = accountVerified && ready && uploadAvailable;
+  const showConfirmation = accountVerified && !visibleAccountDiverged && ready && uploadAvailable;
   const showHistory = canRefresh || Boolean(workspaceId && authoring && accountKey && visibleOperations.length);
   const notes = [
     ready && !uploadAvailable && errorText('local_preparation_only'),
     !ready && msg('请先生成有效的打包预览。', 'Prepare a valid package preview first.'),
-    !accountVerified && errorText(accountIdentityMissing ? 'account_identity_missing' : 'account_required'),
+    !accountVerified && (accountIdentityMissing
+      ? errorText('account_identity_missing')
+      : authStatus === 'unavailable'
+        ? errorText('account_verification_failed')
+        : authStatus === 'checking'
+          ? msg('正在核实 Playground 账号…', 'Verifying your Playground account…')
+          : errorText('account_required')),
   ].filter(Boolean);
   return h('div', { className: 'pg-author-upload' },
     showConfirmation ? h('section', { className: 'pg-author-upload-card', 'aria-label': title() },
