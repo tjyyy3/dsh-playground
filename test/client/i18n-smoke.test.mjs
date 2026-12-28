@@ -369,6 +369,32 @@ test('HomePanel renders cleanly in English with zero unintended CJK leaks', asyn
     assert.ok(readinessCopy.includes(phrase), `missing HomePanel phrase: ${phrase}`);
   }
 
+  // Compact passing readiness rows render cleanly in English with zero unintended CJK leaks.
+  const compactReadinessTree = expandComponents(f, f.render(homeEl.type, {
+    ...homeEl.props,
+    sections,
+    workspace: { workspaceId: 'ws', title: 'Lab Workspace' },
+    inspection: { kind: 'absent', codex: 'registered', delegation: 'available' },
+    cliResult: { status: 'runnable', version: '0.1.48' },
+    credentialDrift: { status: 'aligned' },
+    diagnosticsResult: {
+      hostVersion: '0.2.1-rc.5',
+      hostCompatible: true,
+      hostMinimum: '>=0.2.1-rc.5',
+      cliVersion: '0.1.48',
+      cliStatus: 'runnable',
+      hasDrift: true,
+      credentialDrift: { status: 'aligned' },
+      auth: { authenticated: true },
+    },
+    authStatus: 'authenticated',
+    account: 'acct-1',
+  }, 'home-readiness-compact'));
+  const compactReadinessCopy = assertNoUnintendedCjk(compactReadinessTree, { label: 'HomePanel (compact readiness)' });
+  for (const phrase of ['0.2.1-rc.5', 'Lab Workspace', '0.1.48', 'Signed in', 'Codex detected']) {
+    assert.ok(compactReadinessCopy.includes(phrase), `missing compact readiness phrase: ${phrase}`);
+  }
+
   // My work view (initialized controller + running task + all 4 health checks passing)
   const myWorkTree = expandComponents(f, f.render(homeEl.type, {
     ...homeEl.props,
@@ -657,10 +683,12 @@ test('SettingsPage renders cleanly in English with only intentional language-pic
     'Settings', 'Back to workbench', 'Account and token', 'Environment health & diagnostics',
     'Playground CLI', 'API address', 'Appearance and alerts', 'Interface language',
     'Interface theme', 'Version and updates', 'DSH host compatibility',
-    'Codex / Subagents', 'Account & credential alignment', 'Copy diagnostics',
+    'Codex / Subagents (optional)', 'Account & credential alignment', 'Copy diagnostics',
   ]) {
     assert.ok(settingsCopy.includes(phrase), `missing SettingsPage phrase: ${phrase}`);
   }
+  const healthOrder = findAll(settingsTree, (node) => node.props?.className === 'pg-health-item').map((node) => node.props['data-check']);
+  assert.deepEqual(healthOrder, ['host', 'cli', 'account', 'subagent']);
 });
 
 test('Authoring shared StarterDock and StarterPreview have English labels, editable prompts and feedback without CJK leaks', async (t) => {

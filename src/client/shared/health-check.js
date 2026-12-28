@@ -275,7 +275,7 @@ export function evaluateHealthCheck({
     };
   }
 
-  // 2. Codex / Subagents
+  // 4. Codex / Subagents (optional)
   const agent = subagentCheck(workspace, inspection);
   let subagentItem;
   if (agent.ready) {
@@ -290,7 +290,7 @@ export function evaluateHealthCheck({
   } else if (!workspace) {
     subagentItem = {
       id: 'subagent',
-      title: msg('Codex / 子智能体', 'Codex / Subagents'),
+      title: msg('Codex / 子智能体（可选）', 'Codex / Subagents (optional)'),
       status: 'optional',
       statusLabel: msg('待选择', 'Select workspace'),
       value: msg('未选择工作区', 'No workspace selected'),
@@ -300,7 +300,7 @@ export function evaluateHealthCheck({
   } else if (inspection?.codex === 'unavailable') {
     subagentItem = {
       id: 'subagent',
-      title: msg('Codex / 子智能体', 'Codex / Subagents'),
+      title: msg('Codex / 子智能体（可选）', 'Codex / Subagents (optional)'),
       status: 'optional',
       statusLabel: msg('可选', 'Optional'),
       value: msg('待核实', 'Unverified'),
@@ -310,7 +310,7 @@ export function evaluateHealthCheck({
   } else {
     subagentItem = {
       id: 'subagent',
-      title: msg('Codex / 子智能体', 'Codex / Subagents'),
+      title: msg('Codex / 子智能体（可选）', 'Codex / Subagents (optional)'),
       status: 'optional',
       statusLabel: msg('待检测', 'Unchecked'),
       value: msg('尚无结果', 'No result yet'),
@@ -524,7 +524,7 @@ export function evaluateHealthCheck({
   const hasPreservedDiagnostics = Boolean(
     host.compatible !== null || cliDiag.state === 'version' || cliDiag.state === 'not_found',
   );
-  const items = [hostItem, subagentItem, cliItem, accountItem];
+  const items = [hostItem, cliItem, accountItem, subagentItem];
   const passCount = items.filter((item) => item.status === 'pass').length;
   const hasFail = items.some((item) => item.status === 'fail');
   const hasWarn = items.some((item) => item.status === 'warn');

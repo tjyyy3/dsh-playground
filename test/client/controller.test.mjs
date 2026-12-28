@@ -1879,9 +1879,12 @@ test('[G1] failed diagnostics re-check persists when switching between Home and 
   assert.equal(styleText(homeStyle).includes('.pg-home-work-health'), false, 'HomePanel must not duplicate healthCheckCss');
   assert.equal(f.find(homeTree, (n) => n.type?.name === 'HomeHealthStrip'), undefined, 'no separate top Home health banner');
   const workCard = f.find(homeTree, (n) => n.props?.className === 'pg-home-work');
-  assert.equal(f.find(workCard, (n) => n.props?.['data-check'] === 'cli').props['data-status'], 'pass');
+  const homeCliRow = f.find(workCard, (n) => n.props?.['data-check'] === 'cli');
+  assert.equal(homeCliRow.props['data-status'], 'pass');
+  assert.equal(homeCliRow.props['data-compact'], 'true');
   assert.equal(f.find(workCard, (n) => n.props?.['data-health-error'] === 'transport')?.props.role, 'status');
-  assert.match(text(workCard), /可运行 · 0\.1\.48/);
+  assert.match(text(homeCliRow), /0\.1\.48/);
+  assert.match(f.find(homeCliRow, (n) => n.props?.className === 'pg-home-step-main').props.title, /可运行 · 0\.1\.48/);
   assert.match(text(workCard), /环境体检通信失败/);
   assert.doesNotMatch(text(workCard), /无法运行本机 Playground CLI/);
 });

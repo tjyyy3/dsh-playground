@@ -204,9 +204,12 @@ test('[settings-diagnostics] displays unified 4-item health check on demand in z
       query: async (input) => { queries.push(input); return diagReply; },
     }), ['EnvironmentHealthList']);
   };
-  // Initial render shows all 4 health items with zero background polling; unverified host is NOT a pass.
+  // Initial render shows all 4 health items in [host, cli, account, subagent] order with zero background polling; unverified host is NOT a pass.
   const initialTree = renderWithQuery();
-  assert.equal(findAll(initialTree, (node) => node.props?.className === 'pg-health-item').length, 4);
+  const initialItems = findAll(initialTree, (node) => node.props?.className === 'pg-health-item');
+  assert.equal(initialItems.length, 4);
+  assert.deepEqual(initialItems.map((node) => node.props['data-check']), ['host', 'cli', 'account', 'subagent']);
+  assert.equal(initialItems[3].props.key, 'subagent');
   assert.equal(h.f.find(initialTree, (node) => node.props?.['data-check'] === 'host').props['data-status'], 'optional');
   assert.match(text(initialTree), /DSH 宿主版本与兼容性.*未核实.*>=0\.2\.1-rc\.5/);
   assert.doesNotMatch(text(initialTree), /已满足最低要求/);

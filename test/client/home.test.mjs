@@ -1292,3 +1292,89 @@ test('[B13][B14][R04] Home health check handles cli_check_unavailable, preserves
   assert.equal(fallbackCode.props.role, 'status');
   assert.equal(text(fallbackCode), 'curl -fsSL https://play.bohrium.com/install.sh | bash');
 });
+
+test('[home-polish] readiness renders passing steps compactly while keeping next/warn/fail/optional expanded, and hero anchors stats cleanly', async (t) => {
+  const page = await homeFixture(t, undefined, {
+    controllerSelection: { view: 'home', workspaceId: 'ws' },
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'default-workspace' }] }),
+  });
+
+  // 1. Hero wraps upper content in .pg-home-hero-body and keeps .pg-home-stats as the bottom flex sibling.
+  const tree = page.renderHome({
+    workspace: { workspaceId: 'ws', title: 'default-workspace' },
+    inspection: { kind: 'absent', codex: 'unavailable' },
+    cliResult: { status: 'runnable', version: '0.1.61' },
+    authStatus: 'authenticated',
+    credentialDrift: { status: 'aligned' },
+    diagnosticsResult: {
+      hostVersion: '0.2.2-rc.5',
+      hostCompatible: true,
+      hostMinimum: '>=0.2.1-rc.5',
+      cliVersion: '0.1.61',
+      cliStatus: 'runnable',
+      hasDrift: true,
+      credentialDrift: { status: 'aligned' },
+      auth: { authenticated: true },
+    },
+  });
+  const hero = page.f.find(tree, (node) => node.props?.className === 'pg-home-hero');
+  const heroChildren = hero.props.children.flat(Infinity).filter(Boolean);
+  assert.equal(heroChildren[0].props.className, 'pg-home-hero-body');
+  assert.equal(heroChildren[1].props.className, 'pg-home-stats');
+  const styleNode = page.f.find(tree, (node) => node.type === 'style');
+  const styleCss = (styleNode?.props?.children || []).flat(Infinity).join('');
+  assert.match(styleCss, /\.pg-home-hero\{[^}]*justify-content:space-between|\.pg-home-hero\s*\{[^}]*justify-content:\s*space-between/);
+
+  // 2. Passing steps (host, workspace, cli, account) render as compact single-line rows with inline metadata and full tooltip detail.
+  const rowOf = (root, id) => page.f.find(root, (node) => node.type === 'li' && node.props?.['data-check'] === id);
+  for (const [id, expectedMeta] of [
+    ['host', '0.2.2-rc.5'],
+    ['workspace', 'default-workspace'],
+    ['cli', '0.1.61'],
+    ['account', '已登录'],
+  ]) {
+    const row = rowOf(tree, id);
+    assert.equal(row.props['data-compact'], 'true', `${id} should be compact when passing`);
+    assert.equal(page.f.find(row, (node) => node.type === 'small'), undefined, `${id} compact row omits multi-line <small>`);
+    const meta = page.f.find(row, (node) => node.props?.className === 'pg-home-step-meta');
+    assert.equal(text(meta), expectedMeta);
+    const main = page.f.find(row, (node) => node.props?.className === 'pg-home-step-main');
+    assert.ok(typeof main.props.title === 'string' && main.props.title.length > 0, `${id} keeps full detail in title tooltip`);
+  }
+
+  // 3. Active next step (controller) and optional step (subagent) remain expanded with <small> detail visible.
+  for (const id of ['controller', 'subagent']) {
+    const row = rowOf(tree, id);
+    assert.equal(row.props['data-compact'], undefined, `${id} stays expanded`);
+    assert.ok(page.f.find(row, (node) => node.type === 'small'), `${id} keeps <small> detail`);
+  }
+
+  // 4. Warn, fail, and CLI update-advisory rows remain expanded with full <small> guidance.
+  const issueTree = page.renderHome({
+    workspace: { workspaceId: 'ws', title: 'default-workspace' },
+    inspection: { kind: 'absent', codex: 'registered' },
+    cliResult: { status: 'runnable', version: '0.1.40' },
+    cliUpdate: { current: '0.1.40', latest: '0.1.61' },
+    authStatus: 'unauthenticated',
+    authReason: 'rejected',
+    diagnosticsResult: {
+      hostVersion: '0.1.9',
+      hostCompatible: false,
+      hostMinimum: '>=0.2.1-rc.5',
+      cliVersion: '0.1.40',
+      cliStatus: 'runnable',
+      hasDrift: true,
+      credentialDrift: null,
+      auth: { authenticated: false, reason: 'rejected' },
+    },
+  });
+  for (const id of ['host', 'cli', 'account']) {
+    const row = rowOf(issueTree, id);
+    assert.equal(row.props['data-compact'], undefined, `${id} with fail/advisory stays expanded`);
+    assert.ok(page.f.find(row, (node) => node.type === 'small'), `${id} keeps <small> detail`);
+  }
+  // Passing subagent becomes compact single-line with Codex detected snippet.
+  const readySubagent = rowOf(issueTree, 'subagent');
+  assert.equal(readySubagent.props['data-compact'], 'true');
+  assert.equal(text(page.f.find(readySubagent, (node) => node.props?.className === 'pg-home-step-meta')), '已检测到 Codex');
+});
