@@ -1962,3 +1962,287 @@ test('[starfield] preserves stale localStorage fallback (<=7d) on refresh error 
   const refreshedTree = mountedFallback.update();
   assert.ok(fFallback.find(refreshedTree, (n) => n.props?.['data-challenge-id'] === 'stale-remote-1' && n.props?.['data-star']), 'replaces fallback once full my_attempts resolves');
 });
+
+test('[starfield] identity/platform rejection suppresses all stale account evidence until re-verified', async (t) => {
+  const now = 1_700_000_000_000;
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now });
+  const authScope = JSON.stringify([railBase, railAccount]);
+  const staleItems = [
+    { id: 910, challengeId: 'stale-account-star', challengeTitle: 'Old Account Star', challengeTitleZh: '旧账号远端赛题', baseUrl: railBase, score: 92, scoringState: { scoreIsFinal: true } },
+  ];
+  const historyFallback = [
+    { id: 911, challengeId: 'history-account-star', challengeTitle: 'History Account Star', challengeTitleZh: '旧账号历史记录', baseUrl: railBase, score: 84, scoringState: { scoreIsFinal: true } },
+  ];
+  const workspaceTasks = [
+    { childId: 'w1', state: 'ended', challenge: { id: 'local-safe-1', title: 'Local Safe', baseUrl: railBase } },
+  ];
+
+  for (const [code, zhPattern, enPattern] of [
+    ['account_changed', /账号已更改.*当前仅显示本地任务/, /Account changed.*showing local tasks only/],
+    ['authentication_required', /登录状态已失效.*当前仅显示本地任务/, /Sign-in required; showing local tasks only/],
+    ['identity_unknown', /无法确认当前账号.*当前仅显示本地任务/, /Could not verify the account.*showing local tasks only/],
+    ['platform_changed', /任务平台已更改.*当前仅显示本地任务/, /Platform changed.*showing local tasks only/],
+  ]) {
+    for (const [language, pattern] of [['zh', zhPattern], ['en', enPattern]]) {
+      const store = new Map([
+        ['dsh-playground.ui-language', language],
+        ['playground.starfield.accountEvidence.v1', JSON.stringify({ authScope, items: staleItems, savedAt: now - 5 * 60 * 1000 })],
+      ]);
+      let attemptCalls = 0;
+      let shouldSucceed = false;
+      const f = await submitFixture(t, {
+        account: railAccount,
+        platformBase: railBase,
+        browser: { localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) } },
+        query: async ({ action }) => {
+          if (action === 'atlas_schedules') return { ok: true, memberships: {} };
+          if (action === 'my_attempts') {
+            attemptCalls += 1;
+            if (!shouldSucceed) return { ok: false, error: { code } };
+            return {
+              ok: true,
+              baseUrl: railBase,
+              attemptEvidence: [{ id: 999, challengeId: 'verified-star', challengeTitle: 'Verified', challengeTitleZh: '重新核实赛题', score: 95, scoringState: { scoreIsFinal: true } }],
+            };
+          }
+          return { ok: true, challenges: { items: [] } };
+        },
+      });
+      f.find(f.renderElement(f.page), (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+      const view = f.component(f.renderElement(f.page), 'StarfieldView');
+      const mounted = renderWithEffects(f, view, (node, extra) => f.expand(
+        f.renderElement(node, { workspaceTasks, historyItems: historyFallback, ...extra }),
+        ['StarfieldQuickSearch', 'StarfieldInspectorRail', 'OfficialProgressChart'],
+        `starfield-reject-${code}-${language}`,
+      ));
+      t.after(() => mounted.unmount());
+
+      mounted.update({ authRevision: 1 });
+      await settle();
+      const tree = mounted.update({ authRevision: 1 });
+      assert.equal(attemptCalls, 1);
+
+      // All stale caches (localStorage, memory, historyItems) MUST be suppressed; only workspace task remains
+      assert.equal(f.find(tree, (n) => n.props?.['data-challenge-id'] === 'stale-account-star' && n.props?.['data-star']), undefined, `${code}: suppresses localStorage/memory star`);
+      assert.equal(f.find(tree, (n) => n.props?.['data-challenge-id'] === 'history-account-star' && n.props?.['data-star']), undefined, `${code}: suppresses historyItems fallback`);
+      assert.ok(f.find(tree, (n) => n.props?.['data-challenge-id'] === 'local-safe-1' && n.props?.['data-star']), `${code}: keeps workspace task`);
+
+      const notice = f.find(tree, (n) => n.props?.['data-account-evidence-notice'] === 'true');
+      assert.ok(notice, `${code} (${language}): renders rejection notice`);
+      assert.equal(notice.props['data-fallback-mode'], 'local');
+      assert.equal(notice.props['data-error-code'], code);
+      assert.match(text(notice), pattern);
+      if (language === 'en') assert.doesNotMatch(text(notice), /[\u4e00-\u9fff]/);
+
+      // Never auto-retries identity/platform rejections
+      t.mock.timers.tick(10_000);
+      await settle();
+      assert.equal(attemptCalls, 1, `${code}: must not auto-retry`);
+
+      // Re-verifying auth (authRevision increments) clears rejection and loads fresh verified data
+      if (language === 'zh' && code === 'account_changed') {
+        shouldSucceed = true;
+        mounted.update({ authRevision: 2 });
+        await settle();
+        const recoveredTree = mounted.update({ authRevision: 2 });
+        assert.equal(attemptCalls, 2);
+        assert.equal(f.find(recoveredTree, (n) => n.props?.['data-account-evidence-notice'] === 'true'), undefined);
+        assert.ok(f.find(recoveredTree, (n) => n.props?.['data-challenge-id'] === 'verified-star' && n.props?.['data-star']));
+      }
+    }
+  }
+});
+
+test('[starfield] manual retry is consumed once so subsequent reactivations still get automatic retry', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_700_000_000_000 });
+  const workspaceTasks = [
+    { childId: 'w1', state: 'ended', challenge: { id: 'local-1', title: 'Local 1', baseUrl: railBase } },
+  ];
+  let attemptCalls = 0;
+  let succeedAfter = Infinity;
+  const f = await submitFixture(t, {
+    account: railAccount,
+    platformBase: railBase,
+    query: async ({ action }) => {
+      if (action === 'atlas_schedules') return { ok: true, memberships: {} };
+      if (action === 'my_attempts') {
+        attemptCalls += 1;
+        if (attemptCalls < succeedAfter) return { ok: false, error: { code: 'network' } };
+        return {
+          ok: true,
+          baseUrl: railBase,
+          attemptEvidence: [{ id: 920, challengeId: 'reactivated-star', challengeTitle: 'Reactivated', challengeTitleZh: '重新激活赛题', score: 86, scoringState: { scoreIsFinal: true } }],
+        };
+      }
+      return { ok: true, challenges: { items: [] } };
+    },
+  });
+  f.find(f.renderElement(f.page), (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+  const view = f.component(f.renderElement(f.page), 'StarfieldView');
+  const mounted = renderWithEffects(f, view, (node, extra) => f.expand(
+    f.renderElement(node, { workspaceTasks, ...extra }),
+    ['StarfieldQuickSearch', 'StarfieldInspectorRail', 'OfficialProgressChart'],
+    'starfield-manual-once',
+  ));
+  t.after(() => mounted.unmount());
+
+  // 1. Initial load fails -> auto-retries once (calls 1 and 2)
+  mounted.update({ active: true });
+  await settle();
+  t.mock.timers.tick(2000);
+  await settle();
+  let tree = mounted.update({ active: true });
+  assert.equal(attemptCalls, 2);
+
+  // 2. Manual retry click runs once without extra auto-retry (call 3)
+  f.find(tree, (n) => n.props?.['data-action'] === 'retry-account-evidence').props.onClick();
+  mounted.update({ active: true });
+  await settle();
+  t.mock.timers.tick(10_000);
+  await settle();
+  assert.equal(attemptCalls, 3, 'manual retry runs once and is consumed');
+
+  // 3. Deactivate and reactivate Starfield -> fresh cycle MUST get its normal 1 automatic retry allowance (calls 4 and 5)
+  mounted.update({ active: false });
+  succeedAfter = 5;
+  mounted.update({ active: true });
+  await settle();
+  assert.equal(attemptCalls, 4, 'reactivation starts fresh attempt');
+  t.mock.timers.tick(2000);
+  await settle();
+  tree = mounted.update({ active: true });
+  assert.equal(attemptCalls, 5, 'reactivation retains automatic retry after earlier manual retry');
+  assert.equal(f.find(tree, (n) => n.props?.['data-account-evidence-notice'] === 'true'), undefined);
+  assert.ok(f.find(tree, (n) => n.props?.['data-challenge-id'] === 'reactivated-star' && n.props?.['data-star']));
+});
+
+test('[starfield] in-memory account evidence enforces 7-day staleness expiry identically to localStorage', async (t) => {
+  const now = 1_700_000_000_000;
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now });
+  const workspaceTasks = [
+    { childId: 'w1', state: 'ended', challenge: { id: 'local-1', title: 'Local 1', baseUrl: railBase } },
+  ];
+  let failAttempts = false;
+  const f = await submitFixture(t, {
+    account: railAccount,
+    platformBase: railBase,
+    query: async ({ action }) => {
+      if (action === 'atlas_schedules') return { ok: true, memberships: {} };
+      if (action === 'my_attempts') {
+        if (failAttempts) return { ok: false, error: { code: 'unavailable' } };
+        return {
+          ok: true,
+          baseUrl: railBase,
+          attemptEvidence: [{ id: 930, challengeId: 'mem-star-1', challengeTitle: 'Memory Star', challengeTitleZh: '内存缓存赛题', score: 81, scoringState: { scoreIsFinal: true } }],
+        };
+      }
+      return { ok: true, challenges: { items: [] } };
+    },
+  });
+  f.find(f.renderElement(f.page), (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+  const view = f.component(f.renderElement(f.page), 'StarfieldView');
+  const mounted = renderWithEffects(f, view, (node, extra) => f.expand(
+    f.renderElement(node, { workspaceTasks, ...extra }),
+    ['StarfieldQuickSearch', 'StarfieldInspectorRail', 'OfficialProgressChart'],
+    'starfield-mem-expiry',
+  ));
+  t.after(() => mounted.unmount());
+
+  // Populate in-memory evidence on initial successful load
+  mounted.update({ active: true });
+  await settle();
+  let tree = mounted.update({ active: true });
+  assert.ok(f.find(tree, (n) => n.props?.['data-challenge-id'] === 'mem-star-1' && n.props?.['data-star']));
+
+  // Advance 6 hours (> 4h TTL, <= 7d stale cap) and fail refresh -> in-memory stale fallback is still preserved
+  failAttempts = true;
+  mounted.update({ active: false });
+  t.mock.timers.tick(6 * 60 * 60 * 1000);
+  mounted.update({ active: true });
+  await settle();
+  tree = mounted.update({ active: true });
+  assert.ok(f.find(tree, (n) => n.props?.['data-challenge-id'] === 'mem-star-1' && n.props?.['data-star']), 'within 7d stale cap preserves in-memory snapshot');
+  assert.equal(f.find(tree, (n) => n.props?.['data-account-evidence-notice'] === 'true')?.props['data-fallback-mode'], 'cached');
+
+  // Advance another 7 days (total > 7d) and fail refresh -> in-memory evidence expires and falls back to local tasks
+  mounted.update({ active: false });
+  t.mock.timers.tick(7 * 24 * 60 * 60 * 1000);
+  mounted.update({ active: true });
+  await settle();
+  tree = mounted.update({ active: true });
+  assert.equal(f.find(tree, (n) => n.props?.['data-challenge-id'] === 'mem-star-1' && n.props?.['data-star']), undefined, 'in-memory evidence expires after 7 days');
+  assert.equal(f.find(tree, (n) => n.props?.['data-account-evidence-notice'] === 'true')?.props['data-fallback-mode'], 'local');
+});
+
+test('[starfield] empty cached evidence prefers populated historyItems during load/error, while preserving authoritative fresh empty results', async (t) => {
+  const now = 1_700_000_000_000;
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now });
+  const authScope = JSON.stringify([railBase, railAccount]);
+  const workspaceTasks = [
+    { childId: 'w1', state: 'ended', challenge: { id: 'local-1', title: 'Local 1', baseUrl: railBase } },
+  ];
+  const historyItems = [
+    { id: 940, challengeId: 'history-populated-1', challengeTitle: 'History Star', challengeTitleZh: '已有历史赛题', baseUrl: railBase, score: 79, scoringState: { scoreIsFinal: true } },
+  ];
+
+  // 1. Cached empty [] + populated historyItems while pending and on transient failure -> prefers historyItems
+  const store = new Map([
+    ['playground.starfield.accountEvidence.v1', JSON.stringify({ authScope, items: [], savedAt: now - 10 * 60 * 1000 })],
+  ]);
+  const pending1 = deferred();
+  const f = await submitFixture(t, {
+    account: railAccount,
+    platformBase: railBase,
+    browser: { localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) } },
+    query: async ({ action }) => {
+      if (action === 'atlas_schedules') return { ok: true, memberships: {} };
+      if (action === 'my_attempts') return pending1.promise;
+      return { ok: true, challenges: { items: [] } };
+    },
+  });
+  f.find(f.renderElement(f.page), (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+  const view = f.component(f.renderElement(f.page), 'StarfieldView');
+  const mounted = renderWithEffects(f, view, (node, extra) => f.expand(
+    f.renderElement(node, { workspaceTasks, historyItems, ...extra }),
+    ['StarfieldQuickSearch', 'StarfieldInspectorRail', 'OfficialProgressChart'],
+    'starfield-empty-cache-vs-history',
+  ));
+  t.after(() => mounted.unmount());
+
+  // While loading, empty [] cache must not hide populated historyItems
+  mounted.update();
+  await settle();
+  let tree = mounted.update();
+  assert.ok(f.find(tree, (n) => n.props?.['data-challenge-id'] === 'history-populated-1' && n.props?.['data-star']), 'prefers populated historyItems over empty cache while loading');
+
+  // On transient failure, still shows populated historyItems with cached fallback mode
+  pending1.resolve({ ok: false, error: { code: 'unavailable' } });
+  await settle();
+  tree = mounted.update();
+  assert.ok(f.find(tree, (n) => n.props?.['data-challenge-id'] === 'history-populated-1' && n.props?.['data-star']), 'keeps populated historyItems on transient failure');
+  assert.equal(f.find(tree, (n) => n.props?.['data-account-evidence-notice'] === 'true')?.props['data-fallback-mode'], 'cached');
+
+  // 2. Authoritative fresh empty [] from a successful fetch is preserved even if historyItems prop still has old items
+  const fAuthEmpty = await submitFixture(t, {
+    account: railAccount,
+    platformBase: railBase,
+    query: async ({ action }) => {
+      if (action === 'atlas_schedules') return { ok: true, memberships: {} };
+      if (action === 'my_attempts') return { ok: true, baseUrl: railBase, attemptEvidence: [] };
+      return { ok: true, challenges: { items: [] } };
+    },
+  });
+  fAuthEmpty.find(fAuthEmpty.renderElement(fAuthEmpty.page), (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+  const authEmptyView = fAuthEmpty.component(fAuthEmpty.renderElement(fAuthEmpty.page), 'StarfieldView');
+  const mountedEmpty = renderWithEffects(fAuthEmpty, authEmptyView, (node) => fAuthEmpty.expand(
+    fAuthEmpty.renderElement(node, { workspaceTasks, historyItems }),
+    ['StarfieldQuickSearch', 'StarfieldInspectorRail', 'OfficialProgressChart'],
+    'starfield-authoritative-empty',
+  ));
+  t.after(() => mountedEmpty.unmount());
+  mountedEmpty.update();
+  await settle();
+  const emptyTree = mountedEmpty.update();
+  assert.equal(fAuthEmpty.find(emptyTree, (n) => n.props?.['data-challenge-id'] === 'history-populated-1' && n.props?.['data-star']), undefined, 'preserves authoritative fresh empty [] result');
+  assert.equal(fAuthEmpty.find(emptyTree, (n) => n.props?.['data-account-evidence-notice'] === 'true'), undefined);
+});

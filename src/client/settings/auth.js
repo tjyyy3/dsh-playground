@@ -148,6 +148,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, cr
     timer: null,
     retryCount: 0,
     transientUnavailable: false,
+    deferredWhileHidden: false,
     lastRecoveryAt: -Infinity,
   }).current;
   const clearRetryTimer = () => {
@@ -162,6 +163,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, cr
   };
   const runCheck = async ({ auto = false } = {}) => {
     clearRetryTimer();
+    recovery.deferredWhileHidden = false;
     if (!auto) recovery.retryCount = 0;
     const request = scope.begin('auth');
     if (!request) return;
@@ -183,18 +185,27 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, cr
     current.user, current.baseUrl, current.cliUpdate, current.reason, current.credentialDrift);
     if (isTransientAuthFailure(current)) {
       recovery.transientUnavailable = true;
-      if (recovery.retryCount < AUTH_RETRY_DELAYS_MS.length && scope.isCurrent() && isPageVisible()) {
-        const delay = AUTH_RETRY_DELAYS_MS[recovery.retryCount];
-        recovery.retryCount += 1;
-        recovery.timer = setTimeout(() => {
-          recovery.timer = null;
-          if (!scope.isCurrent() || !isPageVisible() || scope.pending('write') || scope.pending('auth')) return;
-          void runCheck({ auto: true });
-        }, delay);
-        recovery.timer?.unref?.();
+      if (recovery.retryCount < AUTH_RETRY_DELAYS_MS.length && scope.isCurrent()) {
+        if (!isPageVisible()) {
+          recovery.deferredWhileHidden = true;
+        } else {
+          const delay = AUTH_RETRY_DELAYS_MS[recovery.retryCount];
+          recovery.timer = setTimeout(() => {
+            recovery.timer = null;
+            if (!scope.isCurrent() || scope.pending('write') || scope.pending('auth')) return;
+            if (!isPageVisible()) {
+              recovery.deferredWhileHidden = true;
+              return;
+            }
+            recovery.retryCount += 1;
+            void runCheck({ auto: true });
+          }, delay);
+          recovery.timer?.unref?.();
+        }
       }
     } else {
       recovery.transientUnavailable = false;
+      recovery.deferredWhileHidden = false;
       recovery.retryCount = 0;
       recovery.lastRecoveryAt = -Infinity;
     }
@@ -211,6 +222,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, cr
     clearRetryTimer();
     recovery.retryCount = 0;
     recovery.transientUnavailable = false;
+    recovery.deferredWhileHidden = false;
     recovery.lastRecoveryAt = -Infinity;
   }, [scope]);
   React.useLayoutEffect(() => {
@@ -226,27 +238,58 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, cr
   }, [query, active]);
   React.useEffect(() => {
     const recheck = () => { void check(); };
-    const recover = () => {
+    const recover = ({ fromVisibility = false } = {}) => {
       if (!scope.isCurrent() || !recovery.transientUnavailable) return;
       if (!isPageVisible() || scope.pending('auth') || scope.pending('write')) return;
       const now = Date.now();
-      if (now - recovery.lastRecoveryAt < AUTH_RECOVERY_THROTTLE_MS) return;
+      const remaining = AUTH_RECOVERY_THROTTLE_MS - (now - recovery.lastRecoveryAt);
+      if (remaining > 0) {
+        if (fromVisibility && recovery.deferredWhileHidden && recovery.retryCount < AUTH_RETRY_DELAYS_MS.length && recovery.timer == null) {
+          recovery.timer = setTimeout(() => {
+            recovery.timer = null;
+            if (!scope.isCurrent() || !recovery.transientUnavailable || scope.pending('auth') || scope.pending('write')) return;
+            if (!isPageVisible()) {
+              recovery.deferredWhileHidden = true;
+              return;
+            }
+            if (recovery.retryCount >= AUTH_RETRY_DELAYS_MS.length) {
+              recovery.deferredWhileHidden = false;
+              return;
+            }
+            recovery.deferredWhileHidden = false;
+            recovery.lastRecoveryAt = Date.now();
+            recovery.retryCount += 1;
+            void runCheck({ auto: true });
+          }, remaining);
+          recovery.timer?.unref?.();
+        }
+        return;
+      }
+      const consumeDeferred = fromVisibility && recovery.deferredWhileHidden;
+      if (consumeDeferred && recovery.retryCount >= AUTH_RETRY_DELAYS_MS.length) {
+        recovery.deferredWhileHidden = false;
+        return;
+      }
+      recovery.deferredWhileHidden = false;
       recovery.lastRecoveryAt = now;
+      if (consumeDeferred) recovery.retryCount += 1;
       void runCheck({ auto: true });
     };
+    const onOnline = () => recover();
     const onVisibility = () => {
-      if (isPageVisible()) recover();
+      if (isPageVisible()) recover({ fromVisibility: true });
     };
     const win = globalThis.window;
     const doc = globalThis.document;
     credentialChanges?.addEventListener('message', recheck);
-    win?.addEventListener?.('online', recover);
+    win?.addEventListener?.('online', onOnline);
     doc?.addEventListener?.('visibilitychange', onVisibility);
     recheck();
     return () => {
       clearRetryTimer();
+      recovery.deferredWhileHidden = false;
       credentialChanges?.removeEventListener('message', recheck);
-      win?.removeEventListener?.('online', recover);
+      win?.removeEventListener?.('online', onOnline);
       doc?.removeEventListener?.('visibilitychange', onVisibility);
     };
   }, [scope, credentialChanges, onStatusChange]);
@@ -257,6 +300,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, cr
     clearRetryTimer();
     recovery.retryCount = 0;
     recovery.transientUnavailable = false;
+    recovery.deferredWhileHidden = false;
     scope.abort('auth');
     const readAfterWrite = scope.begin('write');
     if (!readAfterWrite) return;

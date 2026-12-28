@@ -1353,29 +1353,30 @@ test('auth check recovers on window online and document visibilitychange only wh
   await settle();
   assert.equal(authCalls, 1);
 
-  // Becoming visible triggers throttled recovery check immediately
+  // Becoming visible triggers the deferred first retry immediately (consuming 1 of the 2 bounded retries)
   doc.setVisibility('visible');
   await settle();
   assert.equal(authCalls, 2);
 
-  // Exhaust the 2 bounded auto-retries while still failing
-  t.mock.timers.tick(2500);
-  await settle();
+  // Second (final) bounded auto-retry fires at +6000ms while still failing
   t.mock.timers.tick(6000);
   await settle();
-  assert.equal(authCalls, 4);
+  assert.equal(authCalls, 3);
+  t.mock.timers.tick(2500);
+  await settle();
+  assert.equal(authCalls, 3, 'bounded retry budget stops after 2 automatic retries');
 
   // Within 10s of the last event recovery (only 8.5s elapsed), online is throttled
   fireOnline();
   await settle();
-  assert.equal(authCalls, 4, 'recovery is throttled within 10s');
+  assert.equal(authCalls, 3, 'recovery is throttled within 10s');
 
   // After 10s elapsed, online triggers recovery and restores the signed-in account
   t.mock.timers.tick(1500);
   reply = { authenticated: true, tokenSource: 'dsh', user: { id: 'recovered-1', name: 'Recovered' } };
   fireOnline();
   await settle();
-  assert.equal(authCalls, 5);
+  assert.equal(authCalls, 4);
   assert.deepEqual(statuses.at(-1), ['authenticated', 'recovered-1']);
 
   // Once authenticated, online and visibilitychange do NOT trigger extra auth checks
@@ -1384,7 +1385,7 @@ test('auth check recovers on window online and document visibilitychange only wh
   doc.setVisibility('hidden');
   doc.setVisibility('visible');
   await settle();
-  assert.equal(authCalls, 5, 'signed-in status ignores online and visibilitychange');
+  assert.equal(authCalls, 4, 'signed-in status ignores online and visibilitychange');
 
   // Listeners are cleaned up on unmount
   mounted.unmount();
@@ -1408,4 +1409,80 @@ test('auth check recovers on window online and document visibilitychange only wh
   doc.setVisibility('visible');
   await settle();
   assert.equal(rejectedCalls, 1, 'rejected status never auto-recovers on online/visibilitychange');
+});
+
+test('auth recovery deferred while hidden resumes after the remaining throttle window on visibilitychange and cleans up on unmount', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_700_000_000_000 });
+  const doc = fakeDocument(t);
+  const onlineListeners = new Set();
+  const browser = {
+    addEventListener: (type, listener) => { if (type === 'online') onlineListeners.add(listener); },
+    removeEventListener: (type, listener) => { if (type === 'online') onlineListeners.delete(listener); },
+  };
+  const fireOnline = () => { [...onlineListeners].forEach((listener) => listener()); };
+
+  let authCalls = 0;
+  let reply = { authenticated: false, reason: 'network' };
+  const statuses = [];
+  const f = await clientFixture(t, {
+    connection: { rpc: { call: async () => { authCalls += 1; return { ok: true, value: await reply }; } } },
+  }, browser);
+  const authElement = f.workbench(undefined).auth;
+  const element = { ...authElement, props: { ...authElement.props, onStatusChange: (status, user) => statuses.push([status, user?.id]) } };
+  const mounted = renderWithEffects(f, element, (node) => f.render(node.type, node.props));
+  t.after(() => mounted.unmount());
+
+  // Mount visible -> initial check fails and schedules retry #1 at +2500ms
+  mounted.update();
+  await settle();
+  assert.equal(authCalls, 1);
+
+  // Trigger an online recovery immediately (sets lastRecoveryAt = t0), which also fails and schedules retry #1 at +2500ms
+  fireOnline();
+  await settle();
+  assert.equal(authCalls, 2);
+
+  // Hide the tab before the +2500ms retry fires; the timer fires while hidden and records deferred recovery
+  doc.setVisibility('hidden');
+  t.mock.timers.tick(2500);
+  await settle();
+  assert.equal(authCalls, 2, 'hidden tab suppresses scheduled retry without losing it');
+
+  // Return to visible at t0 + 4000ms (still 6000ms remaining in the 10s throttle window)
+  t.mock.timers.tick(1500);
+  reply = { authenticated: true, tokenSource: 'dsh', user: { id: 'deferred-1', name: 'Deferred' } };
+  doc.setVisibility('visible');
+  await settle();
+  assert.equal(authCalls, 2, 'respects remaining throttle window before firing deferred retry');
+
+  t.mock.timers.tick(5999);
+  await settle();
+  assert.equal(authCalls, 2, 'does not fire before remaining throttle window expires');
+
+  t.mock.timers.tick(1);
+  await settle();
+  assert.equal(authCalls, 3, 'fires deferred recovery automatically at end of throttle window');
+  assert.deepEqual(statuses.at(-1), ['authenticated', 'deferred-1']);
+
+  // Also verify unmount cancels a scheduled deferred-throttle timer cleanly
+  let calls2 = 0;
+  const f2 = await clientFixture(t, {
+    connection: { rpc: { call: async () => { calls2 += 1; return { ok: true, value: { authenticated: false, reason: 'network' } }; } } },
+  }, browser);
+  const mounted2 = renderWithEffects(f2, f2.workbench(undefined).auth, (node) => f2.render(node.type, node.props));
+  doc.visibilityState = 'visible';
+  mounted2.update();
+  await settle();
+  fireOnline();
+  await settle();
+  assert.equal(calls2, 2);
+  doc.setVisibility('hidden');
+  t.mock.timers.tick(2500);
+  await settle();
+  t.mock.timers.tick(1500);
+  doc.setVisibility('visible');
+  mounted2.unmount();
+  t.mock.timers.tick(60_000);
+  await settle();
+  assert.equal(calls2, 2, 'unmount cancels deferred throttle timer cleanly');
 });
