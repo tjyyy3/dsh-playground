@@ -525,6 +525,15 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
           ? h('div', { className: 'pg-score-badges' }, quotaBadge(value), subtypeBadge(value))
           : null),
       h('div', { className: 'pg-score-heading-actions' },
+        Number.isFinite(finalScore) ? h('button', {
+          type: 'button',
+          className: 'pg-button pg-score-icon-btn pg-score-share-trigger',
+          'data-action': 'share-result',
+          'aria-label': msg('分享战绩', 'Share result'),
+          title: msg('分享战绩', 'Share result'),
+          onClick: () => { if (active && scope.isCurrent()) setShareState({ scope, open: true }); },
+        }, h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+          h('path', { d: 'M8 2.5v7M5.25 5.25 8 2.5l2.75 2.75M3.5 9.5v3a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1v-3' }))) : null,
         h('button', {
           type: 'button',
           className: 'pg-button pg-score-icon-btn pg-score-refresh',
@@ -634,11 +643,8 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
         [msg('评测包', 'Evaluation bundle'), missing ? msg('未收到', 'Missing') : received ? msg('已接收', 'Received') : '—'],
         [msg('提交者', 'Submitter'), value.authorName || relationText(row)],
       ].map(([name, fact]) => h('div', { key: name }, h('dt', null, name), h('dd', null, fact))))),
-    Number.isFinite(finalScore) || row.session ? h('div', { className: 'pg-actions' },
-      Number.isFinite(finalScore) ? button(msg('分享战绩', 'Share result'), () => {
-        if (active && scope.isCurrent()) setShareState({ scope, open: true });
-      }, { className: 'pg-button pg-primary pg-score-share-trigger', 'data-action': 'share-result' }) : null,
-      row.session ? button(msg('打开参赛任务', 'Open participation task'), () => { if (active && scope.isCurrent()) openTask(row.session.id); }) : null) : null,
+    row.session ? h('div', { className: 'pg-actions' },
+      button(msg('打开参赛任务', 'Open participation task'), () => { if (active && scope.isCurrent()) openTask(row.session.id); })) : null,
     shareOpen && Number.isFinite(finalScore) ? h(ShareCardModal, {
       onClose: () => setShareState({}),
       loading: Boolean(current.busy),

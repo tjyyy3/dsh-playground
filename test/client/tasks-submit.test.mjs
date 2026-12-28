@@ -1128,8 +1128,15 @@ for (const score of [94.5, 95, 0]) {
   });
 }
 
+function shareTrigger(f, root, language = 'zh') {
+  const label = language === 'zh' ? '分享战绩' : 'Share result';
+  return f.find(root, (node) => node.type === 'button' && node.props?.['data-action'] === 'share-result' && node.props?.['aria-label'] === label);
+}
+
 function openSummaryShare(t, page, language = 'zh') {
-  page.f.btn(page.tree(), language === 'zh' ? '分享战绩' : 'Share result').props.onClick();
+  const trigger = shareTrigger(page.f, page.tree(), language);
+  assert.ok(trigger, 'Scorecard header exposes Share result icon trigger');
+  trigger.props.onClick();
   const modalEl = page.f.component(page.tree(), 'ShareCardModal');
   assert.ok(modalEl, 'clicking Share result opens ShareCardModal');
   const modal = renderWithEffects(page.f, modalEl);
@@ -1145,7 +1152,7 @@ for (const [name, board] of [['hidden', { ok: true, unavailable: true }], ['empt
   test(`[scorecard] omits the benchmark for a ${name} public board`, async (t) => {
     const page = await publicScorecard(t, { board });
     assert.doesNotMatch(text(page.tree()), /公开榜最高|距榜首差/);
-    assert.ok(page.f.btn(page.tree(), '分享战绩'));
+    assert.ok(shareTrigger(page.f, page.tree(), 'zh'));
   });
 }
 
@@ -1153,7 +1160,7 @@ test('[scorecard] does not query or share provisional and hidden scores', async 
   const attempt = { ...submitFinal, scoringState: { state: 'provisional', scoreIsFinal: false, provisionalScore: 82 } };
   const page = await publicScorecard(t, { attempt });
   assert.equal(page.calls.some(([input]) => input.action === 'challenge_leaderboard'), false);
-  assert.equal(page.f.btn(page.tree(), '分享战绩'), undefined);
+  assert.equal(shareTrigger(page.f, page.tree(), 'zh'), undefined);
   assert.doesNotMatch(text(page.tree()), /公开榜最高|距榜首差/);
 });
 
@@ -1466,7 +1473,7 @@ for (const change of ['scope change', 'unmount']) {
       assert.equal(page.f.stateWrites.length, writes);
       if (change === 'scope change') {
         const tree = page.view.update({ account: 'another-reader' });
-        assert.ok(page.f.btn(tree, '分享战绩'));
+        assert.ok(shareTrigger(page.f, tree, 'zh'));
         assert.equal(page.f.component(tree, 'ShareCardModal'), undefined);
       }
     });
@@ -2092,7 +2099,7 @@ test('[scorecard] ScoringPane passes same-challenge scoreHistory to V3 Frontier 
   view.update({});
   await settle();
 
-  f.btn(view.update({}), '分享战绩').props.onClick();
+  shareTrigger(f, view.update({}), 'zh').props.onClick();
   const modalEl = f.component(view.update({}), 'ShareCardModal');
   assert.ok(modalEl);
   const modal = renderWithEffects(f, modalEl);
