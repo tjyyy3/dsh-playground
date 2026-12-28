@@ -1,4 +1,6 @@
-import { attemptScore, parsePlatformTime } from '../../../lib/task/evidence.js';
+import { publicChallengeUrl } from '../../../lib/links.js';
+import { cleanDetail } from '../../../lib/redaction.js';
+import { attemptScore, formatAttemptScore, parsePlatformTime } from '../../../lib/task/evidence.js';
 import { metricLabel } from '../shared/locale.js';
 import { msg } from '../shared/preferences.js';
 import {
@@ -15,7 +17,8 @@ import {
   stripMarkdownSyntax,
   wrapLines,
 } from '../shared/share-image.js';
-import { formatScore } from '../starfield/format.js';
+import { resolveChallengeSeries } from '../starfield/domains.js';
+import { formatScore, nebulaDisplayName } from '../starfield/format.js';
 
 // Fixed exact 4:3 poster dimensions (760 * 3 === 570 * 4 -> 1520x1140 at 2x DPR).
 const POSTER_WIDTH = 760;
@@ -66,7 +69,54 @@ export function scorecardShareFilename(attempt) {
   return sanitizeDownloadFilename(`playground-${safeChallenge}-${id}.png`, 'playground-scorecard.png');
 }
 
-export function buildScorecardShareModel({ attempt = {}, topScore, dimensions = [], competitionName, now } = {}) {
+export function resolveScorecardCompetitionName(attempt = {}, { competitionName, liveMemberships } = {}) {
+  const direct = competitionName || attempt.competitionName || '';
+  if (typeof direct === 'string' && direct.trim()) return direct.trim();
+  const cid = attempt.challengeId || attempt.id;
+  if (!cid && !attempt.competitions && !attempt.series && !attempt.season && !attempt.tags) return '';
+  const seriesList = resolveChallengeSeries({
+    id: attempt.challengeId ? String(attempt.challengeId) : '',
+    competitions: attempt.competitions,
+    series: attempt.series,
+    season: attempt.season,
+    tags: attempt.tags,
+  }, liveMemberships);
+  const named = seriesList.filter((item) => item && !item.isOther);
+  if (!named.length) return '';
+  return named.map(nebulaDisplayName).filter(Boolean).join(' · ');
+}
+
+export function buildResultSummaryText(attempt = {}, topScore) {
+  const summaryText = (value) => stripMarkdownSyntax(cleanDetail(value, { preserveLayout: true }));
+  const title = cleanDetail(summaryText(msg(attempt?.challengeTitleZh || attempt?.challengeTitle, attempt?.challengeTitle || attempt?.challengeTitleZh)))
+    || msg('Playground 赛题', 'Playground challenge');
+  const { finalScore, scoring } = attemptScore(attempt);
+  const benchmark = Number.isFinite(topScore) && Number.isFinite(finalScore)
+    ? finalScore >= topScore ? msg('（已追平或领先公开榜最高分）', ' (Matched or exceeded the top public score)')
+      : msg(`（距公开榜首差 ${formatAttemptScore(Number((topScore - finalScore).toPrecision(12)))}）`,
+        ` (${formatAttemptScore(Number((topScore - finalScore).toPrecision(12)))} behind the top public score)`)
+    : '';
+  const localPath = /^(?:[\\/~]|\.{1,2}[\\/]|[a-z]:)/i;
+  // Reject unwrapped paths before redaction can reduce them to a filename.
+  const tags = [attempt.modelTag, attempt.harness].filter((tag) => typeof tag === 'string' && tag.trim()
+    && !localPath.test(tag.trim()) && cleanDetail(tag) === tag.trim()).map(summaryText)
+    .filter((tag) => tag && !localPath.test(tag)).map((tag) => cleanDetail(tag));
+  // Share the public origin only; exclude credentials, query strings and local paths.
+  let webBase = 'https://play.bohrium.com';
+  try {
+    const base = new URL(attempt.baseUrl);
+    if (['https:', 'http:'].includes(base.protocol)) webBase = base.origin;
+  } catch {}
+  const challengeId = /^[a-z0-9][a-z0-9._-]{0,199}$/i.test(attempt.challengeId) ? attempt.challengeId : '';
+  return [msg('【Bohrium Playground 战绩】', 'Bohrium Playground result'),
+    `${msg('赛题：', 'Challenge: ')}${title}`,
+    `${msg('最终得分：', 'Final score: ')}${formatAttemptScore(finalScore, scoring.scoreMax)}${benchmark}`,
+    `${msg('提交编号：', 'Attempt: ')}#${attempt.id}`,
+    tags.length ? `${msg('模型 / Harness：', 'Model / Harness: ')}${tags.join(' · ')}` : null,
+    challengeId ? `${msg('赛题链接：', 'Challenge link: ')}${publicChallengeUrl(webBase, challengeId)}` : null].filter(Boolean).join('\n');
+}
+
+export function buildScorecardShareModel({ attempt = {}, topScore, dimensions = [], competitionName, liveMemberships, scoreHistory = [], now } = {}) {
   const { finalScore, referenceScore, scoreIsFinal, scoring } = attemptScore(attempt);
   const score = Number.isFinite(finalScore) ? finalScore : referenceScore;
   const isFinal = Number.isFinite(finalScore) || scoreIsFinal;
@@ -82,7 +132,7 @@ export function buildScorecardShareModel({ attempt = {}, topScore, dimensions = 
   const title = sanitizeShareText(stripMarkdownSyntax(rawTitle), { maxChars: 120 })
     || msg('Playground 赛题', 'Playground challenge');
 
-  const rawComp = competitionName || attempt.competitionName || '';
+  const rawComp = resolveScorecardCompetitionName(attempt, { competitionName, liveMemberships });
   const competition = sanitizeShareText(stripMarkdownSyntax(rawComp), { maxChars: 48 });
 
   const idPart = attempt.id != null && String(attempt.id).trim() ? `#${sanitizeShareText(String(attempt.id), { maxChars: 24 })}` : '#—';
@@ -162,6 +212,7 @@ export function buildScorecardShareModel({ attempt = {}, topScore, dimensions = 
     sotaRatio,
     dimensions: renderedDimensions,
     totalDimensions: validDims.length,
+    scoreHistory: Array.isArray(scoreHistory) ? scoreHistory : [],
     dateText,
     footerMeta,
   };

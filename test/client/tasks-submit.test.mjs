@@ -795,9 +795,10 @@ test('[score feedback] only the open detail receives bounded plain text and the 
   assert.deepEqual(findAll(feedback, (node) => node.type === 'p').map(text), [details.summary, details.info]);
   assert.equal(findAll(feedback, (node) => ['a', 'b'].includes(node.type) || node.props?.dangerouslySetInnerHTML).length, 0);
 
+  const refreshBtn = (tree) => f.find(tree, (node) => node.type === 'button' && node.props?.['aria-label'] === '刷新此条提交结果');
   const refresh = async () => {
-    const read = f.btn(view.update(), '刷新结果').props.onClick();
-    assert.doesNotMatch(text(view.update()), /主办方手动设定|Evaluator score|转人工评审/);
+    const read = refreshBtn(view.update()).props.onClick();
+    assert.equal(refreshBtn(view.update()).props.disabled, true);
     await read;
     return text(view.update());
   };
@@ -853,7 +854,7 @@ test('[score feedback] switching readers or signing out invalidates detail for t
   assert.doesNotMatch(text(render('A')), /Reader A only|主办方手动设定/);
   await settle();
   assert.match(text(render('A')), /主办方手动设定.*Reader A only/);
-  const pending = f.btn(render('A'), '刷新结果').props.onClick();
+  const pending = f.find(render('A'), (node) => node.type === 'button' && node.props?.['aria-label'] === '刷新此条提交结果').props.onClick();
   assert.doesNotMatch(text(render('B')), /Reader A only|主办方手动设定/);
   assert.equal(signals[1].aborted, true);
   newer.resolve(hidden);
@@ -908,7 +909,7 @@ for (const [code, message] of [
     await settle();
     assert.match(text(view.update()), /Previous reader feedback/);
 
-    const pending = f.btn(view.update(), '刷新结果').props.onClick();
+    const pending = f.find(view.update(), (node) => node.type === 'button' && node.props?.['aria-label'] === '刷新此条提交结果').props.onClick();
     await f.btn(scores(), '加载更多').props.onClick();
     const blocked = scores();
     const notice = f.renderElement(f.component(blocked, 'HistoryNotice'));
@@ -940,7 +941,7 @@ test('[score feedback] an older score can supply feedback and equal revisions ke
   const view = renderWithEffects(f, card());
   const draw = () => view.update(card().props);
   const header = (tree) => text(f.find(tree, (node) => node.props?.className === 'pg-score-hero'));
-  const refresh = () => f.btn(draw(), '刷新结果').props.onClick();
+  const refresh = () => f.find(draw(), (node) => node.type === 'button' && node.props?.['aria-label'] === '刷新此条提交结果').props.onClick();
   draw();
   await settle();
   assert.match(header(draw()), /63 \/ 150/);
@@ -955,7 +956,7 @@ test('[score feedback] an older score can supply feedback and equal revisions ke
 
   detail = matching;
   const reread = refresh();
-  assert.doesNotMatch(text(draw()), /Earlier scoring feedback|主办方手动设定/);
+  assert.match(text(draw()), /Earlier scoring feedback/, 'preserves previous detail while refreshing the same scope');
   await reread;
   assert.match(header(draw()), /63 \/ 150/);
   assert.match(text(pane()), /63 \/ 150/);
@@ -984,7 +985,7 @@ test('[submit-race] refreshes score details when the same attempt gains a final 
   initial.resolve(old);
   await settle();
   assert.match(text(view.update(card(evaluating).props)), /oldMetric/);
-  const manual = f.btn(view.update(card(evaluating).props), '刷新结果').props.onClick();
+  const manual = f.find(view.update(card(evaluating).props), (node) => node.type === 'button' && node.props?.['aria-label'] === '刷新此条提交结果').props.onClick();
   assert.equal(inputs.length, 2);
   assert.equal(inputs[0].sync, false);
   assert.equal(inputs[1].sync, undefined);
@@ -1127,12 +1128,24 @@ for (const score of [94.5, 95, 0]) {
   });
 }
 
+function openSummaryShare(t, page, language = 'zh') {
+  page.f.btn(page.tree(), language === 'zh' ? '分享战绩' : 'Share result').props.onClick();
+  const modalEl = page.f.component(page.tree(), 'ShareCardModal');
+  assert.ok(modalEl, 'clicking Share result opens ShareCardModal');
+  const modal = renderWithEffects(page.f, modalEl);
+  t.after(() => modal.unmount());
+  return {
+    modal,
+    tree: () => modal.update(page.f.component(page.tree(), 'ShareCardModal')?.props || modalEl.props),
+  };
+}
+
 for (const [name, board] of [['hidden', { ok: true, unavailable: true }], ['empty', { ok: true, challengeId: 'fixture', topScore: 0, sampleCount: 0 }],
   ['other challenge', { ok: true, challengeId: 'other', topScore: 99, sampleCount: 20 }], ['failed', { ok: false }]]) {
   test(`[scorecard] omits the benchmark for a ${name} public board`, async (t) => {
     const page = await publicScorecard(t, { board });
     assert.doesNotMatch(text(page.tree()), /公开榜最高|距榜首差/);
-    assert.ok(page.f.btn(page.tree(), '复制战绩摘要'));
+    assert.ok(page.f.btn(page.tree(), '分享战绩'));
   });
 }
 
@@ -1140,7 +1153,7 @@ test('[scorecard] does not query or share provisional and hidden scores', async 
   const attempt = { ...submitFinal, scoringState: { state: 'provisional', scoreIsFinal: false, provisionalScore: 82 } };
   const page = await publicScorecard(t, { attempt });
   assert.equal(page.calls.some(([input]) => input.action === 'challenge_leaderboard'), false);
-  assert.equal(page.f.btn(page.tree(), '复制战绩摘要'), undefined);
+  assert.equal(page.f.btn(page.tree(), '分享战绩'), undefined);
   assert.doesNotMatch(text(page.tree()), /公开榜最高|距榜首差/);
 });
 
@@ -1163,11 +1176,12 @@ test('[scorecard] copies a plain-text public result, excluding credentials, iden
     token: 'synthetic-token-secret', accountId: 'private-account-id', cwd: '/private/workspace', outputs_path: 'C:\\private\\bundle.zip',
     scorecard: JSON.stringify({ private: 'Bearer synthetic-scorecard-secret', path: '/private/run' }) };
   const page = await publicScorecard(t, { attempt });
-  await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+  const share = openSummaryShare(t, page);
+  await page.f.btn(share.tree(), '复制文字摘要').props.onClick();
   assert.deepEqual(copied, ['【Bohrium Playground 战绩】\n赛题：Test challenge\n最终得分：71.5（距公开榜首差 23）\n提交编号：#21\n模型 / Harness：model-v1 · dsh-v2\n赛题链接：https://example.test/challenge/fixture']);
   assert.doesNotMatch(copied[0], /synthetic-|private|Bearer|author|account|token|@|[A-Z]:\\|\/private\//i);
   assert.doesNotMatch(copied[0], /^(?:#{1,6}\s|-\s)|\*\*|`/m);
-  const tree = page.tree();
+  const tree = share.tree();
   assert.equal(page.f.btn(tree, '✓ 已复制').props['data-copied'], 'true');
   const status = page.f.find(tree, (node) => node.props?.role === 'status');
   assert.equal(status.props.className, 'pg-sr-only');
@@ -1182,7 +1196,8 @@ for (const harness of ['/harness', './local/harness', '~/local/harness'].flatMap
     let copied;
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: async (value) => { copied = value; } } } });
     const page = await publicScorecard(t, { attempt: { ...submitFinal, harness } });
-    await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+    const share = openSummaryShare(t, page);
+    await page.f.btn(share.tree(), '复制文字摘要').props.onClick();
     assert.doesNotMatch(copied, /模型 \/ Harness|local|\/harness/);
   });
 }
@@ -1194,15 +1209,16 @@ for (const mode of ['unavailable', 'denied']) {
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: mode === 'unavailable' ? undefined
       : { clipboard: { writeText: async () => { throw Error('Denied'); } } } });
     const page = await publicScorecard(t, { board: { ok: true, unavailable: true } });
-    await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
-    const preview = page.f.find(page.tree(), (node) => node.type === 'textarea');
+    const share = openSummaryShare(t, page);
+    await page.f.btn(share.tree(), '复制文字摘要').props.onClick();
+    const preview = page.f.find(share.tree(), (node) => node.type === 'textarea');
     assert.equal(preview.props.readOnly, true);
     assert.equal(preview.props['aria-label'], '战绩摘要');
     assert.match(preview.props.value, /最终得分：71\.5\n提交编号：#21/);
     assert.doesNotMatch(preview.props.value, /公开榜|undefined|null/);
     assert.doesNotMatch(preview.props.value, /^(?:#{1,6}\s|-\s)|\*\*|`/m);
-    assert.equal(page.f.btn(page.tree(), '复制战绩摘要').props['data-copied'], undefined);
-    assert.match(text(page.tree()), /请选中文本手动复制/);
+    assert.equal(page.f.btn(share.tree(), '复制文字摘要').props['data-copied'], undefined);
+    assert.match(text(share.tree()), /请选中文本手动复制/);
   });
 }
 
@@ -1214,7 +1230,8 @@ test('[scorecard] shares English public labels and redacts unsafe title and opti
   const page = await publicScorecard(t, { browser: { localStorage: { getItem: (key) => key.endsWith('language') ? 'en' : null } },
     attempt: { ...submitFinal, challengeTitle: '## **Challenge** [example](file:///private/run) Bearer synthetic-title-secret private@example.test', modelTag: '**Bearer synthetic-tag-secret**', harness: 'C:\\private\\harness' } });
   assert.match(text(page.tree()).replace(/\s+/g, ' '), /Top public score 94\.5 · 23 behind top/);
-  await page.f.btn(page.tree(), 'Copy result summary').props.onClick();
+  const share = openSummaryShare(t, page, 'en');
+  await page.f.btn(share.tree(), 'Copy text summary').props.onClick();
   assert.match(copied, /^Bohrium Playground result\nChallenge: /);
   assert.match(copied, /Final score: 71\.5/);
   assert.match(copied, /\(23 behind the top public score\)/);
@@ -1222,8 +1239,8 @@ test('[scorecard] shares English public labels and redacts unsafe title and opti
   assert.doesNotMatch(copied, /synthetic-(?:tag|title)-secret|private@example\.test|C:\\|\/private\/|Model \/ Harness/);
   assert.match(copied, /Challenge: Challenge example/);
   assert.doesNotMatch(copied, /^(?:#{1,6}\s|-\s)|\*\*|`|\\[\[\]]/m);
-  assert.equal(page.f.btn(page.tree(), '✓ Copied').props['data-copied'], 'true');
-  assert.equal(text(page.f.find(page.tree(), (node) => node.props?.role === 'status')), 'Result summary copied');
+  assert.equal(page.f.btn(share.tree(), '✓ Copied').props['data-copied'], 'true');
+  assert.equal(text(page.f.find(share.tree(), (node) => node.props?.role === 'status')), 'Result summary copied');
 });
 
 function mockClipboard(t, writeText) {
@@ -1243,7 +1260,8 @@ for (const language of ['zh', 'en']) {
         modelTag: '**model_v1_build_2**', harness: '[Harness](#runner) `dsh-v2`' },
       board: { ok: true, unavailable: true },
     });
-    await page.f.btn(page.tree(), language === 'zh' ? '复制战绩摘要' : 'Copy result summary').props.onClick();
+    const share = openSummaryShare(t, page, language);
+    await page.f.btn(share.tree(), language === 'zh' ? '复制文字摘要' : 'Copy text summary').props.onClick();
     const lines = copied.split('\n');
     assert.equal(lines[1], `${language === 'zh' ? '赛题：' : 'Challenge: '}Readable score details draft Useful result Follow-up`);
     assert.equal(lines[4], `${language === 'zh' ? '模型 / Harness：' : 'Model / Harness: '}model_v1_build_2 · Harness dsh-v2`);
@@ -1260,7 +1278,8 @@ test('[scorecard] falls back when formatting has no readable title or tag text',
     attempt: { ...submitFinal, challengeTitle: '### **``**', modelTag: '**``**', harness: '~~~~' },
     board: { ok: true, unavailable: true },
   });
-  await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+  const share = openSummaryShare(t, page);
+  await page.f.btn(share.tree(), '复制文字摘要').props.onClick();
   assert.match(copied, /\n赛题：Playground 赛题\n/);
   assert.doesNotMatch(copied, /模型 \/ Harness|\*|`|~~/);
   assert.ok(copied.split('\n').at(-1).endsWith(`/challenge/${submitFinal.challengeId}`));
@@ -1274,7 +1293,8 @@ for (const challengeId of [undefined, null, '', 'invalid challenge id']) {
       attempt: { ...submitFinal, challengeId, challengeTitle: '**Readable**' },
       board: { ok: true, unavailable: true },
     });
-    await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+    const share = openSummaryShare(t, page);
+    await page.f.btn(share.tree(), '复制文字摘要').props.onClick();
     assert.equal(copied, '【Bohrium Playground 战绩】\n赛题：Readable\n最终得分：71.5\n提交编号：#21');
   });
 }
@@ -1301,7 +1321,8 @@ for (const language of ['zh', 'en']) {
         attempt: { ...submitFinal, scoringState: { scoreIsFinal: true, displayScore: score } },
         board: { ok: true, challengeId: submitFinal.challengeId, topScore, sampleCount: 1 },
       });
-      await page.f.btn(page.tree(), language === 'zh' ? '复制战绩摘要' : 'Copy result summary').props.onClick();
+      const share = openSummaryShare(t, page, language);
+      await page.f.btn(share.tree(), language === 'zh' ? '复制文字摘要' : 'Copy text summary').props.onClick();
       if (gap) assert.ok(copied.includes(language === 'zh' ? `（距公开榜首差 ${gap}）` : ` (${gap} behind the top public score)`));
       else {
         assert.match(copied, language === 'zh' ? /（已追平或领先公开榜最高分）/ : /\(Matched or exceeded the top public score\)/);
@@ -1319,7 +1340,8 @@ test('[scorecard] omits an unavailable benchmark and invalid public link while r
     attempt: { ...submitFinal, challengeTitle: undefined, challengeId: 'invalid challenge id' },
     board: { ok: true, unavailable: true },
   });
-  await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+  const share = openSummaryShare(t, page);
+  await page.f.btn(share.tree(), '复制文字摘要').props.onClick();
   assert.equal(copied, '【Bohrium Playground 战绩】\n赛题：Playground 赛题\n最终得分：71.5\n提交编号：#21');
 });
 
@@ -1327,18 +1349,19 @@ test('[scorecard] resets the copied label and hidden announcement after 2500ms',
   const clock = copyClock(t);
   mockClipboard(t, async () => {});
   const page = await publicScorecard(t);
-  const status = () => page.f.find(page.tree(), (node) => node.props?.role === 'status');
+  const share = openSummaryShare(t, page);
+  const status = () => page.f.find(share.tree(), (node) => node.props?.role === 'status');
   assert.equal(status().props.className, 'pg-sr-only');
   assert.equal(text(status()), '');
-  await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
-  const copied = page.f.btn(page.tree(), '✓ 已复制');
+  await page.f.btn(share.tree(), '复制文字摘要').props.onClick();
+  const copied = page.f.btn(share.tree(), '✓ 已复制');
   assert.equal(copied.props['data-copied'], 'true');
-  assert.equal(copied.props['data-copy-label'], '复制战绩摘要');
+  assert.equal(copied.props['data-copy-label'], '复制文字摘要');
   clock.tick(2499);
-  assert.ok(page.f.btn(page.tree(), '✓ 已复制'));
+  assert.ok(page.f.btn(share.tree(), '✓ 已复制'));
   assert.equal(text(status()), '已复制战绩摘要');
   clock.tick(1);
-  assert.equal(page.f.btn(page.tree(), '复制战绩摘要').props['data-copied'], undefined);
+  assert.equal(page.f.btn(share.tree(), '复制文字摘要').props['data-copied'], undefined);
   assert.equal(text(status()), '');
 });
 
@@ -1347,15 +1370,16 @@ test('[scorecard] restarts the copied-label timeout on repeated copy', async (t)
   const writeText = t.mock.fn(async () => {});
   mockClipboard(t, writeText);
   const page = await publicScorecard(t);
-  await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+  const share = openSummaryShare(t, page);
+  await page.f.btn(share.tree(), '复制文字摘要').props.onClick();
   clock.tick(2000);
-  await page.f.btn(page.tree(), '✓ 已复制').props.onClick();
+  await page.f.btn(share.tree(), '✓ 已复制').props.onClick();
   clock.tick(500);
-  assert.ok(page.f.btn(page.tree(), '✓ 已复制'));
+  assert.ok(page.f.btn(share.tree(), '✓ 已复制'));
   clock.tick(1999);
-  assert.ok(page.f.btn(page.tree(), '✓ 已复制'));
+  assert.ok(page.f.btn(share.tree(), '✓ 已复制'));
   clock.tick(1);
-  assert.ok(page.f.btn(page.tree(), '复制战绩摘要'));
+  assert.ok(page.f.btn(share.tree(), '复制文字摘要'));
   assert.equal(writeText.mock.callCount(), 2);
   assert.equal(clock.callbacks.length, 2);
   assert.equal(clock.callbacks[0].mock.callCount(), 0, 'the first reset timer was cancelled');
@@ -1368,15 +1392,16 @@ for (const change of ['attempt', 'account', 'inactive']) {
     const writeText = t.mock.fn(async () => {});
     mockClipboard(t, writeText);
     const page = await publicScorecard(t);
-    const oldCopy = page.f.btn(page.tree(), '复制战绩摘要').props.onClick;
+    const share = openSummaryShare(t, page);
+    const oldCopy = page.f.btn(share.tree(), '复制文字摘要').props.onClick;
     await oldCopy();
     const props = change === 'attempt' ? { row: { ...page.element.props.row, attempt: submitOlder, observation: 'older' } }
       : change === 'account' ? { account: 'another-reader' } : { active: false };
     page.view.update(props);
     await settle();
     const tree = page.view.update(props);
-    assert.ok(page.f.btn(tree, '复制战绩摘要'));
-    assert.equal(text(page.f.find(tree, (node) => node.props?.role === 'status')), '');
+    assert.equal(page.f.component(tree, 'ShareCardModal'), undefined, 'scope change closes ShareCardModal');
+    share.modal.unmount();
     const writes = page.f.stateWrites.length;
     clock.tick(3000);
     await oldCopy();
@@ -1390,8 +1415,9 @@ test('[scorecard] releases the copied-label timer on unmount', async (t) => {
   const clock = copyClock(t);
   mockClipboard(t, async () => {});
   const page = await publicScorecard(t);
-  await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
-  page.view.unmount();
+  const share = openSummaryShare(t, page);
+  await page.f.btn(share.tree(), '复制文字摘要').props.onClick();
+  share.modal.unmount();
   const writes = page.f.stateWrites.length;
   clock.tick(3000);
   assert.equal(clock.callbacks[0].mock.callCount(), 0, 'unmount cancelled the reset timer');
@@ -1403,14 +1429,15 @@ test('[scorecard] keeps the manual-copy fallback if a repeated copy is denied', 
   let denied = false;
   mockClipboard(t, async () => { if (denied) throw Error('Denied'); });
   const page = await publicScorecard(t);
-  await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+  const share = openSummaryShare(t, page);
+  await page.f.btn(share.tree(), '复制文字摘要').props.onClick();
   denied = true;
-  await page.f.btn(page.tree(), '✓ 已复制').props.onClick();
+  await page.f.btn(share.tree(), '✓ 已复制').props.onClick();
   clock.tick(3000);
   assert.equal(clock.callbacks[0].mock.callCount(), 0);
-  assert.ok(page.f.btn(page.tree(), '复制战绩摘要'));
-  assert.match(text(page.tree()), /请选中文本手动复制/);
-  assert.equal(page.f.find(page.tree(), (node) => node.type === 'textarea').props.readOnly, true);
+  assert.ok(page.f.btn(share.tree(), '复制文字摘要'));
+  assert.match(text(share.tree()), /请选中文本手动复制/);
+  assert.equal(page.f.find(share.tree(), (node) => node.type === 'textarea').props.readOnly, true);
 });
 
 for (const change of ['scope change', 'unmount']) {
@@ -1420,11 +1447,15 @@ for (const change of ['scope change', 'unmount']) {
       const pending = deferred();
       mockClipboard(t, () => pending.promise);
       const page = await publicScorecard(t);
-      const copying = page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
-      if (change === 'unmount') page.view.unmount();
-      else {
+      const share = openSummaryShare(t, page);
+      const copying = page.f.btn(share.tree(), '复制文字摘要').props.onClick();
+      if (change === 'unmount') {
+        share.modal.unmount();
+        page.view.unmount();
+      } else {
         page.view.update({ account: 'another-reader' });
         await settle();
+        share.modal.unmount();
       }
       const writes = page.f.stateWrites.length;
       if (outcome === 'success') pending.resolve();
@@ -1435,9 +1466,8 @@ for (const change of ['scope change', 'unmount']) {
       assert.equal(page.f.stateWrites.length, writes);
       if (change === 'scope change') {
         const tree = page.view.update({ account: 'another-reader' });
-        assert.ok(page.f.btn(tree, '复制战绩摘要'));
-        assert.equal(page.f.find(tree, (node) => node.type === 'textarea'), undefined);
-        assert.equal(text(page.f.find(tree, (node) => node.props?.role === 'status')), '');
+        assert.ok(page.f.btn(tree, '分享战绩'));
+        assert.equal(page.f.component(tree, 'ShareCardModal'), undefined);
       }
     });
   }
@@ -1449,17 +1479,18 @@ test('[scorecard] lets the latest repeated copy own feedback when clipboard repl
   const replies = [first, latest];
   mockClipboard(t, () => replies.shift().promise);
   const page = await publicScorecard(t);
-  const copy = page.f.btn(page.tree(), '复制战绩摘要').props.onClick;
+  const share = openSummaryShare(t, page);
+  const copy = page.f.btn(share.tree(), '复制文字摘要').props.onClick;
   const earlier = copy(), newer = copy();
   latest.resolve();
   await newer;
   first.reject(Error('Denied'));
   await earlier;
-  assert.ok(page.f.btn(page.tree(), '✓ 已复制'));
-  assert.equal(page.f.find(page.tree(), (node) => node.type === 'textarea'), undefined);
+  assert.ok(page.f.btn(share.tree(), '✓ 已复制'));
+  assert.equal(page.f.find(share.tree(), (node) => node.type === 'textarea'), undefined);
   assert.equal(clock.callbacks.length, 1);
   clock.tick(2500);
-  assert.ok(page.f.btn(page.tree(), '复制战绩摘要'));
+  assert.ok(page.f.btn(share.tree(), '复制文字摘要'));
 });
 
 test('[scorecard] ignores a late leaderboard after switching the selected challenge', async (t) => {
@@ -1904,12 +1935,16 @@ test('[B28] submissions history caches across tab switches for 60s, revalidates 
     challengeTitles: [['fixture', { title: 'Fixture challenge', titleZh: '测试赛题一' }], ['new-ch', { title: 'New Challenge', titleZh: '新赛题二' }]],
   };
   let calls = 0;
+  let initialLimit = null;
   let pendingRefresh = null;
   const f = await submitFixture(t, {
     query: (input) => {
       if (input.action !== 'my_attempts') return { ok: true };
       calls += 1;
-      if (calls === 1) return Promise.resolve(firstBatch);
+      if (calls === 1) {
+        initialLimit = input.limit;
+        return Promise.resolve(firstBatch);
+      }
       pendingRefresh = deferred();
       return pendingRefresh.promise;
     },
@@ -1917,11 +1952,12 @@ test('[B28] submissions history caches across tab switches for 60s, revalidates 
   const page = renderWithEffects(f, f.page);
   t.after(() => page.unmount());
 
-  // First entry into Submissions and scores loads once.
+  // First entry into Submissions and scores loads once with balanced page size 15.
   f.btn(page.update(), '提交记录与评分').props.onClick();
   page.update();
   await settle();
   assert.equal(calls, 1);
+  assert.equal(initialLimit, 15);
   let scores = f.renderElement(f.component(page.update(), 'ScoringPane'));
   assert.match(text(scores), /#21/);
 

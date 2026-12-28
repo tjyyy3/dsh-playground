@@ -376,6 +376,79 @@ export function wrapLines(ctx, text, maxWidth, { maxLines = Infinity, ellipsis =
 
 export const BRAND_FOOTER_TEXT = 'Powered by Playground Workbench · DSH';
 
+// Official Playground Workbench "Ag" icon vector path from root icon.svg (32x32 viewBox).
+export const AG_LOGO_PATH_D = 'M16.89062 20.5H10.85156V19.89062Q11.27344 19.85938 11.84375 19.73828Q12.41406 19.61719 12.41406 19.4375Q12.41406 19.375 12.40234 19.29688Q12.39062 19.21875 12.33594 19.08594L11.39062 16.78906H7.5625Q7.429688 17.10938 7.269531 17.53906Q7.109375 17.96875 6.992188 18.30469Q6.84375 18.74219 6.816406 18.9375Q6.789062 19.13281 6.789062 19.21094Q6.789062 19.46094 7.167969 19.63672Q7.546875 19.8125 8.429688 19.89062V20.5H3.882812V19.89062Q4.140625 19.875 4.464844 19.80859Q4.789062 19.74219 4.976562 19.625Q5.296875 19.4375 5.519531 19.16406Q5.742188 18.89062 5.890625 18.51562Q6.796875 16.32031 7.707031 14.11719Q8.617188 11.91406 9.71875 9.257812H11.28125Q12.8125 13.02344 13.67969 15.21094Q14.54688 17.39844 15.15625 18.83594Q15.25781 19.07031 15.41406 19.26172Q15.57031 19.45312 15.85938 19.625Q16.07812 19.75 16.36719 19.8125Q16.65625 19.875 16.89062 19.89062ZM11.07031 16.01562 9.460938 12 7.875 16.01562Z M25.65625 13.625H23.9375Q24.24219 13.96875 24.39453 14.35156Q24.54688 14.73438 24.54688 15.14844Q24.54688 15.6875 24.25781 16.16016Q23.96875 16.63281 23.5 16.92969Q23.02344 17.23438 22.38281 17.40625Q21.74219 17.57812 20.99219 17.57812H19.71875Q19.625 17.64844 19.51172 17.80078Q19.39844 17.95312 19.39844 18.09375Q19.39844 18.4375 19.67188 18.57031Q19.94531 18.70312 20.66406 18.71875Q21.375 18.73438 22.10156 18.77734Q22.82812 18.82031 23.14062 18.82812Q23.59375 18.85156 24.03906 19.01172Q24.48438 19.17188 24.8125 19.42969Q25.17188 19.70312 25.40625 20.12891Q25.64062 20.55469 25.64062 21.10938Q25.64062 21.70312 25.35547 22.22656Q25.07031 22.75 24.48438 23.13281Q23.86719 23.53125 23.00391 23.75Q22.14062 23.96875 20.86719 23.96875Q18.8125 23.96875 17.74219 23.46875Q16.67188 22.96875 16.67188 21.96875Q16.67188 21.35156 17.25 20.95312Q17.82812 20.55469 19.04688 20.51562V20.42188Q18.32812 20.17969 17.92578 19.77734Q17.52344 19.375 17.52344 18.84375Q17.52344 18.51562 17.68359 18.28906Q17.84375 18.0625 18.09375 17.89062Q18.3125 17.74219 18.625 17.63672Q18.9375 17.53125 19.14844 17.46875V17.38281Q18.09375 16.99219 17.59766 16.42969Q17.10156 15.86719 17.10156 15.05469Q17.10156 13.90625 18.16016 13.21875Q19.21875 12.53125 20.84375 12.53125Q21.375 12.53125 21.87109 12.62109Q22.36719 12.71094 22.625 12.78125H25.65625ZM21.99219 15.11719Q21.99219 14.20312 21.70312 13.67188Q21.41406 13.14062 20.8125 13.14062Q20.50781 13.14062 20.28125 13.28516Q20.05469 13.42969 19.91406 13.70312Q19.78125 13.96875 19.73438 14.32422Q19.6875 14.67969 19.6875 15.05469Q19.6875 15.90625 19.98438 16.45312Q20.28125 17 20.82812 17Q21.39062 17 21.69141 16.50781Q21.99219 16.01562 21.99219 15.11719ZM23.30469 21.67969Q23.30469 21.41406 23.15625 21.15234Q23.00781 20.89062 22.49219 20.72656Q22.21094 20.67969 21.56641 20.66406Q20.92188 20.64844 19.79688 20.64844Q19.52344 20.88281 19.33984 21.20312Q19.15625 21.52344 19.15625 21.97656Q19.15625 22.17188 19.26562 22.40625Q19.375 22.64062 19.60938 22.84375Q19.88281 23.07031 20.21875 23.19922Q20.55469 23.32812 21.23438 23.32812Q22.24219 23.32812 22.77344 22.9375Q23.30469 22.54688 23.30469 21.67969Z';
+
+let cachedAgPath2D = null;
+
+function traceSvgPathToCtx(ctx, pathData) {
+  const tokens = pathData.match(/[MLHVQZ]|-?(?:\d+\.?\d*|\.\d+)/gi) || [];
+  let i = 0;
+  let cmd = '';
+  let cx = 0;
+  let cy = 0;
+  ctx.beginPath();
+  while (i < tokens.length) {
+    if (/^[MLHVQZ]$/i.test(tokens[i])) {
+      cmd = tokens[i++];
+      if (cmd === 'Z' || cmd === 'z') {
+        ctx.closePath();
+        continue;
+      }
+    }
+    if (cmd === 'M') {
+      cx = Number(tokens[i++]);
+      cy = Number(tokens[i++]);
+      ctx.moveTo(cx, cy);
+      cmd = 'L';
+    } else if (cmd === 'L') {
+      cx = Number(tokens[i++]);
+      cy = Number(tokens[i++]);
+      ctx.lineTo(cx, cy);
+    } else if (cmd === 'H') {
+      cx = Number(tokens[i++]);
+      ctx.lineTo(cx, cy);
+    } else if (cmd === 'V') {
+      cy = Number(tokens[i++]);
+      ctx.lineTo(cx, cy);
+    } else if (cmd === 'Q') {
+      const cpx = Number(tokens[i++]);
+      const cpy = Number(tokens[i++]);
+      cx = Number(tokens[i++]);
+      cy = Number(tokens[i++]);
+      ctx.quadraticCurveTo(cpx, cpy, cx, cy);
+    } else {
+      i += 1;
+    }
+  }
+}
+
+export function drawBrandLogoTile(ctx, x, y, size = 20) {
+  const scale = size / 32;
+  ctx.save();
+  ctx.translate?.(x, y);
+  ctx.scale?.(scale, scale);
+
+  // Rounded 32x32 tile (rx=6) with official #1a1a2e base & #30314a right accent bar.
+  roundRect(ctx, 0, 0, 32, 32, 6);
+  ctx.fillStyle = '#1a1a2e';
+  ctx.fill();
+  ctx.clip?.();
+  ctx.fillStyle = '#30314a';
+  ctx.fillRect(26.5, 0, 5.5, 32);
+
+  // Official gold #e8c547 serif "Ag" vector emblem.
+  ctx.fillStyle = '#e8c547';
+  if (typeof globalThis.Path2D === 'function') {
+    if (!cachedAgPath2D) cachedAgPath2D = new globalThis.Path2D(AG_LOGO_PATH_D);
+    ctx.fill(cachedAgPath2D);
+  } else {
+    traceSvgPathToCtx(ctx, AG_LOGO_PATH_D);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 export function drawBrandFooter(ctx, width, height, palette, leftMeta = '', { footerHeight = 48, paddingX = 28 } = {}) {
   const topY = height - footerHeight;
   const centerY = topY + footerHeight / 2;
@@ -389,26 +462,18 @@ export function drawBrandFooter(ctx, width, height, palette, leftMeta = '', { fo
   ctx.lineTo(width - paddingX, topY + 0.5);
   ctx.stroke();
 
-  // Right-aligned restrained brand badge: crisp P mark + Powered by Playground Workbench · DSH
+  // Right-aligned restrained brand badge: official Playground Ag logo tile + Powered by Playground Workbench · DSH
   ctx.font = `500 11.5px ${SHARE_FONT_SANS}`;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'right';
   const brandTextWidth = measureTextWidth(ctx, BRAND_FOOTER_TEXT);
-  const badgeSize = 18;
-  const badgeGap = 7;
+  const badgeSize = 20;
+  const badgeGap = 8;
   const rightX = width - paddingX;
   const badgeX = rightX - brandTextWidth - badgeGap - badgeSize;
   const badgeY = centerY - badgeSize / 2;
 
-  roundRect(ctx, badgeX, badgeY, badgeSize, badgeSize, 5);
-  ctx.fillStyle = palette.accent;
-  ctx.fill();
-
-  ctx.font = `700 11.5px ${SHARE_FONT_TITLE}`;
-  ctx.fillStyle = palette.accentText;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('P', badgeX + badgeSize / 2, centerY + 0.5);
+  drawBrandLogoTile(ctx, badgeX, badgeY, badgeSize);
 
   ctx.font = `500 11.5px ${SHARE_FONT_SANS}`;
   ctx.fillStyle = palette.label;

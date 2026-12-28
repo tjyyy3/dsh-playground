@@ -1,10 +1,12 @@
 import * as React from 'react';
-import { attemptScore } from '../../../lib/task/evidence.js';
+import { attemptScore, scoreDimensions } from '../../../lib/task/evidence.js';
 import { h } from '../shared/react.js';
 import { msg, usePluginLanguage } from '../shared/preferences.js';
 import { useBookmarks } from '../shared/bookmarks.js';
+import { ShareCardModal } from '../shared/share-modal.js';
 import { webRootOf } from '../shared/web-address.js';
 import { ChallengeDetailDrawer } from '../catalog/detail.js';
+import { buildResultSummaryText, renderScorecardShareCanvas, scorecardShareFilename } from '../tasks/scorecard-share.js';
 import {
   HIGH_DENSITY_THRESHOLD,
   WORLD_H,
@@ -515,6 +517,8 @@ export function StarfieldView({
   const [hoveredStarKey, setHoveredStarKey] = React.useState(null);
   const [isDragging, setIsDragging] = React.useState(false);
   const [drawerChallenge, setDrawerChallenge] = React.useState(null);
+  const [shareTarget, setShareTarget] = React.useState(null);
+  const [shareDetail, setShareDetail] = React.useState({});
 
   const markerPrefix = `pg-sf-${React.useId()}`;
   const pageRef = React.useRef(null);
@@ -888,7 +892,39 @@ export function StarfieldView({
 
   React.useEffect(() => {
     setDrawerChallenge(null);
+    setShareTarget(null);
+    setShareDetail({});
   }, [authScope]);
+
+  // Enrich the Starfield Share modal with full attempt scoring dimensions when opened.
+  React.useEffect(() => {
+    if (!active || !query || !verified || !shareTarget?.attempt?.id) return undefined;
+    const targetAttempt = shareTarget.attempt;
+    const targetKey = JSON.stringify([targetAttempt.challengeId, targetAttempt.id, targetAttempt.baseUrl || platformBase || '']);
+    const abort = new AbortController();
+    setShareDetail((previous) => ({ key: targetKey, attempt: previous.key === targetKey ? previous.attempt : undefined, busy: true }));
+    void query({
+      action: 'attempt',
+      attemptId: targetAttempt.id,
+      challengeId: targetAttempt.challengeId,
+      includeScoringDetails: true,
+      expectedAccountId: String(account),
+      sync: false,
+      ...(targetAttempt.baseUrl || platformBase ? { baseUrl: targetAttempt.baseUrl || platformBase } : {}),
+    }, abort.signal).then((result) => {
+      if (abort.signal.aborted) return;
+      if (result && result.ok !== false && Number(result.id) === targetAttempt.id) {
+        setShareDetail({ key: targetKey, attempt: result, busy: false });
+      } else {
+        setShareDetail((previous) => (previous.key === targetKey ? { ...previous, busy: false } : previous));
+      }
+    }).catch(() => {
+      if (!abort.signal.aborted) {
+        setShareDetail((previous) => (previous.key === targetKey ? { ...previous, busy: false } : previous));
+      }
+    });
+    return () => abort.abort();
+  }, [active, query, verified, account, platformBase, shareTarget]);
 
   const animateCamera = React.useCallback((tx, ty, tz, duration = 420) => {
     cancelCameraAnimation();
@@ -1628,6 +1664,7 @@ export function StarfieldView({
         },
         onOpenSubmissions,
         onOpenStatement: (ch) => setDrawerChallenge(ch),
+        onShareChallenge: (payload) => setShareTarget(payload),
         onHandoffChallenge,
         onOpenController,
         onBrowseCatalog,
@@ -1642,5 +1679,33 @@ export function StarfieldView({
       account,
       baseUrl: drawerChallenge.baseUrl || platformBase,
       close: () => setDrawerChallenge(null),
-    }) : null);
+    }) : null,
+
+    shareTarget ? (() => {
+      const targetAttempt = shareTarget.attempt;
+      const targetKey = JSON.stringify([targetAttempt.challengeId, targetAttempt.id, targetAttempt.baseUrl || platformBase || '']);
+      const enriched = shareDetail.key === targetKey ? shareDetail.attempt : undefined;
+      const mergedAttempt = enriched ? { ...targetAttempt, ...enriched } : targetAttempt;
+      const shareDims = scoreDimensions(mergedAttempt);
+      const liveSota = shareTarget.starKey ? sotaByKey.get(shareTarget.starKey)?.score : undefined;
+      const shareTopScore = Number.isFinite(liveSota) ? liveSota : shareTarget.topScore;
+      const loadingDetail = Boolean(shareDetail.key === targetKey && shareDetail.busy && !enriched);
+      const shareKey = JSON.stringify([targetKey, shareTopScore, shareDims, shareTarget.competitionName, loadingDetail]);
+      return h(ShareCardModal, {
+        onClose: () => { setShareTarget(null); setShareDetail({}); },
+        loading: loadingDetail,
+        renderKey: shareKey,
+        subtitle: `${challengeDisplayTitle(shareTarget.challenge)} · #${mergedAttempt.id}`,
+        filename: scorecardShareFilename(mergedAttempt),
+        summaryText: buildResultSummaryText(mergedAttempt, shareTopScore),
+        renderCanvas: ({ theme }) => renderScorecardShareCanvas({
+          attempt: mergedAttempt,
+          topScore: shareTopScore,
+          dimensions: shareDims,
+          competitionName: shareTarget.competitionName,
+          liveMemberships,
+          scoreHistory: shareTarget.scoreHistory,
+        }, { theme }),
+      });
+    })() : null);
 }

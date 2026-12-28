@@ -75,8 +75,10 @@ function createMockCanvasEnv({
       fills,
       save() { ops.push({ op: 'save' }); },
       restore() { ops.push({ op: 'restore' }); },
+      translate(x, y) { ops.push({ op: 'translate', x, y }); },
       setTransform(...args) { ops.push({ op: 'setTransform', args }); },
       scale(x, y) { ops.push({ op: 'scale', x, y }); },
+      clip() { ops.push({ op: 'clip' }); },
       beginPath() { ops.push({ op: 'beginPath' }); },
       closePath() { ops.push({ op: 'closePath' }); },
       moveTo(x, y) { ops.push({ op: 'moveTo', x, y }); },
@@ -536,9 +538,14 @@ test('renderScorecardShareCanvas enforces exact 4:3 aspect ratio with 2-line tit
     assert.match(joined, /公开榜首 SOTA 0\.00425（达 71%）/);
     assert.match(joined, /#4096 · 最终分/);
     assert.match(joined, /展示前 6 \/ 7 项/);
-    assert.ok(drawnTexts.includes('P'), 'draws crisp P brand mark');
     assert.ok(drawnTexts.includes(share.BRAND_FOOTER_TEXT), 'draws restrained brand footer');
     assert.match(joined, /2026-12-26 · 仅含公开得分与脱敏维度/);
+
+    // Official Playground Ag logo tile colors (#1a1a2e tile, #30314a accent bar, #e8c547 gold Ag path)
+    assert.ok(rendered.canvas.ctx.fills.includes('#1a1a2e'), 'draws official Ag tile background');
+    assert.ok(rendered.canvas.ctx.fills.includes('#30314a'), 'draws official Ag right accent bar');
+    assert.ok(rendered.canvas.ctx.fills.includes('#e8c547'), 'draws official gold Ag vector path');
+    assert.ok(!drawnTexts.includes('P'), 'replaces placeholder P text with official Ag vector logo');
 
     // Palette check: background, surface, accent, and amber low-dimension highlight all used
     const palette = share.SHARE_PALETTES[theme];
@@ -589,4 +596,40 @@ test('renderScorecardShareCanvas handles matched SOTA, 0-3 dimensions, exact 4:3
   assert.ok(joined.includes(share.BRAND_FOOTER_TEXT));
   assert.ok(rendered.canvas.ctx.fills.includes(share.SHARE_PALETTES.dark.green), 'uses green accent for matched SOTA');
   assert.doesNotMatch(joined, /[\u4e00-\u9fff]/, 'English poster must not leak CJK characters');
+});
+
+test('resolveScorecardCompetitionName resolves official competition badges via resolveChallengeSeries when attempt.competitionName is missing', async (t) => {
+  const { scorecard, prefs } = await loadShareModules(t, 'zh');
+  const env = createMockCanvasEnv();
+
+  // Official Future Industries challenge ID without competitionName on /api/user-submissions
+  const futureAttempt = {
+    id: 9001,
+    challengeId: 'husihan-hsh-qi-0001-66e37f38',
+    challengeTitleZh: '量子信息优化测试',
+    challengeTitle: 'Quantum Info Optimization',
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 88, scoreMax: 100 },
+  };
+  assert.equal(scorecard.resolveScorecardCompetitionName(futureAttempt), '未来产业专项赛');
+
+  const renderedZh = scorecard.renderScorecardShareCanvas(
+    { attempt: futureAttempt },
+    { theme: 'dark', dpr: 2, documentRef: env.documentRef, windowRef: env.windowRef },
+  );
+  assert.equal(renderedZh.model.competition, '未来产业专项赛');
+  assert.ok(renderedZh.canvas.ctx.texts.some((item) => item.text === '未来产业专项赛'));
+
+  // English locale resolves English competition name without CJK leak
+  prefs.setPreference('language', 'en');
+  assert.equal(scorecard.resolveScorecardCompetitionName(futureAttempt), 'Future Industries Challenge');
+
+  // Live schedule memberships resolve newer challenges not yet in static table
+  const liveAttempt = { id: 9002, challengeId: 'brand-new-p6-id', scoringState: { scoreIsFinal: true, displayScore: 70 } };
+  const liveMemberships = {
+    'future-industries': { periods: [{ slug: '1', challengeIds: ['brand-new-p6-id'] }] },
+  };
+  assert.equal(scorecard.resolveScorecardCompetitionName(liveAttempt, { liveMemberships }), 'Future Industries Challenge');
+
+  // Unknown challenges do not show a synthetic "Other challenges" badge
+  assert.equal(scorecard.resolveScorecardCompetitionName({ id: 9003, challengeId: 'unlisted-custom-id' }), '');
 });
