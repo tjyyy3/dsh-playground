@@ -134,6 +134,141 @@ test('[score-optimization] ranks top 3 weakest dimensions by largest loss or low
   assert.equal(rawMissingMax.weakDimensions[0].max, undefined);
 });
 
+test('[score-optimization] excludes passed boolean/execution flags and total-score mirrors (#185540 regression) while retaining failed flags and real sub-dimensions', async (t) => {
+  // Exact real-world submission #185540 fixture:
+  // harbor_replay_executed: 1 (passed execution flag -> excluded)
+  // harbor_score: 60.46 (total-score mirror duplicating attempt.score -> excluded)
+  // harbor_reward: 0.6 (normalized 0..1 sub-dimension -> retained)
+  const realAttempt = {
+    id: 185540,
+    challengeId: 'harbor-185540',
+    challengeTitle: 'Harbor Benchmark',
+    score: 60.46,
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 60.46, scoreMax: 100 },
+    scorecard: JSON.stringify({
+      dimensions: {
+        harbor_replay_executed: 1,
+        harbor_reward: 0.6,
+        harbor_score: 60.46,
+      },
+    }),
+  };
+  const diag = extractScoreDiagnosis({
+    attempt: realAttempt,
+    score: 60.46,
+    maxScore: 100,
+    sotaScore: 66.43,
+    formatDimensionLabel: (label) => label,
+    language: 'zh',
+  });
+  assert.equal(diag.scoreMax, 100);
+  assert.equal(diag.sotaGap, 5.97);
+  assert.deepEqual(diag.weakDimensions, [
+    { label: 'harbor_reward', score: 0.6, max: 1, loss: 0.4, pct: 60 },
+  ]);
+  const zhPrompt = buildOptimizationPrompt(diag, { language: 'zh' });
+  assert.match(zhPrompt, /harbor_reward 0\.6\/1（失分 0\.4）/);
+  assert.doesNotMatch(zhPrompt, /harbor_replay_executed|harbor_score/);
+
+  // Failed execution/boolean flags (0 or false) ARE flagged as weak dimensions;
+  // passed boolean flags (1 or true) across naming patterns are excluded.
+  const failedFlag = extractScoreDiagnosis({
+    attemptId: 185541,
+    challengeId: 'harbor-185540',
+    score: 0,
+    scoreMax: 100,
+    dimensions: {
+      harbor_replay_executed: 0,
+      is_valid: false,
+      has_output: true,
+      tests_passed: 1,
+      format_ok: 1,
+      build_success: 1,
+      run_succeeded: 1,
+      task_completed: 1,
+      job_finished: 1,
+      cache_enabled: 1,
+      output_verified: 1,
+      trace_replayed: 1,
+      harbor_reward: 0.6,
+      harbor_score: 0,
+    },
+    formatDimensionLabel: (label) => label,
+    language: 'en',
+  });
+  assert.deepEqual(
+    failedFlag.weakDimensions.map(({ label, score, max }) => [label, score, max]),
+    [
+      ['harbor_replay_executed', 0, 1],
+      ['is_valid', 0, 1],
+      ['harbor_reward', 0.6, 1],
+    ],
+  );
+
+  // Explicit max with score >= max (including over-max bonus) is never a weak dimension,
+  // and mixed-scale sub-dimensions do not falsely infer max=1 while still excluding passed flags and total-score mirror.
+  const mixedScale = extractScoreDiagnosis({
+    attemptId: 185542,
+    challengeId: 'harbor-185540',
+    score: 60.46,
+    scoreMax: 100,
+    dimensions: [
+      { label: 'harbor_replay_executed', score: 1 },
+      { label: 'harbor_reward', score: 0.6 },
+      { label: 'latency_points', score: 15 },
+      { label: 'bonus_cap', score: 12, max: 10 },
+      { label: 'total_score', score: 60.46 },
+    ],
+    formatDimensionLabel: (label) => label,
+    language: 'en',
+  });
+  assert.deepEqual(
+    mixedScale.weakDimensions.map(({ label, score, max }) => [label, score, max]),
+    [
+      ['harbor_reward', 0.6, undefined],
+      ['latency_points', 15, undefined],
+    ],
+  );
+
+  // If total_score / harbor_score is the ONLY dimension (no other meaningful sub-dimension), keep it.
+  const soleScoreDim = extractScoreDiagnosis({
+    attemptId: 185543,
+    challengeId: 'harbor-185540',
+    score: 60.46,
+    scoreMax: 100,
+    dimensions: [{ label: 'harbor_score', score: 60.46, max: 100 }],
+    formatDimensionLabel: (label) => label,
+    language: 'en',
+  });
+  assert.deepEqual(
+    soleScoreDim.weakDimensions.map(({ label, score, max }) => [label, score, max]),
+    [['harbor_score', 60.46, 100]],
+  );
+
+  // End-to-end Scorecard UI summary for #185540 highlights only harbor_reward, not harbor_replay_executed or harbor_score.
+  const f = await submitFixture(t, {
+    query: async (input) => {
+      if (input.action === 'challenge_leaderboard') {
+        return { ok: true, challengeId: realAttempt.challengeId, baseUrl: 'https://example.test', sampleCount: 5, topScore: 66.43 };
+      }
+      if (input.action === 'attempt') return { ...realAttempt, baseUrl: 'https://example.test' };
+      return { ok: true, items: [{ ...realAttempt, baseUrl: 'https://example.test' }] };
+    },
+  });
+  const scoreEl = f.component(
+    f.renderElement(f.openScores(), { history: { items: [{ ...realAttempt, baseUrl: 'https://example.test' }] } }),
+    'Scorecard',
+  );
+  const scoreView = renderWithEffects(f, scoreEl);
+  t.after(() => scoreView.unmount());
+  scoreView.update();
+  await settle();
+  const optTree = f.renderElement(f.component(scoreView.update(), 'ScoreOptimizationCard'));
+  const optText = text(optTree);
+  assert.match(optText, /失分维度：harbor_reward 0\.6\/1 \(-0\.4\)/);
+  assert.doesNotMatch(optText, /harbor_replay_executed|harbor_score/);
+});
+
 test('[score-optimization] extracts unachieved milestones, zeroReason, rubric highlights, and respects redacted feedback', () => {
   const diag = extractScoreDiagnosis({
     attemptId: 21,
