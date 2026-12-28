@@ -76,6 +76,9 @@ export const shareModalCss = `
   }
   .pg-share-modal-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
   .pg-share-modal-actions .pg-button { min-height:34px; font-size:12.5px; }
+  .pg-share-modal-actions .pg-submit-copy { display:inline-grid; place-items:center; }
+  .pg-share-modal-actions .pg-submit-copy > span,.pg-share-modal-actions .pg-submit-copy::after { grid-area:1 / 1; }
+  .pg-share-modal-actions .pg-submit-copy::after { content:attr(data-copy-label); visibility:hidden; }
   .pg-share-modal-actions .pg-submit-copy[data-copied=true] { border-color:var(--pg-success); color:var(--pg-success); }
   .pg-share-modal-privacy { margin:0; font-size:11.5px; line-height:1.5; color:var(--pg-label); }
   .pg-share-modal :is(button,textarea):focus-visible { outline:2px solid var(--pg-accent); outline-offset:2px; }
@@ -275,7 +278,9 @@ export function ShareCardModal({
       loading && rendered.previewUrl
         ? h('span', { className: 'pg-share-preview-loading' }, msg('正在补全评分详情…', 'Loading score details…'))
         : null),
-    currentShare.message ? h('p', { className: 'pg-share-modal-status pg-score-share-status', 'data-tone': currentShare.tone }, currentShare.message) : null,
+    currentShare.message && currentShare.tone !== 'success'
+      ? h('p', { className: 'pg-share-modal-status pg-score-share-status', 'data-tone': currentShare.tone }, currentShare.message)
+      : null,
     h('span', { className: 'pg-sr-only', role: 'status' }, statusAnnouncement),
     manualSummary ? h('label', { className: 'pg-share-manual pg-submit-summary' },
       msg('无法访问剪贴板。请选中文本手动复制。', 'Clipboard access failed. Select and copy the text manually.'),
@@ -290,18 +295,28 @@ export function ShareCardModal({
     h('div', { className: 'pg-share-modal-actions' },
       h('button', {
         type: 'button',
-        className: 'pg-button pg-primary pg-score-share-btn',
+        className: 'pg-button pg-submit-copy',
         disabled: Boolean(currentShare.busy),
-        'data-share-state': currentShare.kind === 'copied' ? 'done' : undefined,
+        'data-copy-label': msg('复制分享图', 'Copy image'),
+        'data-copied': currentShare.kind === 'copied' ? 'true' : undefined,
         onClick: () => runImageExport('copy'),
-      }, msg('复制分享图', 'Copy image')),
+      }, h('span', null, currentShare.kind === 'copied'
+        ? msg('✓ 已复制', '✓ Copied')
+        : currentShare.busy === 'copy'
+          ? msg('复制中…', 'Copying…')
+          : msg('复制分享图', 'Copy image'))),
       h('button', {
         type: 'button',
-        className: 'pg-button pg-score-share-btn',
+        className: 'pg-button pg-submit-copy',
         disabled: Boolean(currentShare.busy),
-        'data-share-state': currentShare.kind === 'downloaded' ? 'done' : undefined,
+        'data-copy-label': msg('下载 PNG', 'Download PNG'),
+        'data-copied': currentShare.kind === 'downloaded' ? 'true' : undefined,
         onClick: () => runImageExport('download'),
-      }, msg('下载 PNG', 'Download PNG')),
+      }, h('span', null, currentShare.kind === 'downloaded'
+        ? msg('✓ 已下载', '✓ Downloaded')
+        : currentShare.busy === 'download'
+          ? msg('下载中…', 'Saving…')
+          : msg('下载 PNG', 'Download PNG'))),
       h('button', {
         type: 'button',
         className: 'pg-button pg-submit-copy',

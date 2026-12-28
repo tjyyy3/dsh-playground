@@ -644,7 +644,11 @@ test('[scorecard] ShareCardModal renders live preview, theme toggle, privacy not
   assert.doesNotMatch(drawn, /C:\\|Users|alice|secret\.py|@|asp_/i);
 
   modalTree = share.tree();
-  assert.equal(text(page.f.find(modalTree, (node) => node.props?.className?.includes('pg-score-share-status'))), '已复制分享图');
+  const copyImgBtn = page.f.find(modalTree, (node) => node.type === 'button' && node.props?.['data-copy-label'] === '复制分享图');
+  assert.equal(copyImgBtn?.props?.['data-copied'], 'true');
+  assert.equal(text(copyImgBtn), '✓ 已复制');
+  assert.doesNotMatch(copyImgBtn?.props?.className || '', /\bpg-primary\b/, 'copy image button reuses neutral pg-submit-copy style');
+  assert.equal(page.f.find(modalTree, (node) => node.props?.className?.includes('pg-score-share-status')), undefined, 'success feedback renders inside button instead of floating line');
   assert.equal(text(page.f.find(modalTree, (node) => node.props?.role === 'status')), '已复制分享图');
 
   // Escape key closes modal and clears pending timer cleanly.
@@ -695,14 +699,19 @@ test('[scorecard] Download PNG in ShareCardModal triggers object-URL download, d
   assert.deepEqual(env.revokedUrls, [], 'defers ObjectURL revocation to a later macrotask');
 
   const tree = share.tree();
-  assert.equal(text(page.f.find(tree, (node) => node.props?.className?.includes('pg-score-share-status'))), '已保存 PNG');
+  const dlBtn = page.f.find(tree, (node) => node.type === 'button' && node.props?.['data-copy-label'] === '下载 PNG');
+  assert.equal(dlBtn?.props?.['data-copied'], 'true');
+  assert.equal(text(dlBtn), '✓ 已下载');
+  assert.equal(page.f.find(tree, (node) => node.props?.className?.includes('pg-score-share-status')), undefined);
   assert.equal(text(page.f.find(tree, (node) => node.props?.role === 'status')), '已保存 PNG');
 
   t.mock.timers.tick(1000);
   assert.deepEqual(env.revokedUrls, ['blob:scorecard-export-1']);
 
   t.mock.timers.tick(2000);
-  assert.equal(page.f.find(share.tree(), (node) => node.props?.className?.includes('pg-score-share-status')), undefined);
+  const resetDlBtn = page.f.find(share.tree(), (node) => node.type === 'button' && node.props?.['data-copy-label'] === '下载 PNG');
+  assert.equal(resetDlBtn?.props?.['data-copied'], undefined);
+  assert.equal(text(resetDlBtn), '下载 PNG');
 });
 
 test('[scorecard] overlapping text/image copy requests in ShareCardModal share one channel and late async completion after scope change or unmount is ignored', async (t) => {
@@ -732,21 +741,26 @@ test('[scorecard] overlapping text/image copy requests in ShareCardModal share o
   await pendingText;
 
   let tree = share.tree();
-  assert.equal(text(page.f.find(tree, (node) => node.props?.className?.includes('pg-score-share-status'))), '已复制分享图');
+  const imgBtn = page.f.find(tree, (node) => node.type === 'button' && node.props?.['data-copy-label'] === '复制分享图');
+  const txtBtn = page.f.find(tree, (node) => node.type === 'button' && node.props?.['data-copy-label'] === '复制文字摘要');
+  assert.equal(imgBtn?.props?.['data-copied'], 'true');
+  assert.equal(text(imgBtn), '✓ 已复制');
+  assert.equal(txtBtn?.props?.['data-copied'], undefined);
+  assert.equal(text(txtBtn), '复制文字摘要');
   assert.equal(text(page.f.find(tree, (node) => node.props?.role === 'status')), '已复制分享图');
-  assert.equal(page.f.btn(tree, '✓ 已复制'), undefined);
 
   // 2. Start Copy image, supersede with summary copy (which resolves immediately), then resolve stale image write late.
   imageWrite = deferred();
   globalThis.navigator.clipboard.writeText = async () => {};
-  const staleImage = page.f.btn(share.tree(), '复制分享图').props.onClick();
+  const staleImage = page.f.find(share.tree(), (node) => node.type === 'button' && node.props?.['data-copy-label'] === '复制分享图').props.onClick();
   await page.f.btn(share.tree(), '复制文字摘要').props.onClick();
   imageWrite.resolve();
   await staleImage;
 
   tree = share.tree();
   assert.equal(page.f.find(tree, (node) => node.props?.className?.includes('pg-score-share-status')), undefined);
-  assert.ok(page.f.btn(tree, '✓ 已复制'));
+  assert.equal(page.f.find(tree, (node) => node.type === 'button' && node.props?.['data-copy-label'] === '复制文字摘要')?.props?.['data-copied'], 'true');
+  assert.equal(page.f.find(tree, (node) => node.type === 'button' && node.props?.['data-copy-label'] === '复制分享图')?.props?.['data-copied'], undefined);
   assert.equal(text(page.f.find(tree, (node) => node.props?.role === 'status')), '已复制战绩摘要');
 
   // 3. Late async completion after theme/scope change is ignored and schedules no timers.

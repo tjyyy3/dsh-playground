@@ -1,10 +1,13 @@
-import { attemptWorkerStatus, attemptZeroReason, formatWaitDuration, isLongQueueWaitWithoutWorker } from '../../../lib/task/evidence.js';
+import { attemptScore, attemptWorkerStatus, attemptZeroReason, formatWaitDuration, isLongQueueWaitWithoutWorker } from '../../../lib/task/evidence.js';
 import { currentLanguage, msg } from '../shared/preferences.js';
 import { stateLabel, zhText } from '../shared/locale.js';
 import { h } from '../shared/react.js';
 
 export function quotaBadge(attempt) {
   if (attempt?.countsTowardQuota === false) {
+    // Platform /attempts/{id} currently returns countsTowardQuota:false on scored community/special-track
+    // submissions that still count toward track limits; suppress the misleading "No quota" pill once scored.
+    if (attemptScore(attempt).scoreIsFinal) return null;
     return h('span', {
       className: 'pg-quota-pill',
       'data-quota': 'free',
