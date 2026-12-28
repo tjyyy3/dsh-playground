@@ -1479,6 +1479,54 @@ test('[S1][R2] paginated my_attempts exports unloaded anomalies superseded only 
   });
 });
 
+test('[S1][R3] unloaded 2-minute transient late_scored zero under snake_case scoring_state keeps older draft active and emits grace timer descriptor', async (t) => {
+  const now = Date.parse('2026-12-28T10:02:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const expectedExpiry = Date.parse('2026-12-28T10:00:00Z') + 10 * 60 * 1000 + 1;
+
+  for (const [label, lateRow] of [
+    ['snake_case object (scoreIsFinal: true)', {
+      authorId: 'member', attemptId: 20, challengeId: 'alpha', time: '2026-12-28T10:00:00Z',
+      status: 'late_scored', scoring_state: { state: 'late_scored', scoreIsFinal: true, displayScore: 0 },
+    }],
+    ['snake_case object (scoreIsFinal: false)', {
+      authorId: 'member', attemptId: 20, challengeId: 'alpha', time: '2026-12-28T10:00:00Z',
+      status: 'late_scored', scoring_state: { state: 'late_scored', scoreIsFinal: false, displayScore: 0 },
+    }],
+    ['snake_case string', {
+      authorId: 'member', attemptId: 20, challengeId: 'alpha', time: '2026-12-28T10:00:00Z',
+      status: 'late_scored', scoring_state: 'late_scored', score: 0,
+    }],
+  ]) {
+    let service, query;
+    const ctx = {
+      provide: (_, value) => { service = value; },
+      typert: { register: ({ invocations }) => { query = invocations.find((item) => item.method === 'query').parameters[0].codec.create(); } },
+    };
+    const client = {
+      baseUrl: 'https://example.test/api',
+      getCurrentUser: async () => ({ authenticated: true, user: { id: 'member' } }),
+      getUserSubmissions: async () => [
+        // Page 1 (limit 1): newer scored submission on another challenge
+        { authorId: 'member', attemptId: 21, challengeId: 'other', time: '2026-12-28T10:01:00Z', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 92 } },
+        // Page 2 (unloaded): 2-minute transient late_scored zero under snake_case scoring_state + older draft on alpha
+        lateRow,
+        { authorId: 'member', attemptId: 19, challengeId: 'alpha', time: '2026-12-28T09:50:00Z', status: 'draft' },
+      ],
+    };
+    registerWorkbenchQueries(ctx, createWorkflow({ ctx, client }));
+    const first = await service.query(query.parse({ action: 'my_attempts', allChallenges: true, limit: 1 }), new AbortController().signal);
+    assert.deepEqual(first.items.map(({ id }) => id), [21], label);
+    assert.equal(first.nextCursor, '21', label);
+    assert.deepEqual(first.scoringTotals, { final: 1, attention: 1 }, `${label}: older draft stays active while 2-minute late_scored zero is transient`);
+    assert.deepEqual(first.attentionSummary, {
+      superseding: [],
+      anomalies: [{ id: 19, challengeId: 'alpha', baseUrl: 'https://example.test/api', createdAt: '2026-12-28T09:50:00Z' }],
+      transientLateZero: [{ id: 20, challengeId: 'alpha', baseUrl: 'https://example.test/api', createdAt: '2026-12-28T10:00:00Z', graceExpiresAt: expectedExpiry }],
+    }, label);
+  }
+});
+
 test('controller history includes verified revisions outside the recent page', async () => {
   let service, codec;
   const ctx = { provide: (_, value) => { service = value; },
