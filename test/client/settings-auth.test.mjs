@@ -819,6 +819,7 @@ test('[score feedback] a credential write in another tab hides feedback until th
   f.btn(showPage(), '提交记录与评分').props.onClick();
   showPage();
   await settle();
+  f.btn(f.renderElement(pane()), '#21').props.onClick();
   const first = renderWithEffects(f, card());
   first.update();
   await settle();
@@ -843,6 +844,7 @@ test('[score feedback] a credential write in another tab hides feedback until th
   await settle();
   showPage();
   await settle();
+  f.btn(f.renderElement(pane()), '#21').props.onClick();
   const second = renderWithEffects(f, card());
   second.update();
   await settle();

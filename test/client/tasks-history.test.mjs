@@ -513,7 +513,8 @@ async function mountScorecard(t, { attempt = submitFinal, board = { ok: true, ch
     query: query || (async (input) => (input.action === 'challenge_leaderboard' ? board : attempt)),
   });
   const pane = f.renderElement(f.openScores(), { history: { items: [attempt] } });
-  const element = f.component(pane, 'Scorecard');
+  const extracted = f.component(pane, 'Scorecard');
+  const element = { ...extracted, props: { ...extracted.props, onShare: undefined } };
   const view = renderWithEffects(f, element);
   t.after(() => view.unmount());
   view.update({});

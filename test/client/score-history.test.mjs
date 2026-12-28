@@ -136,14 +136,25 @@ test('[pr258] Scheme B keeps drawer closed by default, supports row Share/Refres
   assert.equal(f.find(paneTree, (n) => n.props?.['data-drawer'] === 'scorecard'), undefined);
   assert.match(text(paneTree), /69\.5/, 'in-place row refresh updates score immediately');
 
-  // 4. Clicking a table row opens the slide-over Scorecard drawer; clicking backdrop closes it.
+  // 4. Clicking a table row opens the slide-over Scorecard drawer; clicking Share inside it
+  // lifts ShareCardModal to ScoringPane root (outside the drawer backdrop) so it centers across the viewport.
   const targetRow = f.find(paneTree, (n) => n.type === 'tr' && text(n).includes('#183900'));
   targetRow.props.onClick({ target: { closest: () => null } });
   paneTree = paneView.update(f.component(page.update(), 'ScoringPane').props);
   const backdrop = f.find(paneTree, (n) => n.props?.['data-drawer'] === 'scorecard');
   assert.ok(backdrop, 'clicking table row slides open Scorecard drawer');
-  assert.equal(f.component(paneTree, 'Scorecard').props.row.attempt.id, 183900);
-  backdrop.props.onClick({ target: backdrop, currentTarget: backdrop });
+  const drawerCard = f.component(paneTree, 'Scorecard');
+  assert.equal(drawerCard.props.row.attempt.id, 183900);
+  assert.equal(typeof drawerCard.props.onShare, 'function', 'Scorecard receives lifted onShare callback');
+  drawerCard.props.onShare(drawerCard.props.row.attempt);
+  paneTree = paneView.update();
+  const liftedModal = f.component(paneTree, 'ShareCardModal');
+  assert.ok(liftedModal, 'drawer Share opens lifted viewport-centered ShareCardModal');
+  assert.equal(f.find(f.find(paneTree, (n) => n.props?.['data-drawer'] === 'scorecard'), (n) => n.type?.name === 'ShareCardModal'), undefined, 'ShareCardModal is NOT trapped inside drawer backdrop');
+  liftedModal.props.onClose();
+  paneTree = paneView.update();
+  const currentBackdrop = f.find(paneTree, (n) => n.props?.['data-drawer'] === 'scorecard');
+  currentBackdrop.props.onClick({ target: currentBackdrop, currentTarget: currentBackdrop });
   paneTree = paneView.update();
   assert.equal(f.find(paneTree, (n) => n.props?.['data-drawer'] === 'scorecard'), undefined, 'clicking backdrop closes Scorecard drawer');
 

@@ -1102,7 +1102,8 @@ async function publicScorecard(t, { attempt = submitFinal, board = { ok: true, b
     return input.action === 'attempt' ? attempt : board;
   } });
   const pane = f.renderElement(f.openScores(), { history: { items: [attempt] } });
-  const element = f.component(pane, 'Scorecard');
+  const extracted = f.component(pane, 'Scorecard');
+  const element = { ...extracted, props: { ...extracted.props, onShare: undefined } };
   const view = renderWithEffects(f, element);
   t.after(() => view.unmount());
   view.update({});
@@ -2044,7 +2045,8 @@ test('[scorecard] ScoringPane passes same-challenge scoreHistory to V3 Frontier 
       : round2),
   });
   const pane = f.renderElement(f.openScores(), { history: { items: [round2, round1] } });
-  const scoreEl = f.component(pane, 'Scorecard');
+  const extracted = f.component(pane, 'Scorecard');
+  const scoreEl = { ...extracted, props: { ...extracted.props, onShare: undefined } };
   const view = renderWithEffects(f, scoreEl);
   t.after(() => view.unmount());
   view.update({});

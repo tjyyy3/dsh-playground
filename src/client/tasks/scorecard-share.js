@@ -810,3 +810,33 @@ export function renderScorecardShareCanvas(data, { theme, dpr = 2, documentRef =
 
   return { canvas, width: W, height: H, dpr, palette, model };
 }
+
+export function buildScorecardShareModalProps({
+  attempt,
+  topScore,
+  dimensions,
+  competitionName,
+  liveMemberships,
+  scoreHistory,
+  subtitle,
+  loading = false,
+  renderKey,
+  onClose,
+}) {
+  return {
+    onClose,
+    loading: Boolean(loading),
+    renderKey,
+    subtitle,
+    filename: scorecardShareFilename(attempt),
+    summaryText: buildResultSummaryText(attempt, topScore),
+    renderCanvas: ({ theme }) => renderScorecardShareCanvas({
+      attempt,
+      topScore,
+      ...(dimensions !== undefined ? { dimensions } : {}),
+      competitionName,
+      liveMemberships,
+      scoreHistory,
+    }, { theme }),
+  };
+}

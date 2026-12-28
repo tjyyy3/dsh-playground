@@ -14,7 +14,7 @@ import { webRootOf } from '../shared/web-address.js';
 import { attemptKey, clock, displayAttemptTime as displayTime, receiptAttemptId, submissionCountsLine, submissionLimitsOf, taskAttemptScope, taskBundleMissingIds, withHistoryAttempt, withLatestAttempt } from './attempts.js';
 import { evaluationDiagnosticsBlock, quotaBadge, scoringQueueBlock, subtypeBadge } from './attempt-diagnostics.js';
 import { ArchivedTaskRow, TaskArchiveControl } from './list.js';
-import { buildResultSummaryText, buildScoreHistoryFromAttempts, renderScorecardShareCanvas, scorecardShareFilename } from './scorecard-share.js';
+import { buildScoreHistoryFromAttempts, buildScorecardShareModalProps } from './scorecard-share.js';
 import { SelectedTask } from './workflow.js';
 import { uniqueAttemptOwner, compareFinalScores, lifecycle, sortSubmissionRows, submissionStatus, submissionTotals } from './submit-evidence.js';
 import { submitCss } from './submit-styles.js';
@@ -500,11 +500,10 @@ function refreshIconSvg() {
     h('path', { d: 'M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.75h-2.75' }));
 }
 
-function Scorecard({ externalBoard, onPublicBest, hasHistoryScore = false, row, comparison, query, account, active, openTask, onRefresh, onClose, headingRef, validationFlow, openValidationController, onAnalyzeScore, handoff, openEarlier, renderFactorySlot, invalidateReader, liveMemberships, challengeHistory }) {
+function Scorecard({ externalBoard, onShare, hasHistoryScore = false, row, comparison, query, account, active, openTask, onRefresh, onClose, headingRef, validationFlow, openValidationController, onAnalyzeScore, handoff, openEarlier, renderFactorySlot, invalidateReader, liveMemberships, challengeHistory }) {
   const attempt = row.attempt;
   const scope = useRequestScope([rowKey(attempt), row.observation, active, query, row.session?.id, account, validationFlow?.scope]);
   const [detail, setDetail] = React.useState({});
-  const [leaderboard, setLeaderboard] = React.useState({});
   const [shareState, setShareState] = React.useState({});
   const load = async (refresh = false) => {
     if (!query || !active || account == null) return;
@@ -562,34 +561,10 @@ function Scorecard({ externalBoard, onPublicBest, hasHistoryScore = false, row, 
   const { finalScore, referenceScore, scoring } = attemptScore(value);
   const hasFinalScore = Number.isFinite(finalScore);
   const useInternalBoard = !externalBoard;
-  const expectsSota = Boolean(useInternalBoard && query && active && (hasFinalScore || hasHistoryScore));
-  React.useEffect(() => {
-    if (!useInternalBoard || !query || !active || (!hasFinalScore && !hasHistoryScore)) return;
-    const read = scope.begin('leaderboard');
-    if (!read) return;
-    setLeaderboard({ scope, busy: true });
-    void Promise.resolve().then(() => query({ action: 'challenge_leaderboard', challengeId: attempt.challengeId,
-      ...(attempt.baseUrl ? { baseUrl: attempt.baseUrl } : {}) }, read.signal)).then((result) => {
-      if (read.isCurrent()) setLeaderboard({ scope, result, settled: true });
-    }).catch(() => {
-      // An unavailable public board does not prevent viewing or sharing the final result.
-      if (read.isCurrent()) setLeaderboard({ scope, settled: true });
-    }).finally(read.finish);
-    return () => scope.abort('leaderboard');
-  }, [scope, useInternalBoard, hasFinalScore, hasHistoryScore]);
-  const currentBoard = leaderboard.scope === scope ? leaderboard : {};
-  const publicBoard = currentBoard.result;
-  const sotaLoading = externalBoard
-    ? Boolean(hasFinalScore && externalBoard.sotaLoading)
-    : Boolean(expectsSota && (currentBoard.busy || !currentBoard.settled));
-  const topScore = externalBoard
-    ? externalBoard.topScore
-    : (publicBoard?.ok && !publicBoard.unavailable && publicBoard.challengeId === attempt.challengeId
-      && (!attempt.baseUrl || webRootOf(publicBoard.baseUrl) === webRootOf(attempt.baseUrl))
-      && publicBoard.sampleCount > 0 && Number.isFinite(publicBoard.topScore) ? publicBoard.topScore : undefined);
-  React.useEffect(() => {
-    onPublicBest?.(topScore);
-  }, [onPublicBest, topScore]);
+  const internalBoard = usePublicBest(attempt, query, Boolean(useInternalBoard && active && (hasFinalScore || hasHistoryScore)), account);
+  const activeBoard = externalBoard || internalBoard;
+  const sotaLoading = Boolean((hasFinalScore || (useInternalBoard && hasHistoryScore)) && activeBoard.sotaLoading);
+  const topScore = activeBoard.topScore;
   const scoreMax = value.scoringState?.scoreMax;
   const gapRaw = topScore === undefined || !Number.isFinite(finalScore) || finalScore >= topScore
     ? undefined : Number((topScore - finalScore).toPrecision(12));
@@ -645,9 +620,12 @@ function Scorecard({ externalBoard, onPublicBest, hasHistoryScore = false, row, 
           'data-action': 'share-result',
           'aria-label': msg('分享战绩', 'Share result'),
           title: msg('分享战绩', 'Share result'),
-          onClick: () => { if (active && scope.isCurrent()) setShareState({ scope, open: true }); },
-        }, h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
-          h('path', { d: 'M8 2.5v7M5.25 5.25 8 2.5l2.75 2.75M3.5 9.5v3a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1v-3' }))) : null,
+          onClick: () => {
+            if (!active || !scope.isCurrent()) return;
+            if (typeof onShare === 'function') onShare(value);
+            else setShareState({ scope, open: true });
+          },
+        }, shareIconSvg()) : null,
         h('button', {
           type: 'button',
           className: 'pg-button pg-score-icon-btn pg-score-refresh',
@@ -656,8 +634,7 @@ function Scorecard({ externalBoard, onPublicBest, hasHistoryScore = false, row, 
           disabled: Boolean(current.busy),
           'data-busy': current.busy ? 'true' : undefined,
           onClick: () => { if (active && scope.isCurrent()) return load(true); },
-        }, h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
-          h('path', { d: 'M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.75h-2.75' }))),
+        }, refreshIconSvg()),
         onClose ? h('button', {
           type: 'button',
           className: 'pg-button pg-score-icon-btn pg-score-close',
@@ -778,21 +755,17 @@ function Scorecard({ externalBoard, onPublicBest, hasHistoryScore = false, row, 
       ].map(([name, fact]) => h('div', { key: name }, h('dt', null, name), h('dd', null, fact))))),
     row.session ? h('div', { className: 'pg-actions' },
       button(msg('打开参赛任务', 'Open participation task'), () => { if (active && scope.isCurrent()) openTask(row.session.id); })) : null,
-    shareOpen && Number.isFinite(finalScore) ? h(ShareCardModal, {
-      onClose: () => setShareState({}),
+    !onShare && shareOpen && Number.isFinite(finalScore) ? h(ShareCardModal, buildScorecardShareModalProps({
+      attempt: value,
+      topScore,
+      competitionName,
+      liveMemberships,
+      scoreHistory,
+      subtitle: `${attemptChallengeTitle(value) || attemptChallengeTitle(attempt)} · #${attempt.id}`,
       loading: Boolean(current.busy),
       renderKey: shareRenderKey,
-      subtitle: `${attemptChallengeTitle(value) || attemptChallengeTitle(attempt)} · #${attempt.id}`,
-      filename: scorecardShareFilename(value),
-      summaryText: buildResultSummaryText(value, topScore),
-      renderCanvas: ({ theme }) => renderScorecardShareCanvas({
-        attempt: value,
-        topScore,
-        competitionName,
-        liveMemberships,
-        scoreHistory,
-      }, { theme }),
-    }) : null);
+      onClose: () => setShareState({}),
+    })) : null);
 }
 
 function HistoryDivider() {
@@ -868,7 +841,7 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
   const [grouped, setGrouped] = React.useState(true);
   const [search, setSearch] = React.useState('');
   const [reading, setReading] = React.useState(Boolean(direct || picked));
-  const [drawerOpen, setDrawerOpen] = React.useState(Boolean(direct));
+  const [drawerOpen, setDrawerOpen] = React.useState(Boolean(direct || picked));
   const [rowShare, setRowShare] = React.useState({});
   const [refreshingRows, setRefreshingRows] = React.useState({});
   const selectionFilter = React.useRef(null);
@@ -1069,6 +1042,7 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
     }))));
   const scorecard = focused ? h(Scorecard, {
     externalBoard: boardState.settled ? boardState : undefined,
+    onShare: (attempt) => { if (active && scope.isCurrent()) setRowShare({ scope, attempt }); },
     hasHistoryScore: scored.length > 0,
     row: focused,
     comparison,
@@ -1218,7 +1192,7 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
           'data-drawer': 'scorecard',
           onClick: (event) => { if (event.target === event.currentTarget) closeDrawer(); },
           onKeyDown: (event) => {
-            if (event.key === 'Escape' && !event.defaultPrevented && !event.target?.closest?.('.pg-share-backdrop')) {
+            if (event.key === 'Escape' && !event.defaultPrevented && !rowShareAttempt) {
               event.preventDefault();
               closeDrawer();
             }
@@ -1229,21 +1203,17 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
           'aria-modal': 'true',
           'aria-label': msg('评分详情', 'Scorecard'),
         }, scorecard)) : null) : null),
-    rowShareAttempt ? h(ShareCardModal, {
-      onClose: () => setRowShare({}),
+    rowShareAttempt ? h(ShareCardModal, buildScorecardShareModalProps({
+      attempt: rowShareAttempt,
+      topScore,
+      competitionName: rowShareCompetition,
+      liveMemberships,
+      scoreHistory: rowShareHistory,
+      subtitle: `${attemptChallengeTitle(rowShareAttempt)} · #${rowShareAttempt.id}`,
       loading: Boolean(boardState.sotaLoading),
       renderKey: JSON.stringify([rowKey(rowShareAttempt), topScore, rowShareCompetition, rowShareHistory]),
-      subtitle: `${attemptChallengeTitle(rowShareAttempt)} · #${rowShareAttempt.id}`,
-      filename: scorecardShareFilename(rowShareAttempt),
-      summaryText: buildResultSummaryText(rowShareAttempt, topScore),
-      renderCanvas: ({ theme }) => renderScorecardShareCanvas({
-        attempt: rowShareAttempt,
-        topScore,
-        competitionName: rowShareCompetition,
-        liveMemberships,
-        scoreHistory: rowShareHistory,
-      }, { theme }),
-    }) : null);
+      onClose: () => setRowShare({}),
+    })) : null);
 }
 
 export function SubmitPage({ active, account, accountName, authStatus, authRevision, platformBase, destination, resolution, destinationError, owners, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
@@ -1285,7 +1255,6 @@ export function SubmitPage({ active, account, accountName, authStatus, authRevis
     setPicked({ selectionScope, accountScope, target: { id, challengeId, baseUrl }, attempt });
   };
   const currentPick = picked?.selectionScope === selectionScope ? picked : undefined;
-  const pickedAttempt = currentPick?.accountScope === accountScope ? currentPick.attempt : currentPick?.target;
   React.useLayoutEffect(() => {
     const focused = typeof document === 'undefined' ? null : document.activeElement;
     if (destinationFocus.current.destination !== destination) {
@@ -1331,6 +1300,9 @@ export function SubmitPage({ active, account, accountName, authStatus, authRevis
   const viewScope = useRequestScope([active, accountScope, view, selected, destination, resolution?.kind]);
   const feedback = taskFeedback?.(viewScope) ?? { announcement, openError, archiveError, archiveBusy: archive?.busy };
   const history = useHistory(query, scoreActive, { account, authRevision, platformBase }, 100);
+  const pickedAttempt = currentPick?.accountScope === accountScope
+    ? currentPick.attempt
+    : (history.items ? currentPick?.target : undefined);
   const session = byId[selected];
   const reviewRoute = arrived ? { id: destination.validationId, scope: validationFlow?.scope } : requestedReview;
   const sameReviewScope = reviewRoute?.scope === validationFlow?.scope;
