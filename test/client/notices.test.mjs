@@ -259,7 +259,8 @@ test('turning alerts off in another tab closes an ongoing notice in a workbench 
 test('leaving cancels a pending notice read and a controller deep link keeps its destination on entry', async (t) => {
   const pending = deferred();
   const signals = [];
-  const h = await workbenchNoticeFixture(t, (_input, signal) => {
+  const h = await workbenchNoticeFixture(t, (input, signal) => {
+    if (input?.action !== 'competition_notices') return { ok: true };
     signals.push(signal);
     return signals.length === 1 ? pending.promise : workbenchNoticeSnapshot('当前赛期');
   }, { view: 'catalog', workspaces: [{ workspaceId: 'unbound', title: '未绑定', sessionIds: ['controller-deep-link'] }] });
