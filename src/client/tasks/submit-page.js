@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { attemptScore, classifySubmissionAttention, compareAttemptRevisions, formatAttemptScore, keepsWorkerProgress, parsePlatformTime, platformReceivedBundle, refreshedAttemptFields, scoreDimensions, submissionAttentionState, supersedesTransientLateZero } from '../../../lib/task/evidence.js';
+import { attemptScore, classifySubmissionAttention, compareAttemptRevisions, countUnsupersededAttentionRefs, formatAttemptScore, keepsWorkerProgress, nextLateZeroGraceExpiry, parsePlatformTime, platformReceivedBundle, refreshedAttemptFields, scoreDimensions, submissionAttentionState, supersedesTransientLateZero } from '../../../lib/task/evidence.js';
 import { cleanDetail } from '../../../lib/redaction.js';
 import { isScorecardRedacted } from '../../../lib/score-optimization.js';
 import { metricLabel, resolveText } from '../shared/locale.js';
@@ -224,8 +224,8 @@ function useHistory(query, active, context, limit) {
         const previous = byKey.get(rowKey(attempt));
         if (!previous || !olderDetail(previous, attempt)) byKey.set(rowKey(attempt), attempt);
       }
-      setData({ scope: dataScope, items: [...byKey.values()].sort(sortSubmissionRows), nextCursor: result.nextCursor, busy: false, loadedAt: Date.now(),
-        counts: result.submissionCounts, scoringTotals: result.scoringTotals, challenges: result.challenges, challengeTitles: result.challengeTitles, partial: result.partial });
+      setData({ scope: dataScope, items: [...byKey.values()].sort(sortSubmissionRows), baseUrl: result.baseUrl, nextCursor: result.nextCursor, busy: false, loadedAt: Date.now(),
+        counts: result.submissionCounts, scoringTotals: result.scoringTotals, attentionSummary: result.attentionSummary, challenges: result.challenges, challengeTitles: result.challengeTitles, partial: result.partial });
     } catch (failure) {
       if (read.isCurrent()) {
         setData((previous) => ({ ...(previous.scope === dataScope ? previous : {}), scope: dataScope, busy: false, errorCode: undefined,
@@ -372,7 +372,8 @@ function HistoryNotice({ history }) {
 function TaskHistory({ history, attemptId, sessionId, active, tasks, attempts, owners, openScore }) {
   const pick = (attempt) => { if (active && history.isCurrent()) openScore(attempt); };
   const rawRows = (history.items || []).map((item) => relatedRow(item, tasks, attempts, owners, sessionId));
-  const attentionStates = classifySubmissionAttention(rawRows);
+  const { now } = useLateZeroGraceTick(rawRows, active);
+  const attentionStates = classifySubmissionAttention(rawRows, { now });
   const rows = rawRows.map((row, index) => ({ ...row, attentionState: attentionStates[index] }));
   const recent = rows.find(({ attempt }) => attempt.id === attemptId) || rows[0];
   return h('section', { className: 'pg-submit-task-history', 'aria-label': msg('本题提交历史', 'Challenge submission history') },
@@ -870,6 +871,35 @@ function ScorecardDrawer({ onClose, blocked = false, fallback, drawerFocus, head
   }, children));
 }
 
+function attentionAttempt(attempt, fallbackBaseUrl) {
+  if (!attempt || typeof attempt !== 'object') return attempt;
+  return attempt.baseUrl || !fallbackBaseUrl ? attempt : { ...attempt, baseUrl: fallbackBaseUrl };
+}
+
+function attentionEntry(row, fallbackBaseUrl) {
+  const attempt = attentionAttempt(row.attempt, fallbackBaseUrl);
+  return attempt === row.attempt ? row : { ...row, attempt };
+}
+
+function attentionIdKey(attempt, fallbackBaseUrl) {
+  return JSON.stringify([String(attempt?.challengeId ?? ''), attempt?.id, attempt?.baseUrl ?? fallbackBaseUrl ?? '']);
+}
+
+function useLateZeroGraceTick(rows, active) {
+  const [graceTick, setGraceTick] = React.useState(0);
+  const now = Date.now();
+  const graceExpiry = nextLateZeroGraceExpiry(rows, { now });
+  React.useEffect(() => {
+    if (!active || graceExpiry === undefined) return;
+    const delay = Math.max(1, graceExpiry - Date.now());
+    const timer = setTimeout(() => {
+      setGraceTick((tick) => tick + 1);
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [active, graceExpiry, graceTick]);
+  return { now, graceTick, graceExpiry };
+}
+
 function ScoringPane({ history, direct = false, account, challenge, status, query, attempts, tasks, owners, openTask, active, picked, pickedOpenDrawer = false, pickedFilter, setPicked, compare, setCompare, headingRef, validationFlow, openValidationController, onAnalyzeScore, handoff, onSelectSubmission, renderFactorySlot, liveMemberships }) {
   const scope = useRequestScope([account, query, active, history.accountInvalid]);
   const [updates, setUpdates] = React.useState({});
@@ -888,30 +918,59 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
     const update = updates.scope === scope ? updates.items[rowKey(item)] : undefined;
     return update?.observation === row.observation ? { ...row, attempt: update.attempt } : row;
   }, [tasks, attempts, owners, updates, scope]);
+  const observedRows = React.useMemo(() => history.items?.map(observedRow), [history.items, observedRow]);
+  const { now, graceTick, graceExpiry } = useLateZeroGraceTick(observedRows, active);
+  const loadedAttentionKeys = React.useMemo(
+    () => new Set((observedRows || []).map(({ attempt }) => attentionIdKey(attempt, history.baseUrl))),
+    [observedRows, history.baseUrl],
+  );
+  const unloadedSuperseding = React.useMemo(() => (
+    Array.isArray(history.attentionSummary?.superseding)
+      ? history.attentionSummary.superseding
+        .map((ref) => attentionAttempt(ref, history.baseUrl))
+        .filter((ref) => ref && !loadedAttentionKeys.has(attentionIdKey(ref, history.baseUrl)))
+      : []
+  ), [history.attentionSummary, history.baseUrl, loadedAttentionKeys]);
+  const unloadedActive = React.useMemo(() => (
+    Array.isArray(history.attentionSummary?.active)
+      ? history.attentionSummary.active
+        .map((ref) => attentionAttempt(ref, history.baseUrl))
+        .filter((ref) => ref && !loadedAttentionKeys.has(attentionIdKey(ref, history.baseUrl)))
+      : []
+  ), [history.attentionSummary, history.baseUrl, loadedAttentionKeys]);
   const loaded = React.useMemo(() => {
-    if (!history.items) return undefined;
-    const rows = history.items.map(observedRow);
-    const states = classifySubmissionAttention(rows);
-    return rows.map((row, index) => ({ ...row, attentionState: states[index] }));
-  }, [history.items, observedRow]);
+    if (!observedRows) return undefined;
+    const entries = observedRows.map((row) => attentionEntry(row, history.baseUrl));
+    const states = classifySubmissionAttention(entries, { externalSuperseding: unloadedSuperseding, now });
+    return observedRows.map((row, index) => ({ ...row, attentionState: states[index] }));
+  }, [observedRows, history.baseUrl, unloadedSuperseding, graceTick, graceExpiry]);
   const scoringTotals = history.scoringTotals && { ...history.scoringTotals };
   if (scoringTotals && loaded) {
-    const beforeStates = classifySubmissionAttention(history.items);
-    let beforeActive = 0;
     let afterActive = 0;
     for (const [index, row] of loaded.entries()) {
       const previous = history.items[index];
       const before = submissionStatus(previous).key;
       const after = submissionStatus(row.attempt, row.bundleMissing).key;
       scoringTotals.final += Number(after === 'final') - Number(before === 'final');
-      if (beforeStates[index] === 'active') beforeActive += 1;
       if (row.attentionState === 'active') afterActive += 1;
     }
-    scoringTotals.attention = history.nextCursor
-      ? Math.max(0, scoringTotals.attention + (afterActive - beforeActive))
-      : afterActive;
+    if (!history.nextCursor) {
+      scoringTotals.attention = afterActive;
+    } else if (history.attentionSummary) {
+      const loadedEntries = loaded.map((row) => attentionEntry(row, history.baseUrl));
+      const unloadedStillActive = countUnsupersededAttentionRefs(unloadedActive, loadedEntries, {
+        externalSuperseding: unloadedSuperseding,
+        now,
+      });
+      scoringTotals.attention = afterActive + unloadedStillActive;
+    } else {
+      const beforeEntries = history.items.map((item) => attentionAttempt(item, history.baseUrl));
+      const beforeStates = classifySubmissionAttention(beforeEntries, { now: history.loadedAt ?? now });
+      const beforeActive = beforeStates.filter((state) => state === 'active').length;
+      scoringTotals.attention = Math.max(0, scoringTotals.attention + (afterActive - beforeActive));
+    }
   }
-  const totals = submissionTotals(loaded, { ...history, scoringTotals });
+  const totals = submissionTotals(loaded, { ...history, scoringTotals, externalSuperseding: unloadedSuperseding }, new Date(now));
   const [grouped, setGrouped] = React.useState(true);
   const [search, setSearch] = React.useState('');
   const [reading, setReading] = React.useState(Boolean(direct || picked));
@@ -951,11 +1010,16 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
     const matched = available.get(rowKey(picked));
     if (matched) return matched;
     const row = observedRow(picked);
+    const attentionPeers = (loaded || []).map((entry) => attentionEntry(entry, history.baseUrl));
     return {
       ...row,
-      attentionState: submissionAttentionState(row.attempt, loaded || [], { bundleMissing: row.bundleMissing }),
+      attentionState: submissionAttentionState(
+        attentionAttempt(row.attempt, history.baseUrl),
+        attentionPeers,
+        { bundleMissing: row.bundleMissing, externalSuperseding: unloadedSuperseding, now },
+      ),
     };
-  }, [picked, available, observedRow, loaded]);
+  }, [picked, available, observedRow, loaded, history.baseUrl, unloadedSuperseding, graceTick, graceExpiry]);
   const [dismissed, setDismissed] = React.useState(null);
   const hideDefault = dismissed?.scope === scope && dismissed.challenge === challenge && dismissed.status === status;
   const eligible = requested && (

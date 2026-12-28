@@ -36,7 +36,7 @@ export function submissionStatus(item, bundleMissing) {
   return { key: bundleMissing || progress.stage === 'incomplete' || item?.scoringState?.actionNeeded ? 'attention' : 'other', tone: progress.badgeTone, label: progress.badgeText };
 }
 
-export function submissionTotals(items, { counts, scoringTotals, partial, nextCursor } = {}, now = new Date()) {
+export function submissionTotals(items, { counts, scoringTotals, partial, nextCursor, externalSuperseding } = {}, now = new Date()) {
   const date = beijingDate(now);
   if (!items || partial) return { date };
   const statuses = items.map(({ attempt, bundleMissing }) => submissionStatus(attempt, bundleMissing).key);
@@ -47,7 +47,7 @@ export function submissionTotals(items, { counts, scoringTotals, partial, nextCu
       : nextCursor || items.some(({ attempt }) => !beijingDate(attempt.createdAt)) ? undefined
         : items.filter(({ attempt }) => beijingDate(attempt.createdAt) === date).length,
     final: scoringTotals?.final ?? (nextCursor ? undefined : statuses.filter((key) => key === 'final').length),
-    attention: scoringTotals?.attention ?? (nextCursor ? undefined : countActiveAttentionSubmissions(items)),
+    attention: scoringTotals?.attention ?? (nextCursor ? undefined : countActiveAttentionSubmissions(items, { externalSuperseding, now })),
   };
 }
 

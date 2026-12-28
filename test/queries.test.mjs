@@ -1395,6 +1395,45 @@ test('[S1] paginated all-challenge my_attempts excludes superseded anomalies on 
   assert.equal(first.nextCursor, '4');
   // #2 is superseded by #4 across pages; #3 (followed only by failed #5) and #1 remain active -> attention: 2
   assert.deepEqual(first.scoringTotals, { final: 1, attention: 2 });
+  assert.deepEqual(first.attentionSummary, {
+    superseding: [{ id: 4, challengeId: 'alpha', baseUrl: 'https://example.test/api', createdAt: '2026-11-27T04:00:00Z' }],
+    active: [
+      { id: 3, challengeId: 'beta', baseUrl: 'https://example.test/api', createdAt: '2026-11-27T03:00:00Z' },
+      { id: 1, challengeId: 'gamma', baseUrl: 'https://example.test/api', createdAt: '2026-11-27T01:00:00Z' },
+    ],
+  });
+});
+
+test('[S1] paginated my_attempts exports undated higher-ID superseding peer on unloaded tail page in attentionSummary', async () => {
+  let service, query;
+  const ctx = {
+    provide: (_, value) => { service = value; },
+    typert: { register: ({ invocations }) => { query = invocations.find((item) => item.method === 'query').parameters[0].codec.create(); } },
+  };
+  const signal = new AbortController().signal;
+  const client = {
+    baseUrl: 'https://example.test/api',
+    getCurrentUser: async () => ({ authenticated: true, user: { id: 'member' } }),
+    getUserSubmissions: async () => [
+      // Page 1 (newest dated rows): #2 missing on alpha, #3 scored on beta
+      { authorId: 'member', attemptId: 3, challengeId: 'beta', time: '2026-11-27T03:00:00Z', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 90 } },
+      { authorId: 'member', attemptId: 2, challengeId: 'alpha', time: '2026-11-27T02:00:00Z', status: 'failed', execStatus: 'failed', execLog: '[Not evaluated - bundle missing]' },
+      // Page 2 (tail because createdAt is missing): undated higher-ID #9 scored on alpha supersedes dated #2!
+      { authorId: 'member', attemptId: 9, challengeId: 'alpha', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 95 } },
+    ],
+  };
+  registerWorkbenchQueries(ctx, createWorkflow({ ctx, client }));
+  const first = await service.query(query.parse({ action: 'my_attempts', allChallenges: true, limit: 2 }), signal);
+  assert.deepEqual(first.items.map(({ id }) => id), [3, 2]);
+  assert.equal(first.nextCursor, '2');
+  assert.deepEqual(first.scoringTotals, { final: 2, attention: 0 });
+  assert.deepEqual(first.attentionSummary, {
+    superseding: [
+      { id: 3, challengeId: 'beta', baseUrl: 'https://example.test/api', createdAt: '2026-11-27T03:00:00Z' },
+      { id: 9, challengeId: 'alpha', baseUrl: 'https://example.test/api' },
+    ],
+    active: [],
+  });
 });
 
 test('controller history includes verified revisions outside the recent page', async () => {

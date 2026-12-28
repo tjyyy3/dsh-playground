@@ -994,3 +994,198 @@ test('[S1] paginated scoringTotals.attention decrements in place when a newer qu
   assert.match(submitCss, /\.pg-history-superseded \{/);
   assert.match(submitCss, /\.pg-history-sub-status \.pg-submit-status \{/);
 });
+
+test('[S1][P2-1] paginated row refresh from missing to final supersedes unloaded older missing row via attentionSummary', async (t) => {
+  const baseUrl = 'https://play.example.test/api';
+  const missingPage1 = {
+    id: 9102,
+    challengeId: 'F05',
+    challengeTitle: 'F05',
+    challengeTitleZh: 'F05',
+    baseUrl,
+    createdAt: '2026-12-28T03:00:00Z',
+    status: 'failed',
+    bundleNotReceived: true,
+  };
+  const scoredOther = {
+    id: 9100,
+    challengeId: 'F02',
+    challengeTitle: 'F02',
+    challengeTitleZh: 'F02',
+    baseUrl,
+    createdAt: '2026-12-28T02:00:00Z',
+    status: 'final',
+    scoringState: { state: 'final', displayScore: 70, scoreMax: 100, scoreIsFinal: true },
+  };
+  const f = await submitFixture(t, {
+    query: async (input) => {
+      if (input.action === 'my_attempts') {
+        return {
+          ok: true,
+          baseUrl,
+          items: [missingPage1, scoredOther],
+          nextCursor: 'cursor-page-2',
+          // Host sees: #9102 missing (page 1, F05) + #9101 missing (unloaded page 2, F05) + #9099 missing (unloaded page 2, F09) = 3
+          scoringTotals: { final: 1, attention: 3 },
+          attentionSummary: {
+            superseding: [{ id: 9100, challengeId: 'F02', baseUrl, createdAt: '2026-12-28T02:00:00Z' }],
+            active: [
+              { id: 9102, challengeId: 'F05', baseUrl, createdAt: '2026-12-28T03:00:00Z' },
+              { id: 9101, challengeId: 'F05', baseUrl, createdAt: '2026-12-28T01:00:00Z' },
+              { id: 9099, challengeId: 'F09', baseUrl, createdAt: '2026-12-28T00:30:00Z' },
+            ],
+          },
+        };
+      }
+      if (input.action === 'attempt' && input.attemptId === 9102) {
+        return {
+          ...missingPage1,
+          updatedAt: '2026-12-28T03:15:00Z',
+          status: 'final',
+          bundleNotReceived: false,
+          scoringState: { state: 'final', displayScore: 86, scoreMax: 100, scoreIsFinal: true },
+        };
+      }
+      return { ok: true };
+    },
+  });
+  const page = renderWithEffects(f, f.page);
+  t.after(() => page.unmount());
+  f.btn(page.update(), '提交记录与评分').props.onClick();
+  page.update();
+  await settle();
+
+  const paneView = renderWithEffects(f, f.component(page.update(), 'ScoringPane'));
+  t.after(() => paneView.unmount());
+  let paneTree = paneView.update();
+
+  const attentionCount = (tree) => text(findAll(f.find(tree, (n) => n.props?.className === 'pg-submit-totals'), (n) => n.type === 'dd').at(-1));
+  assert.equal(attentionCount(paneTree), '3');
+  assert.equal(text(f.find(paneTree, (n) => n.props?.className === 'pg-history-alert')), '1 待处理');
+
+  // Refresh #9102 from missing -> final: deducts BOTH loaded #9102 AND unloaded older #9101 on F05, keeping only unloaded #9099 on F09 -> 1
+  const refreshBtn = f.find(paneTree, (n) => n.props?.['data-action'] === 'row-refresh' && n.props?.['aria-label'] === '刷新提交 #9102');
+  await refreshBtn.props.onClick({ stopPropagation() {} });
+  await settle();
+  paneTree = paneView.update();
+
+  assert.equal(attentionCount(paneTree), '1', 'deducts both loaded #9102 and unloaded older #9101 on F05 while preserving unloaded #9099 on F09');
+  assert.equal(f.find(paneTree, (n) => n.props?.className === 'pg-history-alert'), undefined);
+});
+
+test('[S1][P2-2] unloaded undated higher-ID scored peer in attentionSummary supersedes loaded dated anomaly across totals, rail badge, filter, and muted rows', async (t) => {
+  const baseUrl = 'https://play.example.test/api';
+  const datedMissing = {
+    id: 2,
+    challengeId: 'F05',
+    challengeTitle: 'F05',
+    challengeTitleZh: 'F05',
+    baseUrl,
+    createdAt: '2026-12-28T02:00:00Z',
+    status: 'failed',
+    bundleNotReceived: true,
+  };
+  const history = {
+    baseUrl,
+    items: [datedMissing],
+    nextCursor: 'cursor-tail',
+    scoringTotals: { final: 1, attention: 0 },
+    attentionSummary: {
+      // Undated higher-ID scored #9 sorted onto unloaded tail page 2
+      superseding: [{ id: 9, challengeId: 'F05', baseUrl }],
+      active: [],
+    },
+  };
+  const f = await submitFixture(t);
+  const pane = f.openScores();
+
+  const tree = f.renderElement(pane, { history });
+  const totals = f.find(tree, (n) => n.props?.className === 'pg-submit-totals');
+  assert.equal(text(findAll(totals, (n) => n.type === 'dd').at(-1)), '0');
+  assert.equal(f.find(tree, (n) => n.props?.className === 'pg-history-alert'), undefined, 'no left-rail alert when unloaded higher-ID scored peer supersedes #2');
+  const row2 = findAll(tree, (n) => n.type === 'tr').find((tr) => text(tr).includes('#2'));
+  const badge2 = f.find(row2, (n) => n.props?.className === 'pg-badge pg-submit-status');
+  assert.equal(badge2.props['data-tone'], 'muted');
+  assert.equal(badge2.props['data-superseded'], 'true');
+  assert.equal(text(f.find(row2, (n) => n.props?.className === 'pg-history-superseded')), '已有更新提交');
+
+  // Excluded from status=attention filter
+  const filtered = f.renderElement(pane, { history, status: 'attention' });
+  assert.equal(findAll(filtered, (n) => n.props?.className === 'pg-history-item').length, 0);
+
+  // By-Submission view also renders muted superseded badge + note
+  f.btn(tree, '按提交').props.onClick();
+  const subTree = f.renderElement(pane, { history });
+  const subItem2 = findAll(subTree, (n) => n.props?.className === 'pg-history-item').find((btn) => text(btn).includes('#2'));
+  const subBadge2 = f.find(subItem2, (n) => n.props?.className === 'pg-badge pg-submit-status');
+  assert.equal(subBadge2.props['data-tone'], 'muted');
+  assert.equal(subBadge2.props['data-superseded'], 'true');
+  assert.equal(text(f.find(subItem2, (n) => n.props?.className === 'pg-history-superseded')), '已有更新提交');
+});
+
+test('[S1][P2-3] ScoringPane refreshes attention classification automatically when a transient 10-minute late-zero grace window expires and cleans up on unmount', async (t) => {
+  const createdAt = '2026-12-28T10:00:00Z';
+  const startNow = Date.parse('2026-12-28T10:05:00Z');
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: startNow });
+
+  const transientLateZero = {
+    id: 9202,
+    challengeId: 'F05',
+    challengeTitle: 'F05',
+    challengeTitleZh: 'F05',
+    createdAt,
+    status: 'late_scored',
+    score: 0,
+    scoringState: { state: 'late_scored', scoreIsFinal: false, displayScore: 0 },
+  };
+  const olderMissing = {
+    id: 9201,
+    challengeId: 'F05',
+    challengeTitle: 'F05',
+    challengeTitleZh: 'F05',
+    createdAt: '2026-12-28T09:50:00Z',
+    status: 'failed',
+    bundleNotReceived: true,
+  };
+
+  const f = await submitFixture(t);
+  const pane = f.openScores();
+  const history = { items: [transientLateZero, olderMissing] };
+  const paneView = renderWithEffects(f, { ...pane, props: { ...pane.props, history } });
+
+  const attentionCount = (tree) => text(findAll(f.find(tree, (n) => n.props?.className === 'pg-submit-totals'), (n) => n.type === 'dd').at(-1));
+
+  // Inside 10-minute grace window: #9202 is transient -> does NOT supersede #9201
+  let tree = paneView.update({ history });
+  assert.equal(attentionCount(tree), '1', 'before grace expiry #9201 remains active');
+  assert.equal(text(f.find(tree, (n) => n.props?.className === 'pg-history-alert')), '1 待处理');
+  let row9201 = findAll(tree, (n) => n.type === 'tr').find((tr) => text(tr).includes('#9201'));
+  assert.equal(f.find(row9201, (n) => n.props?.className === 'pg-badge pg-submit-status').props['data-tone'], 'warning');
+  assert.equal(f.find(row9201, (n) => n.props?.className === 'pg-history-superseded'), undefined);
+
+  // Advance clock past 10-minute grace boundary (5 min + 1ms): scheduled timer fires and flips #9201 to superseded
+  const writesBeforeTick = f.stateWrites.length;
+  t.mock.timers.tick(5 * 60 * 1000 + 1);
+  assert.ok(f.stateWrites.length > writesBeforeTick, 'grace-expiry timer triggered state update');
+  tree = paneView.update({ history });
+  assert.equal(attentionCount(tree), '0', 'after grace expiry #9202 settles and supersedes #9201');
+  assert.equal(f.find(tree, (n) => n.props?.className === 'pg-history-alert'), undefined);
+  row9201 = findAll(tree, (n) => n.type === 'tr').find((tr) => text(tr).includes('#9201'));
+  const settledBadge = f.find(row9201, (n) => n.props?.className === 'pg-badge pg-submit-status');
+  assert.equal(settledBadge.props['data-tone'], 'muted');
+  assert.equal(settledBadge.props['data-superseded'], 'true');
+  assert.equal(text(f.find(row9201, (n) => n.props?.className === 'pg-history-superseded')), '已有更新提交');
+  assert.equal(findAll(paneView.update({ history, status: 'attention' }), (n) => n.props?.className === 'pg-history-item').length, 0);
+  paneView.unmount();
+
+  // Verify cleanup on unmount before grace window expires (zero state writes when timer would have fired)
+  t.mock.timers.setTime(startNow);
+  const f2 = await submitFixture(t);
+  const pane2 = f2.openScores();
+  const paneView2 = renderWithEffects(f2, { ...pane2, props: { ...pane2.props, history } });
+  paneView2.update({ history });
+  paneView2.unmount();
+  const writesAfterUnmount = f2.stateWrites.length;
+  t.mock.timers.tick(6 * 60 * 1000);
+  assert.equal(f2.stateWrites.length, writesAfterUnmount, 'unmount cancels pending late-zero grace timer');
+});
