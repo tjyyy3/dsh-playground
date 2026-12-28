@@ -1,4 +1,4 @@
-import { attemptNumber, attemptScore, isNotScored, parsePlatformTime, platformReceivedBundle, submissionNeedsAttention, taskAttemptIds, taskAttemptScope } from '../../../lib/task/evidence.js';
+import { attemptNumber, attemptScore, countActiveAttentionSubmissions, isNotScored, parsePlatformTime, platformReceivedBundle, taskAttemptIds, taskAttemptScope } from '../../../lib/task/evidence.js';
 import { beijingDate } from '../../../lib/submission/policy.js';
 import { msg } from '../shared/preferences.js';
 import { receiptAttemptId, receiptProgress } from './attempts.js';
@@ -47,7 +47,7 @@ export function submissionTotals(items, { counts, scoringTotals, partial, nextCu
       : nextCursor || items.some(({ attempt }) => !beijingDate(attempt.createdAt)) ? undefined
         : items.filter(({ attempt }) => beijingDate(attempt.createdAt) === date).length,
     final: scoringTotals?.final ?? (nextCursor ? undefined : statuses.filter((key) => key === 'final').length),
-    attention: scoringTotals?.attention ?? (nextCursor ? undefined : items.filter(({ attempt, bundleMissing }) => submissionNeedsAttention(attempt, bundleMissing)).length),
+    attention: scoringTotals?.attention ?? (nextCursor ? undefined : countActiveAttentionSubmissions(items)),
   };
 }
 

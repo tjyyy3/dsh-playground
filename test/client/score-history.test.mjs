@@ -922,3 +922,75 @@ test('[pr258] connected tree: mobile direct-entry Back restores focus to matchin
     assert.equal(lastFocused.type, 'search', 'falls back to search input when list has no items');
   }
 });
+
+test('[S1] paginated scoringTotals.attention decrements in place when a newer queued row refreshes to scored and supersedes an earlier missing row', async (t) => {
+  const queuedNewer = {
+    id: 9002,
+    challengeId: 'F05',
+    challengeTitle: 'F05',
+    challengeTitleZh: 'F05',
+    createdAt: '2026-12-28T03:00:00Z',
+    status: 'submitted',
+    scoringState: { state: 'queued', scoreIsFinal: false },
+  };
+  const missingOlder = {
+    id: 9001,
+    challengeId: 'F05',
+    challengeTitle: 'F05',
+    challengeTitleZh: 'F05',
+    createdAt: '2026-12-28T01:00:00Z',
+    status: 'failed',
+    bundleNotReceived: true,
+  };
+  const f = await submitFixture(t, {
+    query: async (input) => {
+      if (input.action === 'my_attempts') {
+        return {
+          ok: true,
+          items: [queuedNewer, missingOlder],
+          nextCursor: 'cursor-page-2',
+          // Host counted #9001 on page 1 + 1 active anomaly on unloaded page 2 = 2
+          scoringTotals: { final: 0, attention: 2 },
+        };
+      }
+      if (input.action === 'attempt' && input.attemptId === 9002) {
+        return {
+          ...queuedNewer,
+          updatedAt: '2026-12-28T03:10:00Z',
+          status: 'final',
+          scoringState: { state: 'final', displayScore: 81.5, scoreMax: 100, scoreIsFinal: true },
+        };
+      }
+      return { ok: true };
+    },
+  });
+  const page = renderWithEffects(f, f.page);
+  t.after(() => page.unmount());
+  f.btn(page.update(), '提交记录与评分').props.onClick();
+  page.update();
+  await settle();
+
+  const paneView = renderWithEffects(f, f.component(page.update(), 'ScoringPane'));
+  t.after(() => paneView.unmount());
+  let paneTree = paneView.update();
+
+  const attentionCount = (tree) => text(findAll(f.find(tree, (n) => n.props?.className === 'pg-submit-totals'), (n) => n.type === 'dd').at(-1));
+  assert.equal(attentionCount(paneTree), '2', 'starts with Host paginated attention total (1 on page 1 + 1 on page 2)');
+  assert.equal(text(f.find(paneTree, (n) => n.props?.className === 'pg-history-alert')), '1 待处理');
+
+  // Refresh #9002 -> becomes scored -> supersedes #9001 -> paginated attention total decrements from 2 to 1 and left-rail alert disappears.
+  const refreshBtn = f.find(paneTree, (n) => n.props?.['data-action'] === 'row-refresh' && n.props?.['aria-label'] === '刷新提交 #9002');
+  await refreshBtn.props.onClick({ stopPropagation() {} });
+  await settle();
+  paneTree = paneView.update();
+
+  assert.equal(attentionCount(paneTree), '1', 'paginated attention total decrements cleanly when local refresh supersedes #9001');
+  assert.equal(f.find(paneTree, (n) => n.props?.className === 'pg-history-alert'), undefined, 'left-rail alert clears once #9001 is superseded');
+  const row9001 = findAll(paneTree, (n) => n.type === 'tr').find((tr) => text(tr).includes('#9001'));
+  const badge9001 = f.find(row9001, (n) => n.props?.className === 'pg-badge pg-submit-status');
+  assert.equal(badge9001.props['data-tone'], 'muted');
+  assert.equal(badge9001.props['data-superseded'], 'true');
+  assert.equal(text(f.find(row9001, (n) => n.props?.className === 'pg-history-superseded')), '已有更新提交');
+  assert.match(submitCss, /\.pg-history-superseded \{/);
+  assert.match(submitCss, /\.pg-history-sub-status \.pg-submit-status \{/);
+});

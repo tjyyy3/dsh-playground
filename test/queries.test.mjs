@@ -1369,6 +1369,34 @@ test('[submit-page] reads account-wide pages and scoring totals without changing
   assert.equal(query.safeParse({ ...input, challengeId: 'beta' }).success, false);
 });
 
+test('[S1] paginated all-challenge my_attempts excludes superseded anomalies on unloaded pages from scoringTotals.attention', async () => {
+  let service, query;
+  const ctx = {
+    provide: (_, value) => { service = value; },
+    typert: { register: ({ invocations }) => { query = invocations.find((item) => item.method === 'query').parameters[0].codec.create(); } },
+  };
+  const signal = new AbortController().signal;
+  const client = {
+    baseUrl: 'https://example.test/api',
+    getCurrentUser: async () => ({ authenticated: true, user: { id: 'member' } }),
+    getUserSubmissions: async () => [
+      // Page 1 (newest 2): #5 failed on beta (does NOT supersede #3), #4 scored on alpha (DOES supersede #2 on page 2!)
+      { authorId: 'member', attemptId: 5, challengeId: 'beta', time: '2026-11-27T05:00:00Z', status: 'failed', scoringState: { state: 'failed', scoreIsFinal: false } },
+      { authorId: 'member', attemptId: 4, challengeId: 'alpha', time: '2026-11-27T04:00:00Z', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 88 } },
+      // Page 2 (unloaded on first read): #3 missing on beta (active), #2 missing on alpha (superseded by #4), #1 draft on gamma (active)
+      { authorId: 'member', attemptId: 3, challengeId: 'beta', time: '2026-11-27T03:00:00Z', status: 'failed', execStatus: 'failed', execLog: '[Not evaluated - bundle missing]' },
+      { authorId: 'member', attemptId: 2, challengeId: 'alpha', time: '2026-11-27T02:00:00Z', status: 'failed', execStatus: 'failed', execLog: '[Not evaluated - bundle missing]' },
+      { authorId: 'member', attemptId: 1, challengeId: 'gamma', time: '2026-11-27T01:00:00Z', status: 'draft' },
+    ],
+  };
+  registerWorkbenchQueries(ctx, createWorkflow({ ctx, client }));
+  const first = await service.query(query.parse({ action: 'my_attempts', allChallenges: true, limit: 2 }), signal);
+  assert.deepEqual(first.items.map(({ id }) => id), [5, 4]);
+  assert.equal(first.nextCursor, '4');
+  // #2 is superseded by #4 across pages; #3 (followed only by failed #5) and #1 remain active -> attention: 2
+  assert.deepEqual(first.scoringTotals, { final: 1, attention: 2 });
+});
+
 test('controller history includes verified revisions outside the recent page', async () => {
   let service, codec;
   const ctx = { provide: (_, value) => { service = value; },

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { attemptScore, compareAttemptRevisions, formatAttemptScore, keepsWorkerProgress, parsePlatformTime, platformReceivedBundle, refreshedAttemptFields, scoreDimensions, submissionNeedsAttention, supersedesTransientLateZero } from '../../../lib/task/evidence.js';
+import { attemptScore, classifySubmissionAttention, compareAttemptRevisions, formatAttemptScore, keepsWorkerProgress, parsePlatformTime, platformReceivedBundle, refreshedAttemptFields, scoreDimensions, submissionAttentionState, supersedesTransientLateZero } from '../../../lib/task/evidence.js';
 import { cleanDetail } from '../../../lib/redaction.js';
 import { isScorecardRedacted } from '../../../lib/score-optimization.js';
 import { metricLabel, resolveText } from '../shared/locale.js';
@@ -310,9 +310,15 @@ function relationLabel(row) {
 }
 
 function statusBadge(row) {
+  const superseded = row.attentionState === 'superseded';
   const { tone, shape, label } = submissionStatus(row.attempt, row.bundleMissing);
-  return h('span', { className: 'pg-badge pg-submit-status', title: label, 'data-tone': tone, 'data-shape': shape },
-    h('span', { className: 'pg-submit-status-label' }, label));
+  return h('span', {
+    className: 'pg-badge pg-submit-status',
+    title: label,
+    'data-tone': superseded ? 'muted' : tone,
+    'data-shape': shape,
+    ...(superseded ? { 'data-superseded': 'true' } : {}),
+  }, h('span', { className: 'pg-submit-status-label' }, label));
 }
 
 function scoreChange(delta) {
@@ -365,7 +371,9 @@ function HistoryNotice({ history }) {
 
 function TaskHistory({ history, attemptId, sessionId, active, tasks, attempts, owners, openScore }) {
   const pick = (attempt) => { if (active && history.isCurrent()) openScore(attempt); };
-  const rows = (history.items || []).map((item) => relatedRow(item, tasks, attempts, owners, sessionId));
+  const rawRows = (history.items || []).map((item) => relatedRow(item, tasks, attempts, owners, sessionId));
+  const attentionStates = classifySubmissionAttention(rawRows);
+  const rows = rawRows.map((row, index) => ({ ...row, attentionState: attentionStates[index] }));
   const recent = rows.find(({ attempt }) => attempt.id === attemptId) || rows[0];
   return h('section', { className: 'pg-submit-task-history', 'aria-label': msg('本题提交历史', 'Challenge submission history') },
     h('header', null, h('h2', null, msg('本题提交历史', 'Challenge submission history')), h('small', null, historyContext()),
@@ -373,7 +381,9 @@ function TaskHistory({ history, attemptId, sessionId, active, tasks, attempts, o
     h(HistoryNotice, { history }),
     ...rows.map((row) => h('div', { key: rowKey(row.attempt), className: 'pg-submit-history-row' },
       button(`#${row.attempt.id}`, () => pick(row.attempt), { className: 'pg-submit-link' }),
-      statusBadge(row), quotaBadge(row.attempt), subtypeBadge(row.attempt), relationLabel(row), h('time', null, displayTime(row.attempt.createdAt)),
+      statusBadge(row),
+      row.attentionState === 'superseded' ? h('small', { className: 'pg-history-superseded' }, msg('已有更新提交', 'Superseded')) : null,
+      quotaBadge(row.attempt), subtypeBadge(row.attempt), relationLabel(row), h('time', null, displayTime(row.attempt.createdAt)),
     historyScore(attemptScore(row.attempt).finalScore, row.attempt.scoringState?.scoreMax))),
     history.nextCursor ? h('footer', null, button(loadMoreLabel(history.busy), history.loadMore, { disabled: history.busy })) : null);
 }
@@ -878,17 +888,28 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
     const update = updates.scope === scope ? updates.items[rowKey(item)] : undefined;
     return update?.observation === row.observation ? { ...row, attempt: update.attempt } : row;
   }, [tasks, attempts, owners, updates, scope]);
-  const loaded = React.useMemo(() => history.items?.map(observedRow), [history.items, observedRow]);
+  const loaded = React.useMemo(() => {
+    if (!history.items) return undefined;
+    const rows = history.items.map(observedRow);
+    const states = classifySubmissionAttention(rows);
+    return rows.map((row, index) => ({ ...row, attentionState: states[index] }));
+  }, [history.items, observedRow]);
   const scoringTotals = history.scoringTotals && { ...history.scoringTotals };
   if (scoringTotals && loaded) {
+    const beforeStates = classifySubmissionAttention(history.items);
+    let beforeActive = 0;
+    let afterActive = 0;
     for (const [index, row] of loaded.entries()) {
       const previous = history.items[index];
       const before = submissionStatus(previous).key;
       const after = submissionStatus(row.attempt, row.bundleMissing).key;
       scoringTotals.final += Number(after === 'final') - Number(before === 'final');
-      scoringTotals.attention += Number(submissionNeedsAttention(row.attempt, row.bundleMissing)) -
-        Number(submissionNeedsAttention(previous));
+      if (beforeStates[index] === 'active') beforeActive += 1;
+      if (row.attentionState === 'active') afterActive += 1;
     }
+    scoringTotals.attention = history.nextCursor
+      ? Math.max(0, scoringTotals.attention + (afterActive - beforeActive))
+      : afterActive;
   }
   const totals = submissionTotals(loaded, { ...history, scoringTotals });
   const [grouped, setGrouped] = React.useState(true);
@@ -921,14 +942,20 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
       : (attemptChallengeTitle(row.attempt) || '').toLowerCase().includes(term)
         || String(row.attempt.challengeId).toLowerCase().includes(term) || String(row.attempt.id).includes(term)))
     && (!status || (status === 'attention'
-      ? submissionNeedsAttention(row.attempt, row.bundleMissing)
+      ? row.attentionState === 'active'
       : submissionStatus(row.attempt, row.bundleMissing).key === status)));
   const available = React.useMemo(() => new Map((loaded || []).map((row) => [rowKey(row.attempt), row])), [loaded]);
   const selectedRows = compare.map((key) => available.get(key)).filter(Boolean);
-  const requested = React.useMemo(
-    () => picked && (available.get(rowKey(picked)) || observedRow(picked)),
-    [picked, available, observedRow],
-  );
+  const requested = React.useMemo(() => {
+    if (!picked) return undefined;
+    const matched = available.get(rowKey(picked));
+    if (matched) return matched;
+    const row = observedRow(picked);
+    return {
+      ...row,
+      attentionState: submissionAttentionState(row.attempt, loaded || [], { bundleMissing: row.bundleMissing }),
+    };
+  }, [picked, available, observedRow, loaded]);
   const [dismissed, setDismissed] = React.useState(null);
   const hideDefault = dismissed?.scope === scope && dismissed.challenge === challenge && dismissed.status === status;
   const eligible = requested && (
@@ -1190,6 +1217,9 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
         })),
         h('td', null, h('div', { className: 'pg-submit-status-stack' },
           statusBadge(row),
+          row.attentionState === 'superseded'
+            ? h('small', { className: 'pg-history-superseded' }, msg('已有更新提交', 'Superseded'))
+            : null,
           records.has(attempt.id) ? h('small', { className: 'pg-history-record' }, msg('刷新最高', 'New best')) : null,
           quotaBadge(attempt) || subtypeBadge(attempt)
             ? h('div', { className: 'pg-submit-status-tags' }, quotaBadge(attempt), subtypeBadge(attempt))
@@ -1262,7 +1292,7 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
         [msg('累计提交', 'Submissions'), totals.total, msg('当前账号在所有赛题的提交次数，不受列表筛选影响。', 'All submissions for this account, regardless of filters.')],
         [msg('今天', 'Today'), totals.today, msg('按北京时间统计今天的提交次数。', 'Submissions today in Beijing time.')],
         [msg('已评分', 'Scored'), totals.final, msg('已获得最终成绩的提交次数。', 'Submissions with a final score.')],
-        [msg('需处理', 'Needs attention'), totals.attention, msg('按提交统计，包含未收到评测包、上传未确认等历史异常。同题后来出分，旧记录仍会计入。', 'Counts individual submissions, including earlier missing bundles and unconfirmed uploads, even after a later submission scores.')],
+        [msg('需处理', 'Needs attention'), totals.attention, msg('按未解决的异常提交统计（如未收到评测包、上传未确认等）。同题有更新提交已接收评测包或已出分后，旧异常不再计入。', 'Counts active anomalous submissions (such as missing bundles or unconfirmed uploads). Earlier anomalies are excluded once a newer submission on the same challenge receives a bundle or scores.')],
       ].map(([label, value, hint]) => h('div', { key: label, tabIndex: 0, 'aria-description': hint, 'data-hint': hint },
         h('dt', null, label), h('dd', null, value ?? '—'))))),
     h(HistoryNotice, { history }),
@@ -1292,22 +1322,28 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
                 : msg(`${listed.length} 次提交`, `${listed.length} submissions`)),
             h('span', null, msg('最近提交优先', 'Newest first')))),
         h('div', { className: 'pg-history-items' },
-          ...listed.map(({ attempt, bundleMissing }) => {
+          ...listed.map((row) => {
+            const { attempt, bundleMissing, attentionState } = row;
             const group = byGroup.get(groupKey(attempt));
             const lanes = grouped && group ? buildTrail(group).lanes : [];
             const best = lanes.length === 1 ? lanes[0].best : undefined;
             const score = grouped ? best?.score : attemptScore(attempt).finalScore;
             const activeRow = grouped ? focused && groupKey(focused.attempt) === groupKey(attempt) : focusedKey === rowKey(attempt);
             const count = group?.rows.length ?? 1;
-            const attention = grouped ? group?.rows.filter((item) => submissionNeedsAttention(item, available.get(rowKey(item))?.bundleMissing)).length : 0;
+            const attention = grouped ? (group?.rows.filter((item) => available.get(rowKey(item))?.attentionState === 'active').length ?? 0) : 0;
             const statusText = submissionStatus(attempt, bundleMissing).label;
+            const superseded = attentionState === 'superseded';
             const trailingBadge = grouped
               ? (attention
                 ? h('small', { className: 'pg-history-alert' }, msg(`${attention} 待处理`, `${attention} need attention`))
                 : !Number.isFinite(score) && lanes.length <= 1
                   ? h('small', null, statusText)
                   : null)
-              : h('small', null, statusText);
+              : superseded
+                ? h('span', { className: 'pg-history-sub-status', 'data-superseded': 'true' },
+                  statusBadge(row),
+                  h('small', { className: 'pg-history-superseded' }, msg('已有更新提交', 'Superseded')))
+                : h('small', null, statusText);
             const itemKey = grouped ? groupKey(attempt) : rowKey(attempt);
             return h('button', {
               key: itemKey,
