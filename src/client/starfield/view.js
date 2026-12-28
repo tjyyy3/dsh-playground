@@ -41,9 +41,12 @@ const RAIL_WIDTH_MIN = 260;
 const RAIL_WIDTH_MAX = 580;
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const accountEvidenceMemory = new Map();
-function saveAccountEvidenceMemory(authScope, items) {
+function saveAccountEvidenceMemory(authScope, items, savedAt = Date.now()) {
   accountEvidenceMemory.delete(authScope);
-  accountEvidenceMemory.set(authScope, items);
+  accountEvidenceMemory.set(authScope, {
+    items: Array.isArray(items) ? items.slice(0, ACCOUNT_EVIDENCE_MAX_ITEMS) : [],
+    savedAt,
+  });
   while (accountEvidenceMemory.size > 8) {
     accountEvidenceMemory.delete(accountEvidenceMemory.keys().next().value);
   }
@@ -88,27 +91,71 @@ const SOTA_STORAGE_KEY = 'playground.starfield.sota.v1';
 const ACCOUNT_EVIDENCE_STORAGE_KEY = 'playground.starfield.accountEvidence.v1';
 const SOTA_TTL_MS = 60 * 60 * 1000;
 const ACCOUNT_EVIDENCE_TTL_MS = 4 * 60 * 60 * 1000;
+const ACCOUNT_EVIDENCE_STALE_MAX_MS = 7 * 24 * 60 * 60 * 1000;
+const ACCOUNT_EVIDENCE_RETRY_DELAY_MS = 2000;
 const ACCOUNT_EVIDENCE_MAX_ITEMS = 200;
 const SOTA_CONCURRENCY = 4;
 const CATALOG_CONCURRENCY = 4;
+const NON_TRANSIENT_AUTH_ERRORS = new Set([
+  'authentication_required',
+  'account_changed',
+  'identity_unknown',
+  'platform_changed',
+]);
+const isNonTransientAuthError = (code) => NON_TRANSIENT_AUTH_ERRORS.has(code);
+
+function readAccountEvidenceEntry(entry, { allowStale = false } = {}) {
+  if (!entry || !Array.isArray(entry.items)) return null;
+  const maxAge = allowStale ? ACCOUNT_EVIDENCE_STALE_MAX_MS : ACCOUNT_EVIDENCE_TTL_MS;
+  if (Date.now() - (entry.savedAt ?? 0) > maxAge) return null;
+  return entry.items.slice(0, ACCOUNT_EVIDENCE_MAX_ITEMS);
+}
+
+function loadAccountEvidenceMemory(authScope, options) {
+  const entry = accountEvidenceMemory.get(authScope);
+  if (!entry) return null;
+  const items = readAccountEvidenceEntry(entry, options);
+  if (!items && Date.now() - (entry.savedAt ?? 0) > ACCOUNT_EVIDENCE_STALE_MAX_MS) {
+    accountEvidenceMemory.delete(authScope);
+  }
+  return items;
+}
 
 // `accountEvidence` is the Host's already-whitelisted attempt-evidence list
 // (challenge id/title, score and status metadata only; zero tokens/secrets).
-// Keep a bounded, auth-scoped SWR copy so a restart paints the full starfield
-// in one frame instead of flashing workspace -> account -> schedules -> catalog.
-function loadAccountEvidenceCache(authScope) {
+// Keep a bounded, auth-scoped SWR copy (with up to 7d Stale-If-Error fallback)
+// so a restart paints the full starfield in one frame and transient refresh
+// failures preserve the last verified account-wide snapshot.
+function loadAccountEvidenceCache(authScope, options) {
   const parsed = readStorageJson(ACCOUNT_EVIDENCE_STORAGE_KEY);
-  if (parsed?.authScope !== authScope || !Array.isArray(parsed.items)) return null;
-  if (Date.now() - (parsed.savedAt ?? 0) > ACCOUNT_EVIDENCE_TTL_MS) return null;
-  return parsed.items.slice(0, ACCOUNT_EVIDENCE_MAX_ITEMS);
+  if (parsed?.authScope !== authScope) return null;
+  return readAccountEvidenceEntry(parsed, options);
 }
 
-function saveAccountEvidenceCache(authScope, items) {
+function saveAccountEvidenceCache(authScope, items, savedAt = Date.now()) {
   writeStorageJson(ACCOUNT_EVIDENCE_STORAGE_KEY, {
     authScope,
     items: Array.isArray(items) ? items.slice(0, ACCOUNT_EVIDENCE_MAX_ITEMS) : [],
-    savedAt: Date.now(),
+    savedAt,
   });
+}
+
+function accountEvidenceNoticeText(errorCode, hasCachedAccountEvidence) {
+  if (errorCode === 'account_changed') {
+    return msg('账号已更改，请重新检测登录状态；当前仅显示本地任务', 'Account changed. Check sign-in again; showing local tasks only');
+  }
+  if (errorCode === 'authentication_required') {
+    return msg('登录状态已失效，请重新登录；当前仅显示本地任务', 'Sign-in required; showing local tasks only');
+  }
+  if (errorCode === 'identity_unknown') {
+    return msg('无法确认当前账号，请重新检测登录状态；当前仅显示本地任务', 'Could not verify the account. Check sign-in again; showing local tasks only');
+  }
+  if (errorCode === 'platform_changed') {
+    return msg('任务平台已更改，请核对连接设置；当前仅显示本地任务', 'Platform changed. Check Connection settings; showing local tasks only');
+  }
+  return hasCachedAccountEvidence
+    ? msg('全账号战绩刷新失败，当前显示上次缓存', 'Refresh failed; showing cached account submissions')
+    : msg('全账号提交读取失败，当前仅显示本地任务', 'Could not load account submissions; showing local tasks only');
 }
 
 function loadSotaCache(authScope) {
@@ -543,24 +590,97 @@ export function StarfieldView({
     ? schedulesState.memberships
     : loadSchedulesCache(controllerSelection, baseScope);
 
-  // 2. Full account-wide attempt evidence when signed in (with in-memory + localStorage SWR across restarts).
+  // 2. Full account-wide attempt evidence when signed in (with in-memory + localStorage SWR across restarts,
+  // plus Stale-If-Error fallback and SubmitPage historyItems fallback while loading/retrying).
   const [accountEvidenceState, setAccountEvidenceState] = React.useState(() => {
-    const cached = verified ? (accountEvidenceMemory.get(authScope) ?? loadAccountEvidenceCache(authScope)) : null;
-    return cached ? { authScope, items: cached } : null;
+    if (!verified) return null;
+    const memEntry = accountEvidenceMemory.get(authScope);
+    const memItems = readAccountEvidenceEntry(memEntry);
+    if (memItems) return { authScope, authRevision, items: memItems, savedAt: memEntry.savedAt, authoritative: false };
+    const parsed = readStorageJson(ACCOUNT_EVIDENCE_STORAGE_KEY);
+    if (parsed?.authScope === authScope) {
+      const diskItems = readAccountEvidenceEntry(parsed);
+      if (diskItems) return { authScope, authRevision, items: diskItems, savedAt: parsed.savedAt, authoritative: false };
+    }
+    return null;
   });
-  const cachedAccountEvidence = verified
-    ? (accountEvidenceState?.authScope === authScope
-      ? accountEvidenceState.items
-      : (accountEvidenceMemory.get(authScope) ?? loadAccountEvidenceCache(authScope)))
+  const [accountEvidenceErrorState, setAccountEvidenceErrorState] = React.useState(null);
+  const [accountEvidenceRetrying, setAccountEvidenceRetrying] = React.useState(false);
+  const [manualRetry, setManualRetry] = React.useState({ authScope: '', seq: 0 });
+  const lastConsumedManualRetryRef = React.useRef({ authScope: '', seq: 0 });
+  const accountRetryTimerRef = React.useRef(null);
+  const scopeModeRef = React.useRef(scopeMode);
+  scopeModeRef.current = scopeMode;
+
+  const clearAccountEvidenceRetryTimer = React.useCallback(() => {
+    if (accountRetryTimerRef.current != null) {
+      clearTimeout(accountRetryTimerRef.current);
+      accountRetryTimerRef.current = null;
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (scopeMode !== 'account') clearAccountEvidenceRetryTimer();
+  }, [scopeMode, clearAccountEvidenceRetryTimer]);
+
+  const accountEvidenceError = verified
+    && accountEvidenceErrorState?.authScope === authScope
+    && accountEvidenceErrorState?.authRevision === authRevision
+    ? accountEvidenceErrorState
     : null;
-  const accountEvidence = cachedAccountEvidence ?? (verified ? historyItems : null);
+  const authRejected = isNonTransientAuthError(accountEvidenceError?.code);
+
+  const stateEntry = verified && !authRejected && accountEvidenceState?.authScope === authScope
+    ? accountEvidenceState
+    : null;
+  const freshStateItems = stateEntry ? readAccountEvidenceEntry(stateEntry) : null;
+  const liveStateItems = stateEntry?.authoritative
+    ? readAccountEvidenceEntry(stateEntry, { allowStale: true })
+    : null;
+  const isAuthoritativeEmpty = Boolean(
+    stateEntry?.authoritative
+    && stateEntry.authRevision === authRevision
+    && !accountEvidenceError
+    && Array.isArray(liveStateItems)
+    && liveStateItems.length === 0,
+  );
+  const cachedAccountEvidence = verified && !authRejected
+    ? (freshStateItems ?? liveStateItems ?? loadAccountEvidenceMemory(authScope) ?? loadAccountEvidenceCache(authScope))
+    : null;
+  const staleAccountEvidence = verified && !authRejected && accountEvidenceError && !cachedAccountEvidence
+    ? ((stateEntry ? readAccountEvidenceEntry(stateEntry, { allowStale: true }) : null)
+      ?? loadAccountEvidenceMemory(authScope, { allowStale: true })
+      ?? loadAccountEvidenceCache(authScope, { allowStale: true }))
+    : null;
+  const fallbackHistoryItems = verified && !authRejected && Array.isArray(historyItems) && historyItems.length > 0
+    ? historyItems
+    : null;
+
+  let accountEvidence = null;
+  if (verified && !authRejected) {
+    if (isAuthoritativeEmpty) {
+      accountEvidence = liveStateItems;
+    } else if (Array.isArray(cachedAccountEvidence) && cachedAccountEvidence.length > 0) {
+      accountEvidence = cachedAccountEvidence;
+    } else if (Array.isArray(staleAccountEvidence) && staleAccountEvidence.length > 0) {
+      accountEvidence = staleAccountEvidence;
+    } else if (fallbackHistoryItems) {
+      accountEvidence = fallbackHistoryItems;
+    } else {
+      accountEvidence = cachedAccountEvidence ?? staleAccountEvidence ?? null;
+    }
+  }
+  const hasCachedAccountEvidence = Boolean(
+    !authRejected && Array.isArray(accountEvidence) && accountEvidence.length > 0,
+  );
 
   // Coalesce the first cold-start wave (atlas_schedules + my_attempts) before
-  // committing the first layout. Warm SWR caches skip the gate and paint in 1 frame.
+  // committing the first layout. Warm SWR caches and already-loaded historyItems
+  // skip the gate and paint in 1 frame.
   const [schedulesSettledScope, setSchedulesSettledScope] = React.useState('');
   const [attemptsSettledScope, setAttemptsSettledScope] = React.useState('');
   const schedulesReady = Boolean(liveMemberships) || schedulesSettledScope === baseScope;
-  const attemptsReady = !verified || scopeMode !== 'account' || Boolean(cachedAccountEvidence) || attemptsSettledScope === authScope;
+  const attemptsReady = !verified || scopeMode !== 'account' || authRejected || Boolean(cachedAccountEvidence || fallbackHistoryItems) || attemptsSettledScope === authScope;
   const initializing = Boolean(query) && !(schedulesReady && attemptsReady);
 
   React.useEffect(() => {
@@ -576,8 +696,18 @@ export function StarfieldView({
     return () => abort.abort();
   }, [active, query, baseScope, controllerSelection]);
 
+  const manualRetrySeq = manualRetry.authScope === authScope ? manualRetry.seq : 0;
+  const retryAccountEvidence = React.useCallback(() => {
+    if (!verified || scopeMode !== 'account' || accountEvidenceRetrying) return;
+    setManualRetry((prev) => ({ authScope, seq: prev.authScope === authScope ? prev.seq + 1 : 1 }));
+  }, [verified, scopeMode, accountEvidenceRetrying, authScope]);
+
   React.useEffect(() => {
-    if (!active || !query || !verified) return;
+    clearAccountEvidenceRetryTimer();
+    if (!active || !query || !verified) {
+      setAccountEvidenceRetrying(false);
+      return undefined;
+    }
     const abort = new AbortController();
     const request = platformBase
       ? {
@@ -593,22 +723,69 @@ export function StarfieldView({
           allChallenges: true,
           limit: 100,
         };
-    void query(request, abort.signal).then((result) => {
-      if (abort.signal.aborted || result?.ok === false) return;
-      const resolvedBase = result?.baseUrl || platformBase;
-      const list = Array.isArray(result?.attemptEvidence)
-        ? result.attemptEvidence
-        : Array.isArray(result?.items) ? result.items : null;
-      if (!list) return;
-      const normalized = list.map((item) => (item?.baseUrl || !resolvedBase ? item : { ...item, baseUrl: resolvedBase }));
-      saveAccountEvidenceMemory(authScope, normalized);
-      saveAccountEvidenceCache(authScope, normalized);
-      setAccountEvidenceState({ authScope, items: normalized });
-    }).catch(() => {}).finally(() => {
-      if (!abort.signal.aborted) setAttemptsSettledScope(authScope);
-    });
-    return () => abort.abort();
-  }, [active, query, verified, account, authRevision, platformBase, authScope]);
+    const consumed = lastConsumedManualRetryRef.current;
+    const isManualRetry = manualRetrySeq > 0
+      && (consumed.authScope !== authScope || consumed.seq !== manualRetrySeq);
+    lastConsumedManualRetryRef.current = { authScope, seq: manualRetrySeq };
+    const runFetch = (allowAutoRetry, isRetryAttempt) => {
+      if (isRetryAttempt) setAccountEvidenceRetrying(true);
+      const handleFailure = (errorCode) => {
+        if (abort.signal.aborted) return;
+        const rejected = isNonTransientAuthError(errorCode);
+        if (rejected) {
+          accountEvidenceMemory.delete(authScope);
+          setAccountEvidenceState((prev) => (prev?.authScope === authScope ? null : prev));
+        }
+        setAccountEvidenceErrorState({ authScope, authRevision, code: errorCode });
+        setAccountEvidenceRetrying(false);
+        setAttemptsSettledScope(authScope);
+        if (allowAutoRetry && !rejected && scopeModeRef.current === 'account') {
+          clearAccountEvidenceRetryTimer();
+          accountRetryTimerRef.current = setTimeout(() => {
+            accountRetryTimerRef.current = null;
+            if (abort.signal.aborted || scopeModeRef.current !== 'account') return;
+            runFetch(false, true);
+          }, ACCOUNT_EVIDENCE_RETRY_DELAY_MS);
+          accountRetryTimerRef.current?.unref?.();
+        }
+      };
+      let pending;
+      try {
+        pending = Promise.resolve(query(request, abort.signal));
+      } catch {
+        handleFailure('network_error');
+        return;
+      }
+      void pending.then((result) => {
+        if (abort.signal.aborted) return;
+        const resolvedBase = result?.baseUrl || platformBase;
+        const list = result?.ok !== false
+          ? (Array.isArray(result?.attemptEvidence)
+            ? result.attemptEvidence
+            : Array.isArray(result?.items) ? result.items : null)
+          : null;
+        if (!list) {
+          handleFailure(result?.error?.code || 'load_failed');
+          return;
+        }
+        const normalized = list.map((item) => (item?.baseUrl || !resolvedBase ? item : { ...item, baseUrl: resolvedBase }));
+        const savedAt = Date.now();
+        saveAccountEvidenceMemory(authScope, normalized, savedAt);
+        saveAccountEvidenceCache(authScope, normalized, savedAt);
+        setAccountEvidenceState({ authScope, authRevision, items: normalized, savedAt, authoritative: true });
+        setAccountEvidenceErrorState((prev) => (prev?.authScope === authScope ? null : prev));
+        setAccountEvidenceRetrying(false);
+        setAttemptsSettledScope(authScope);
+      }).catch(() => {
+        handleFailure('network_error');
+      });
+    };
+    runFetch(!isManualRetry, isManualRetry);
+    return () => {
+      clearAccountEvidenceRetryTimer();
+      abort.abort();
+    };
+  }, [active, query, verified, account, authRevision, platformBase, authScope, manualRetrySeq, clearAccountEvidenceRetryTimer]);
 
   const { entries, attemptsByKey } = React.useMemo(
     () => mergeStarfieldChallenges({ scopeMode, accountEvidence, workspaceTasks, platformBase }),
@@ -1299,6 +1476,24 @@ export function StarfieldView({
             'aria-current': 'location',
             onClick: () => jumpLevel(2),
           }, msg(...activeSubCluster.labelPair))) : null) : null,
+
+      verified && scopeMode === 'account' && accountEvidenceError ? h('div', {
+        className: 'pg-starfield-evidence-notice',
+        role: 'status',
+        'data-account-evidence-notice': 'true',
+        'data-fallback-mode': hasCachedAccountEvidence ? 'cached' : 'local',
+        'data-error-code': accountEvidenceError.code,
+      },
+      h('span', { className: 'pg-starfield-evidence-notice-text' },
+        h('span', { className: 'pg-starfield-evidence-notice-dot', 'aria-hidden': true }),
+        h('span', null, accountEvidenceNoticeText(accountEvidenceError.code, hasCachedAccountEvidence))),
+      h('button', {
+        type: 'button',
+        className: 'pg-starfield-evidence-retry',
+        'data-action': 'retry-account-evidence',
+        disabled: accountEvidenceRetrying,
+        onClick: retryAccountEvidence,
+      }, accountEvidenceRetrying ? msg('正在重试…', 'Retrying…') : msg('重试加载', 'Retry'))) : null,
 
       initializing ? h('div', { className: 'pg-starfield-loading', 'data-starfield-loading': 'true' },
         h('strong', null, msg('正在整理星海…', 'Gathering your starfield…'))) : entries.length ? h('div', { className: 'pg-starfield-stage', 'data-starfield': 'true', 'data-semantic-level': semLevel },
