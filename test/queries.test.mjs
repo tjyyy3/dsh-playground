@@ -290,6 +290,66 @@ test('challenge dispatch admits only the exact workspace, session, challenge and
   assert.deepEqual(calls.at(-1), [{ ...input, notice }, signal]);
   await service.dispatchChallenge(schema.parse({ ...input, initialize: true }), signal);
   assert.deepEqual(calls.at(-1), [{ ...input, initialize: true }, signal]);
+  const optimization = {
+    attemptId: 21,
+    score: 71.5,
+    scoreMax: 100,
+    sotaScore: 85,
+    weakDimensions: [{ label: 'accuracy', score: 0.45, max: 1 }],
+    zeroReason: 'boundary timeout',
+    constraint: 'Keep architecture',
+    language: 'en',
+  };
+  await service.dispatchChallenge(schema.parse({ ...input, optimization }), signal);
+  assert.deepEqual(calls.at(-1), [{ ...input, optimization }, signal]);
+  const maxBoundaryOptimization = {
+    attemptId: 21,
+    score: 0,
+    scoreMax: 100,
+    sotaScore: 95.5,
+    challengeTitle: 'T'.repeat(160),
+    weakDimensions: [
+      { label: 'd'.repeat(120), score: 0, max: 1 },
+      { label: 'd2', score: -1 },
+      { label: 'd3', score: 0.5, max: 10 },
+    ],
+    zeroReason: 'z'.repeat(240),
+    nonScoredSubtype: 's'.repeat(120),
+    unachievedMilestones: Array.from({ length: 5 }, (_, i) => `M${i}${'x'.repeat(178)}`),
+    rubricHighlights: Array.from({ length: 4 }, (_, i) => `R${i}${'y'.repeat(238)}`),
+    constraint: 'c'.repeat(400),
+    language: 'zh',
+  };
+  assert.equal(schema.safeParse({ ...input, optimization: maxBoundaryOptimization }).success, true);
+  for (const invalidOpt of [
+    { ...optimization, extra: true },
+    { ...optimization, attemptId: 0 },
+    { ...optimization, attemptId: 1.5 },
+    { ...optimization, score: Number.NaN },
+    { ...optimization, score: Number.POSITIVE_INFINITY },
+    { ...optimization, scoreMax: 0 },
+    { ...optimization, scoreMax: -10 },
+    { ...optimization, sotaScore: Number.POSITIVE_INFINITY },
+    { ...optimization, challengeTitle: '   ' },
+    { ...optimization, challengeTitle: 'T'.repeat(161) },
+    { ...optimization, weakDimensions: Array.from({ length: 4 }, (_, i) => ({ label: `d${i}`, score: i })) },
+    { ...optimization, weakDimensions: [{ label: '  ', score: 0.2 }] },
+    { ...optimization, weakDimensions: [{ label: 'a'.repeat(121), score: 0.2 }] },
+    { ...optimization, weakDimensions: [{ label: 'a', score: 0.2, max: 0 }] },
+    { ...optimization, weakDimensions: [{ label: 'a', score: 0.2, extra: 1 }] },
+    { ...optimization, zeroReason: 'z'.repeat(241) },
+    { ...optimization, nonScoredSubtype: 's'.repeat(121) },
+    { ...optimization, unachievedMilestones: Array.from({ length: 6 }, (_, i) => `M${i}`) },
+    { ...optimization, unachievedMilestones: ['m'.repeat(181)] },
+    { ...optimization, unachievedMilestones: ['   '] },
+    { ...optimization, rubricHighlights: Array.from({ length: 5 }, (_, i) => `R${i}`) },
+    { ...optimization, rubricHighlights: ['r'.repeat(241)] },
+    { ...optimization, constraint: '   ' },
+    { ...optimization, constraint: 'c'.repeat(401) },
+    { ...optimization, language: 'fr' },
+  ]) {
+    assert.equal(schema.safeParse({ ...input, optimization: invalidOpt }).success, false, JSON.stringify(invalidOpt));
+  }
   assert.equal(schema.safeParse({ ...input, initialize: 'true' }).success, false);
   assert.equal(schema.safeParse({ ...input, notice: { ...notice, agentPrompt: 'invented' } }).success, false);
   assert.equal(schema.safeParse({ ...input, challengeTitle: 'Unused hint' }).success, false);

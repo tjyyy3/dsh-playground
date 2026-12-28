@@ -1150,8 +1150,8 @@ test('[submit-page] the compact controller strip reveals a returned plan for exp
   const f = await submitFixture(t);
   const history = f.renderElement(f.openScores(), { history: { items: [submitFinal] } });
   const score = f.component(history, 'Scorecard');
-  const shell = f.component(f.renderElement(score, { validationFlow: { entries: [] } }), 'ValidationPanel');
-  const entry = { id: 'plan-21', attemptId: 21, taskLabel: 'Original task', status: 'controller_received' };
+  const entry = { id: 'plan-21', attemptId: 21, challengeId: 'fixture', taskLabel: 'Original task', status: 'controller_received' };
+  const shell = f.component(f.renderElement(score, { validationFlow: { entries: [entry] } }), 'ValidationPanel');
   const show = (entry) => f.renderElement(f.component(f.renderElement(shell, { entry, variant: 'controller',
     openSubmission() {}, refresh: async () => false }), 'ValidationEntry'));
   const content = (view) => f.find(view, (node) => node.props?.className === 'pg-validation-content');
@@ -1186,29 +1186,30 @@ test('[submit-page] the compact controller strip reveals a returned plan for exp
   assert.ok(f.component(header(completed), 'ValidationSubmissionReview'));
 });
 
-test('[submit-page] an exact preview can verify an unlinked score without sending and cannot survive a workspace change', async (t) => {
+test('[submit-page] scorecard optimization card dispatches via handoff without firing legacy validation preview', async (t) => {
   const f = await submitFixture(t, { account: 'account-a' });
-  const old = deferred();
-  const context = { attemptId: 21, challengeId: 'fixture', taskId: 'native-task', score: 71.5 };
-  const previewDigest = 'c'.repeat(64);
-  const requests = [];
-  const flow = { enabled: true, scope: {}, entries: [], inspect: (id) => { requests.push(id); return old.promise; },
-    update: () => assert.fail('preview must never send a plan') };
-  const history = f.renderElement(f.openScores(), { history: { items: [submitFinal] } });
+  const inspectCalls = [];
+  const handoffCalls = [];
+  const flow = { enabled: true, scope: {}, entries: [], inspect: (id) => { inspectCalls.push(id); return Promise.resolve({ kind: 'blocked', code: 'target_unverified' }); },
+    update: () => assert.fail('legacy validation update must not be triggered from the optimization card') };
+  const handoff = {
+    direct: { workspaceId: 'ws-a', workspaceName: 'Lab', sessionId: 'ctrl-1', controllerCount: 1 },
+    start: (payload, options) => handoffCalls.push({ payload, options }),
+  };
+  const history = f.renderElement(f.openScores(), { history: { items: [submitFinal] }, handoff });
   const score = f.component(history, 'Scorecard');
-  const panel = (validationFlow) => f.component(f.renderElement(score, { validationFlow }), 'ValidationPanel');
-  assert.equal(panel(flow).props.start, undefined);
-  const wait = panel(flow).props.previewRequest();
-  const next = { ...flow, scope: {}, inspect: async (id) => { requests.push(id); return { kind: 'preview', context, previewDigest }; } };
-  panel(next);
-  old.resolve({ kind: 'preview', previewDigest, context: { ...context, taskId: 'old-task' } });
-  await wait;
-  assert.equal(panel(next).props.previewState, undefined);
-  assert.equal(panel(next).props.start, undefined);
-  await panel(next).props.previewRequest();
-  assert.equal(panel(next).props.previewState.value.context.taskId, 'native-task');
-  assert.equal(typeof panel(next).props.start, 'function');
-  assert.deepEqual(requests, [21, 21]);
+  const rendered = f.renderElement(score, { validationFlow: flow, handoff });
+  assert.equal(f.component(rendered, 'ValidationPanel'), undefined, 'no legacy ValidationPanel when no persisted entry exists');
+  const optCard = f.renderElement(f.component(rendered, 'ScoreOptimizationCard'));
+  assert.equal(inspectCalls.length, 0);
+  const dispatchBtn = f.btn(optCard, '一键派发主控提分');
+  assert.ok(dispatchBtn);
+  dispatchBtn.props.onClick();
+  assert.equal(handoffCalls.length, 1);
+  assert.equal(handoffCalls[0].payload.id, 'fixture');
+  assert.equal(handoffCalls[0].payload.optimization.attemptId, 21);
+  assert.equal(handoffCalls[0].payload.optimization.score, 71.5);
+  assert.deepEqual(handoffCalls[0].options, { direct: true });
 });
 
 test('a sole workspace is preselected in the panel and alert dialog without confirming controller creation', async (t) => {
