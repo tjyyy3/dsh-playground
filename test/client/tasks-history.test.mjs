@@ -521,8 +521,14 @@ async function mountScorecard(t, { attempt = submitFinal, board = { ok: true, ch
   return { f, element, view, tree: () => view.update({}) };
 }
 
+function scorecardShareButton(f, root, label = '分享战绩') {
+  return f.find(root, (node) => node.type === 'button' && node.props?.['data-action'] === 'share-result' && node.props?.['aria-label'] === label);
+}
+
 function openScorecardShareModal(t, page, label = '分享战绩') {
-  page.f.btn(page.tree(), label).props.onClick();
+  const trigger = scorecardShareButton(page.f, page.tree(), label);
+  assert.ok(trigger, 'Scorecard header exposes Share result icon button');
+  trigger.props.onClick();
   const modalEl = page.f.component(page.tree(), 'ShareCardModal');
   assert.ok(modalEl, 'clicking Share result opens ShareCardModal');
   const modal = renderWithEffects(page.f, modalEl);
@@ -547,19 +553,20 @@ test('[scorecard] renders unified Share result button and header refresh icon, p
     },
   });
   const tree = page.tree();
-  // Unified single share trigger, no bulky bottom refresh or 3 separate share buttons.
-  assert.ok(page.f.btn(tree, '分享战绩'));
+  // Unified single share icon trigger in header, no bulky bottom refresh or 3 separate share buttons.
+  assert.equal(page.f.btn(tree, '分享战绩'), undefined);
   assert.equal(page.f.btn(tree, '复制战绩摘要'), undefined);
   assert.equal(page.f.btn(tree, '复制分享图'), undefined);
   assert.equal(page.f.btn(tree, '下载 PNG'), undefined);
   assert.equal(page.f.btn(tree, '刷新结果'), undefined);
 
-  // Subtle icon-only refresh button sits in header right beside the close button.
+  // Subtle icon-only Share, Refresh, and Close buttons sit together in header actions.
   const headerActions = page.f.find(tree, (node) => node.props?.className === 'pg-score-heading-actions');
   assert.ok(headerActions);
+  const shareIcon = scorecardShareButton(page.f, headerActions, '分享战绩');
   const refreshIcon = page.f.find(headerActions, (node) => node.type === 'button' && node.props?.['aria-label'] === '刷新此条提交结果');
   const closeIcon = page.f.find(headerActions, (node) => node.type === 'button' && node.props?.['aria-label'] === '关闭评分详情');
-  assert.ok(refreshIcon && closeIcon);
+  assert.ok(shareIcon && refreshIcon && closeIcon);
   assert.equal(refreshIcon.props.disabled, false);
 
   // Refreshing the same scope keeps fresh dimensions & details visible (no flicker/data loss).
@@ -579,13 +586,13 @@ test('[scorecard] renders unified Share result button and header refresh icon, p
   const provisional = await mountScorecard(t, {
     attempt: { ...submitFinal, scoringState: { state: 'provisional', scoreIsFinal: false, provisionalScore: 60 } },
   });
-  assert.equal(provisional.f.btn(provisional.tree(), '分享战绩'), undefined);
+  assert.equal(scorecardShareButton(provisional.f, provisional.tree(), '分享战绩'), undefined);
 
   // English labels.
   const en = await mountScorecard(t, {
     browser: { localStorage: { getItem: (key) => (key.endsWith('language') ? 'en' : null) } },
   });
-  assert.ok(en.f.btn(en.tree(), 'Share result'));
+  assert.ok(scorecardShareButton(en.f, en.tree(), 'Share result'));
   const enRefresh = en.f.find(en.tree(), (node) => node.type === 'button' && node.props?.['aria-label'] === 'Refresh this submission');
   assert.ok(enRefresh);
 });
