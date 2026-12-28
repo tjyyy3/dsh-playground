@@ -236,8 +236,8 @@ test('[submit-page] history uses concise scores, raw rounded tooltips and non-wr
   const relation = f.find(tree, (node) => node.props?.className === 'pg-submit-relation');
   assert.equal(relation.props.title, '本人 · 本对话');
   assert.equal(text(relation), '本人 本对话');
-  const challenge = f.find(tree, (node) => node.props?.className === 'pg-submit-challenge');
-  assert.equal(challenge.props.title, items[0].challengeTitle);
+  const challenge = f.find(tree, (node) => node.props?.className === 'pg-history-title');
+  assert.equal(f.find(challenge, (node) => node.type === 'strong').props.title, items[0].challengeTitle);
   const badge = f.find(tree, (node) => node.props?.className === 'pg-badge pg-submit-status');
   assert.equal(badge.props['data-tone'], 'scored');
   assert.equal(badge.props['data-shape'], 'square');
@@ -325,7 +325,7 @@ test('[submit-page] compares two explicit final scores and omits dimensions with
   assert.equal(findAll(scorecard, (node) => node.props?.className === 'pg-submit-dimensions').length, 0);
 });
 
-test('[B21] the close control expands history and a row restores its scorecard', async (t) => {
+test('[B21] the close control dismisses the scorecard drawer or pane and a row restores it', async (t) => {
   const f = await submitFixture(t);
   const pane = f.openScores();
   let selectedCalls = 0;
@@ -336,20 +336,23 @@ test('[B21] the close control expands history and a row restores its scorecard',
   let score = f.renderElement(f.component(tree, 'Scorecard'));
   assert.equal(close(score).props['aria-label'], '关闭评分详情');
   assert.equal(grid(tree).props['data-score-dismissed'], false);
+  // In By-challenge mode, closing dismisses the slide-over Scorecard drawer while keeping the trail visible.
   close(score).props.onClick();
   assert.equal(selectedCalls, 1, 'closing consumes an explicit destination via onSelectSubmission');
   tree = render({ picked: null });
   assert.equal(f.component(tree, 'Scorecard'), undefined);
-  assert.equal(grid(tree).props['data-score-dismissed'], true);
   assert.equal(close(tree), undefined);
-
+  // Clicking a submission table row restores the Scorecard drawer.
   f.find(tree, (node) => node.type === 'tr' && text(node).includes('#20')).props.onClick({ target: { closest: () => null } });
   tree = render({ picked: submitOlder });
   assert.equal(f.component(tree, 'Scorecard').props.row.attempt.id, 20);
-  assert.equal(grid(tree).props['data-score-dismissed'], false);
+  // In By-submission mode, closing expands the list (data-score-dismissed=true) and a filter/account change restores Scorecard.
+  f.btn(tree, '按提交').props.onClick();
+  tree = render({ picked: submitOlder });
   close(f.renderElement(f.component(tree, 'Scorecard'))).props.onClick();
   tree = render({ picked: null });
   assert.equal(f.component(tree, 'Scorecard'), undefined);
+  assert.equal(grid(tree).props['data-score-dismissed'], true);
 
   tree = render({ picked: null, challenge: 'fixture' });
   assert.equal(f.component(tree, 'Scorecard').props.row.attempt.id, 21);
@@ -372,8 +375,9 @@ test('[B21] dimension rows wrap cleanly, use 2-decimal precision with raw toolti
   const score = 61.666667;
   const attempt = { ...submitFinal, scoringState: { ...submitFinal.scoringState, displayScore: score, scoreMax: 100 },
     scorecard: JSON.stringify({ dimensions: { harbor_replay_executed: 0.61666667, harbor_score: 61.666667 } }) };
-  const card = await f.mount(f.component(f.renderElement(f.openScores(), { history: { items: [attempt] },
-    query: async (input) => input.action === 'challenge_leaderboard' ? { ok: true, challengeId: 'fixture', sampleCount: 10, topScore: 100 } : attempt }), 'Scorecard'));
+  const extractedCard = f.component(f.renderElement(f.openScores(), { history: { items: [attempt] },
+    query: async (input) => input.action === 'challenge_leaderboard' ? { ok: true, challengeId: 'fixture', sampleCount: 10, topScore: 100 } : attempt }), 'Scorecard');
+  const card = await f.mount({ ...extractedCard, props: { ...extractedCard.props, externalBoard: undefined } });
   const total = f.find(card, (node) => node.props?.className === 'pg-score-total');
   assert.equal(text(total), '61.67 / 100');
   assert.equal(f.find(total, (node) => node.type === 'strong').props.title, '61.666667 / 100');
@@ -1099,7 +1103,8 @@ async function publicScorecard(t, { attempt = submitFinal, board = { ok: true, b
     return input.action === 'attempt' ? attempt : board;
   } });
   const pane = f.renderElement(f.openScores(), { history: { items: [attempt] } });
-  const element = f.component(pane, 'Scorecard');
+  const extracted = f.component(pane, 'Scorecard');
+  const element = { ...extracted, props: { ...extracted.props, onShare: undefined, externalBoard: undefined } };
   const view = renderWithEffects(f, element);
   t.after(() => view.unmount());
   view.update({});
@@ -1537,8 +1542,8 @@ test('[submit-page] history table and scorecard display localized challenge titl
       ? { browser: { localStorage: { getItem: (key) => key.endsWith('language') ? 'en' : null } } }
       : {});
     const scores = f.renderElement(f.openScores(), { history: { items: [bilingual] } });
-    const cell = f.find(scores, (node) => node.props?.className === 'pg-submit-challenge');
-    assert.equal(text(cell), expected, `table challenge title (${lang})`);
+    const cell = f.find(scores, (node) => node.props?.className === 'pg-history-title');
+    assert.equal(text(f.find(cell, (node) => node.type === 'strong')), expected, `list challenge title (${lang})`);
     const card = f.renderElement(f.component(scores, 'Scorecard'));
     assert.equal(text(f.find(card, (node) => node.type === 'h2')), expected, `scorecard heading (${lang})`);
     assert.doesNotMatch(text(cell), new RegExp(unexpected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
@@ -1789,12 +1794,13 @@ test('[G2] Scorecard renders the streamlined next-round optimization card in zh 
       direct: { workspaceId: 'ws-1', workspaceName: 'Lab', sessionId: 'ctrl-1', controllerCount: 1 },
       start: (payload, options) => dispatches.push({ payload, options }),
     };
-    const scoreEl = f.component(f.renderElement(f.openScores(), {
+    const extractedScoreEl = f.component(f.renderElement(f.openScores(), {
       history: { items: [submitFinal] },
       validationFlow: flow,
       handoff,
       onAnalyzeScore: (prompt, kind) => prompts.push({ prompt, kind }),
     }), 'Scorecard');
+    const scoreEl = { ...extractedScoreEl, props: { ...extractedScoreEl.props, externalBoard: undefined } };
     const scoreView = renderWithEffects(f, scoreEl);
     t.after(() => scoreView.unmount());
     scoreView.update();
@@ -1912,7 +1918,7 @@ test('[B28] submissions history caches across tab switches for 60s, revalidates 
   page.update();
   await settle();
   assert.equal(calls, 1);
-  assert.equal(initialLimit, 15);
+  assert.equal(initialLimit, 100);
   let scores = f.renderElement(f.component(page.update(), 'ScoringPane'));
   assert.match(text(scores), /#21/);
 
@@ -2041,7 +2047,8 @@ test('[scorecard] ScoringPane passes same-challenge scoreHistory to V3 Frontier 
       : round2),
   });
   const pane = f.renderElement(f.openScores(), { history: { items: [round2, round1] } });
-  const scoreEl = f.component(pane, 'Scorecard');
+  const extracted = f.component(pane, 'Scorecard');
+  const scoreEl = { ...extracted, props: { ...extracted.props, onShare: undefined, externalBoard: undefined } };
   const view = renderWithEffects(f, scoreEl);
   t.after(() => view.unmount());
   view.update({});

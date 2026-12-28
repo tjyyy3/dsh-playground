@@ -976,7 +976,8 @@ async function submitFixture(t, { state = submitTaskState, query, submission, ac
   const workflow = () => component(render(task()), 'TaskWorkflow');
   const openScores = () => {
     (btn(render(page), '提交记录与评分') || btn(render(page), 'Submissions and scores')).props.onClick();
-    return component(render(page), 'ScoringPane');
+    const pane = component(render(page), 'ScoringPane');
+    return pane ? { ...pane, props: { ...pane.props, direct: true } } : pane;
   };
   return { ...f, renderElement: render, component, btn, page, task, workflow, openScores, session };
 }

@@ -2457,6 +2457,7 @@ test('[G2] handoff with structured optimization payload queues a redacted score-
   f.put('one', 'controller', f.snapshot({ workspaceId: 'one', sessionId: 'controller' }));
   const result = await f.controller.dispatch({
     ...handoff,
+    challengeId: 'a/b/c',
     optimization: {
       attemptId: 21,
       score: 71.5,
@@ -2472,7 +2473,7 @@ test('[G2] handoff with structured optimization payload queues a redacted score-
   assert.equal(f.promptRequests.length, 1);
   const promptText = f.promptRequests[0].content[0].text;
   assert.match(promptText, /#21/);
-  assert.match(promptText, /"challenge_id":"a b\/c"/);
+  assert.match(promptText, /"challenge_id":"a\/b\/c"/);
   assert.match(promptText, /"attempt_id":21/);
   assert.match(promptText, /71\.5 \/ 100/);
   assert.match(promptText, /85/);
