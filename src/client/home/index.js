@@ -286,21 +286,6 @@ function readiness({ workspace, health, checking, canCheck, runCheck, checkCli, 
       control: homeAction(msg('创建主控对话', 'Set up controller'), actions.controller),
     },
     {
-      id: 'subagent',
-      optional: true,
-      done: subagentItem.status === 'pass',
-      status: subagentItem.status,
-      title: subagentItem.status === 'pass'
-        ? subagentItem.title
-        : msg('Codex / 子智能体（可选）', 'Codex / Subagents (optional)'),
-      detail: subagentItem.detail,
-      statusLabel: subagentItem.statusLabel,
-      control: homeAction(
-        workspace ? msg('检查子智能体', 'Check subagents') : msg('选择工作区', 'Choose workspace'),
-        workspace ? actions.recheck : actions.focusWorkspace,
-      ),
-    },
-    {
       id: 'cli',
       optional: true,
       done: cliItem.status === 'pass',
@@ -324,6 +309,21 @@ function readiness({ workspace, health, checking, canCheck, runCheck, checkCli, 
       detail: accountItem.detail,
       statusLabel: accountItem.statusLabel,
       control: homeAction(accountActionLabel, actions.settings),
+    },
+    {
+      id: 'subagent',
+      optional: true,
+      done: subagentItem.status === 'pass',
+      status: subagentItem.status,
+      title: subagentItem.status === 'pass'
+        ? subagentItem.title
+        : msg('Codex / 子智能体（可选）', 'Codex / Subagents (optional)'),
+      detail: subagentItem.detail,
+      statusLabel: subagentItem.statusLabel,
+      control: homeAction(
+        workspace ? msg('检查子智能体', 'Check subagents') : msg('选择工作区', 'Choose workspace'),
+        workspace ? actions.recheck : actions.focusWorkspace,
+      ),
     },
   ];
   const nextId = workspace ? 'controller' : 'workspace';

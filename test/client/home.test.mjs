@@ -928,8 +928,8 @@ test('[G1] Home removes top health banner and unifies environment checks inside 
   const readinessRows = findAll(readiness, (node) => node.type === 'li');
   assert.deepEqual(
     readinessRows.map((node) => node.props['data-check']),
-    ['host', 'workspace', 'controller', 'subagent', 'cli', 'account'],
-    'required steps (host, workspace, controller) precede optional steps (subagent, cli, account)',
+    ['host', 'workspace', 'controller', 'cli', 'account', 'subagent'],
+    'required steps (host, workspace, controller) precede optional steps with Codex/subagent at the bottom',
   );
   assert.deepEqual(
     readinessRows.map((node) => Boolean(node.props['data-optional'])),
