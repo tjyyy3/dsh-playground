@@ -2019,3 +2019,94 @@ test('[B28] submissions history caches across tab switches for 60s, revalidates 
   const failedNotice = f.renderElement(f.component(scores, 'HistoryNotice'));
   assert.match(text(failedNotice), /Temporary upstream hiccup/);
 });
+
+test('[scorecard] ScoringPane passes same-challenge scoreHistory to V3 Frontier Journal poster without /100 or raw harbor_* keys', async (t) => {
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const drawnTexts = [];
+  let bezierCalls = 0;
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      activeElement: null,
+      documentElement: { lang: 'zh-CN', className: '', hasAttribute: () => false, getAttribute: () => null, style: {} },
+      body: { hasAttribute: () => false, getAttribute: () => null, appendChild() {}, removeChild() {} },
+      addEventListener() {},
+      removeEventListener() {},
+      createElement(tag) {
+        if (tag === 'canvas') {
+          const ctx = {
+            font: '12px sans-serif', fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt',
+            textAlign: 'left', textBaseline: 'top',
+            save() {}, restore() {}, translate() {}, setTransform() {}, scale() {}, clip() {}, setLineDash() {},
+            createRadialGradient() { return { addColorStop() {} }; },
+            createLinearGradient() { return { addColorStop() {} }; },
+            beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, quadraticCurveTo() {},
+            bezierCurveTo() { bezierCalls += 1; },
+            strokeRect() {}, fillRect() {}, fill() {}, stroke() {},
+            fillText(v) { drawnTexts.push(String(v)); },
+            measureText(v) { return { width: Array.from(String(v)).length * 8 }; },
+          };
+          return {
+            width: 0, height: 0, style: {},
+            getContext: (kind) => (kind === '2d' ? ctx : null),
+            toBlob: (cb, type) => cb(new Blob(['png'], { type: type || 'image/png' })),
+            toDataURL: () => 'data:image/png;base64,AAAA',
+          };
+        }
+        throw new Error(`Unexpected tag ${tag}`);
+      },
+    },
+  });
+  t.after(() => {
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc);
+    else delete globalThis.document;
+  });
+
+  const round1 = {
+    ...submitOlder,
+    id: 185501,
+    challengeId: 'husihan-hsh-qi-0001-66e37f38',
+    challengeTitleZh: '为量子运算备齐原子',
+    createdAt: '2026-12-26T04:00:00Z',
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 56.76, scoreMax: 100 },
+  };
+  const round2 = {
+    ...submitFinal,
+    id: 185540,
+    challengeId: 'husihan-hsh-qi-0001-66e37f38',
+    challengeTitleZh: '为量子运算备齐原子',
+    createdAt: '2026-12-28T04:00:00Z',
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 60.67, scoreMax: 100 },
+    scorecard: JSON.stringify({ dimensions: { harbor_replay_executed: 1, harbor_reward: 0.6067, harbor_score: 60.67 } }),
+  };
+
+  const f = await submitFixture(t, {
+    query: async (input) => (input.action === 'challenge_leaderboard'
+      ? { ok: true, challengeId: round2.challengeId, topScore: 66.43, sampleCount: 18 }
+      : round2),
+  });
+  const pane = f.renderElement(f.openScores(), { history: { items: [round2, round1] } });
+  const scoreEl = f.component(pane, 'Scorecard');
+  const view = renderWithEffects(f, scoreEl);
+  t.after(() => view.unmount());
+  view.update({});
+  await settle();
+
+  f.btn(view.update({}), '分享战绩').props.onClick();
+  const modalEl = f.component(view.update({}), 'ShareCardModal');
+  assert.ok(modalEl);
+  const modal = renderWithEffects(f, modalEl);
+  t.after(() => modal.unmount());
+  modal.update(modalEl.props);
+
+  assert.ok(bezierCalls > 0, 'Scorecard renders V3 Bezier climb curve from same-challenge history items');
+  const joined = drawnTexts.join('\n');
+  assert.match(joined, /未来产业专项赛/);
+  assert.match(joined, /60\.67/);
+  assert.match(joined, /2 轮迭代 · \+3\.91/);
+  assert.match(joined, /ITERATION TRAJECTORY VS SOTA HORIZON/);
+  assert.match(joined, /SOTA 66\.43/);
+  assert.doesNotMatch(joined, /\/\s*100\b/, 'no /100 when SOTA exists');
+  assert.doesNotMatch(joined, /harbor_replay_executed|harbor_reward|harbor_score/i, 'no raw internal harbor keys on poster');
+  assert.doesNotMatch(joined, /已自动脱敏|仅含公开得分/i, 'no privacy disclaimer printed on artwork');
+});

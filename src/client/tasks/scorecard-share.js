@@ -1,14 +1,14 @@
 import { publicChallengeUrl } from '../../../lib/links.js';
 import { cleanDetail } from '../../../lib/redaction.js';
 import { attemptScore, formatAttemptScore, parsePlatformTime } from '../../../lib/task/evidence.js';
-import { metricLabel } from '../shared/locale.js';
 import { msg } from '../shared/preferences.js';
 import {
   SHARE_FONT_MONO,
   SHARE_FONT_SANS,
-  SHARE_FONT_TITLE,
   createHiDpiCanvas,
-  drawBrandFooter,
+  drawBottomColophon,
+  drawCelestialBackdrop,
+  drawTopMasthead,
   getSharePalette,
   measureTextWidth,
   roundRect,
@@ -20,46 +20,42 @@ import {
 import { resolveChallengeSeries } from '../starfield/domains.js';
 import { formatScore, nebulaDisplayName } from '../starfield/format.js';
 
-// Fixed exact 4:3 poster dimensions (760 * 3 === 570 * 4 -> 1520x1140 at 2x DPR).
-const POSTER_WIDTH = 760;
-const POSTER_HEIGHT = 570;
-const PADDING_X = 28;
-const CONTENT_WIDTH = POSTER_WIDTH - PADDING_X * 2;
-const FOOTER_HEIGHT = 44;
-const MAX_DIMENSIONS = 6;
-const LOW_DIMENSION_THRESHOLD = 0.65;
+// Fixed exact 4:3 Frontier Journal dimensions (800 * 3 === 600 * 4 -> 1600x1200 at 2x Retina DPR).
+const POSTER_WIDTH = 800;
+const POSTER_HEIGHT = 600;
+const PAD_X = 52;
+const MAX_HISTORY_POINTS = 8;
 
-function formatBeijingDate(timestamp, fallbackNow = Date.now()) {
+function formatBeijingDateDots(timestamp, fallbackNow = Date.now()) {
   const parsed = parsePlatformTime(timestamp);
   const ms = Number.isFinite(parsed) ? parsed : parsePlatformTime(fallbackNow);
   const safeMs = Number.isFinite(ms) ? ms : Date.now();
-  // Shift to UTC+8 (Beijing date) deterministically without locale quirks.
   const beijing = new Date(safeMs + 8 * 60 * 60 * 1000);
   const year = beijing.getUTCFullYear();
   const month = String(beijing.getUTCMonth() + 1).padStart(2, '0');
   const day = String(beijing.getUTCDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  return `${year}.${month}.${day}`;
 }
 
-function formatPercentage(ratio) {
-  const pct = Math.max(0, Math.min(99.9, ratio * 100));
-  if (pct > 0 && pct < 1) return Number(pct.toFixed(1));
-  return Math.round(pct);
+function formatBeijingShortDate(timestamp) {
+  const parsed = parsePlatformTime(timestamp);
+  if (!Number.isFinite(parsed)) return '';
+  const beijing = new Date(parsed + 8 * 60 * 60 * 1000);
+  const month = String(beijing.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(beijing.getUTCDate()).padStart(2, '0');
+  return `${month}.${day}`;
 }
 
-function clamp01(value) {
-  if (!Number.isFinite(value)) return 0;
-  return Math.max(0, Math.min(1, value));
+function formatJournalScore(value) {
+  if (!Number.isFinite(value)) return '—';
+  return formatScore(value, 2);
 }
 
-function normalizeDimensionRatio(score, validScoreMax, maxPositiveDim) {
-  if (!Number.isFinite(score) || score <= 0) return 0;
-  if (score <= 1) return clamp01(score);
-  if (score <= 100) return clamp01(score / 100);
-  if (Number.isFinite(validScoreMax) && validScoreMax > 0 && score <= validScoreMax) {
-    return clamp01(score / validScoreMax);
-  }
-  return maxPositiveDim > 0 ? clamp01(score / maxPositiveDim) : 0;
+function formatSignedDelta(value) {
+  if (!Number.isFinite(value) || value === 0) return '';
+  const rounded = Number(value.toPrecision(12));
+  const prefix = rounded > 0 ? '+' : '-';
+  return `${prefix}${formatJournalScore(Math.abs(rounded))}`;
 }
 
 export function scorecardShareFilename(attempt) {
@@ -116,7 +112,140 @@ export function buildResultSummaryText(attempt = {}, topScore) {
     challengeId ? `${msg('赛题链接：', 'Challenge link: ')}${publicChallengeUrl(webBase, challengeId)}` : null].filter(Boolean).join('\n');
 }
 
-export function buildScorecardShareModel({ attempt = {}, topScore, dimensions = [], competitionName, liveMemberships, scoreHistory = [], now } = {}) {
+/**
+ * Derive chronological scored history points (oldest -> newest) for one challenge
+ * from loaded submission history items, always including the current attempt when scored.
+ */
+export function buildScoreHistoryFromAttempts(attempts = [], currentAttempt = null) {
+  const byId = new Map();
+  const anonymous = [];
+  const ingest = (item, priority = false) => {
+    if (!item || typeof item !== 'object') return;
+    if (currentAttempt?.challengeId && item.challengeId && String(item.challengeId) !== String(currentAttempt.challengeId)) return;
+    const { finalScore } = attemptScore(item);
+    if (!Number.isFinite(finalScore)) return;
+    const ts = parsePlatformTime(item.createdAt ?? item.updatedAt);
+    const point = {
+      id: item.id ?? null,
+      score: finalScore,
+      ts: Number.isFinite(ts) ? ts : null,
+      date: formatBeijingShortDate(item.createdAt ?? item.updatedAt),
+    };
+    if (point.id != null) {
+      if (priority || !byId.has(point.id)) byId.set(point.id, point);
+    } else {
+      anonymous.push(point);
+    }
+  };
+  for (const item of Array.isArray(attempts) ? attempts : []) ingest(item, false);
+  if (currentAttempt) ingest(currentAttempt, true);
+
+  const combined = [...byId.values(), ...anonymous];
+  combined.sort((a, b) => {
+    if (a.ts != null && b.ts != null && a.ts !== b.ts) return a.ts - b.ts;
+    if (Number.isFinite(a.id) && Number.isFinite(b.id) && a.id !== b.id) return a.id - b.id;
+    return 0;
+  });
+  return combined.map((pt, idx) => ({
+    id: pt.id,
+    n: idx + 1,
+    label: `R${idx + 1}`,
+    score: pt.score,
+    date: pt.date,
+  }));
+}
+
+function normalizeHistoryPoints(rawHistory, currentAttempt, currentScore) {
+  const raw = Array.isArray(rawHistory) ? rawHistory : [];
+  const points = [];
+  const seenIds = new Set();
+
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const numericScore = Number.isFinite(item.score)
+      ? item.score
+      : attemptScore(item).finalScore;
+    if (!Number.isFinite(numericScore)) continue;
+    if (item.id != null) {
+      if (seenIds.has(item.id)) continue;
+      seenIds.add(item.id);
+    }
+    const rawDate = typeof item.date === 'string' && item.date.trim()
+      ? item.date.trim().replace(/-/g, '.')
+      : formatBeijingShortDate(item.createdAt ?? item.updatedAt);
+    points.push({
+      id: item.id ?? null,
+      score: numericScore,
+      date: sanitizeShareText(rawDate, { maxChars: 12 }),
+      rawLabel: typeof item.label === 'string' ? sanitizeShareText(item.label, { maxChars: 10 }) : '',
+      ts: parsePlatformTime(item.createdAt ?? item.updatedAt),
+    });
+  }
+
+  // Ensure current attempt is represented if scored and not yet in the list.
+  if (Number.isFinite(currentScore) && (currentAttempt?.id == null || !seenIds.has(currentAttempt.id))) {
+    if (!points.length || currentAttempt?.id != null) {
+      points.push({
+        id: currentAttempt?.id ?? null,
+        score: currentScore,
+        date: formatBeijingShortDate(currentAttempt?.createdAt ?? currentAttempt?.updatedAt),
+        rawLabel: '',
+        ts: parsePlatformTime(currentAttempt?.createdAt ?? currentAttempt?.updatedAt),
+      });
+    }
+  }
+
+  if (!points.length) return { points: [], totalRounds: 0, improvement: null };
+
+  const totalRounds = points.length;
+  const firstScore = points[0].score;
+  const bestValue = points.reduce((best, pt) => (pt.score > best ? pt.score : best), -Infinity);
+  const improvement = totalRounds > 1 && bestValue > firstScore
+    ? Number((bestValue - firstScore).toPrecision(12))
+    : null;
+
+  // Assign round labels before thinning so labels match real iteration order.
+  const labeled = points.map((pt, idx) => ({
+    ...pt,
+    label: pt.rawLabel || `R${idx + 1}`,
+  }));
+
+  // Thin long histories (> 8 rounds) while always keeping first, best, and latest points.
+  let display = labeled;
+  if (labeled.length > MAX_HISTORY_POINTS) {
+    const keep = new Set([0, labeled.length - 1]);
+    let bestIdx = 0;
+    for (let i = 0; i < labeled.length; i += 1) {
+      if (labeled[i].score >= labeled[bestIdx].score) bestIdx = i;
+    }
+    keep.add(bestIdx);
+    const step = (labeled.length - 1) / (MAX_HISTORY_POINTS - 1);
+    for (let slot = 1; slot < MAX_HISTORY_POINTS - 1 && keep.size < MAX_HISTORY_POINTS; slot += 1) {
+      keep.add(Math.round(slot * step));
+    }
+    for (let i = labeled.length - 2; i > 0 && keep.size < MAX_HISTORY_POINTS; i -= 1) {
+      keep.add(i);
+    }
+    display = [...keep].sort((a, b) => a - b).map((idx) => labeled[idx]);
+  }
+
+  // Mark the highest point (preferring the latest occurrence on ties) as best.
+  let bestDisplayIdx = 0;
+  for (let i = 0; i < display.length; i += 1) {
+    if (display[i].score >= display[bestDisplayIdx].score) bestDisplayIdx = i;
+  }
+  const finalPoints = display.map((pt, idx) => ({
+    id: pt.id,
+    label: pt.label,
+    score: pt.score,
+    date: pt.date,
+    best: idx === bestDisplayIdx,
+  }));
+
+  return { points: finalPoints, totalRounds, improvement };
+}
+
+export function buildScorecardShareModel({ attempt = {}, topScore, competitionName, liveMemberships, scoreHistory = [], now } = {}) {
   const { finalScore, referenceScore, scoreIsFinal, scoring } = attemptScore(attempt);
   const score = Number.isFinite(finalScore) ? finalScore : referenceScore;
   const isFinal = Number.isFinite(finalScore) || scoreIsFinal;
@@ -135,110 +264,391 @@ export function buildScorecardShareModel({ attempt = {}, topScore, dimensions = 
   const rawComp = resolveScorecardCompetitionName(attempt, { competitionName, liveMemberships });
   const competition = sanitizeShareText(stripMarkdownSyntax(rawComp), { maxChars: 48 });
 
-  const idPart = attempt.id != null && String(attempt.id).trim() ? `#${sanitizeShareText(String(attempt.id), { maxChars: 24 })}` : '#—';
-  const stageTag = isFinal ? msg('最终分', 'Final') : msg('参考分', 'Provisional');
-  const attemptTag = `${idPart} · ${stageTag}`;
+  const idStr = attempt.id != null && String(attempt.id).trim()
+    ? sanitizeShareText(String(attempt.id), { maxChars: 24 })
+    : '—';
+  const dateText = formatBeijingDateDots(attempt.createdAt, now);
+  const mastheadRight = `RECORD #${idStr}  ·  ${dateText}`;
+  const mastheadLeft = competition || msg('前沿科研评测记录', 'Open Research Evaluation');
 
-  const scoreText = Number.isFinite(score) ? formatScore(score) : '—';
-  const scoreMaxText = scoreMax !== undefined ? formatScore(scoreMax) : undefined;
+  const scoreText = Number.isFinite(score) ? formatJournalScore(score) : '—';
+  const scoreMaxText = scoreMax !== undefined ? formatJournalScore(scoreMax) : undefined;
 
   const hasSota = isFinal && Number.isFinite(score) && Number.isFinite(topScore);
-  const matchedSota = hasSota && score >= topScore;
-  let sotaBadge = null;
-  if (hasSota) {
-    if (matchedSota) {
-      sotaBadge = {
-        tone: 'green',
-        text: msg('已达当前公开 SOTA', 'Matched public SOTA'),
-      };
-    } else if (topScore > 0) {
-      const pct = formatPercentage(Math.max(0, score) / topScore);
-      sotaBadge = {
-        tone: 'accent',
-        text: msg(`公开榜首 SOTA ${formatScore(topScore)}（达 ${pct}%）`, `Public SOTA ${formatScore(topScore)} (${pct}%)`),
-      };
-    } else {
-      sotaBadge = {
-        tone: 'accent',
-        text: msg(`公开榜首 SOTA ${formatScore(topScore)}`, `Public SOTA ${formatScore(topScore)}`),
-      };
-    }
+  const isNewSota = hasSota && topScore >= 0 && score >= topScore;
+  const leadDelta = hasSota && score > topScore ? Number((score - topScore).toPrecision(12)) : 0;
+  const gapToSota = hasSota && topScore > score ? Number((topScore - score).toPrecision(12)) : 0;
+  const sotaPct = hasSota && topScore > 0 ? Math.max(0, Math.min(999, (score / topScore) * 100)) : null;
+
+  let achievementBadge;
+  if (hasSota && isNewSota) {
+    achievementBadge = {
+      tone: 'gold',
+      text: leadDelta > 0
+        ? msg(`★ 刷新公开 SOTA · 超越原榜首 +${formatJournalScore(leadDelta)}`, `★ NEW SOTA RECORD · +${formatJournalScore(leadDelta)} ahead`)
+        : msg('★ 刷新公开 SOTA · 已追平榜首', '★ NEW SOTA RECORD · Matched top'),
+    };
+  } else if (hasSota && sotaPct !== null) {
+    const pctStr = sotaPct.toFixed(1);
+    achievementBadge = {
+      tone: 'emerald',
+      text: sotaPct >= 80
+        ? msg(`逼近公开榜首 · 达成 SOTA ${pctStr}%`, `Approaching SOTA · ${pctStr}% of top`)
+        : msg(`已达成公开 SOTA ${pctStr}%`, `Reached ${pctStr}% of public SOTA`),
+    };
+  } else if (hasSota) {
+    achievementBadge = {
+      tone: 'emerald',
+      text: msg(`公开榜首 SOTA ${formatJournalScore(topScore)}`, `Public SOTA ${formatJournalScore(topScore)}`),
+    };
+  } else {
+    achievementBadge = {
+      tone: 'emerald',
+      text: isFinal ? msg('已确认最终评测得分', 'Verified Final Score') : msg('当前评测快照', 'Provisional Evaluation Snapshot'),
+    };
   }
 
-  const scale = Math.max(
-    scoreMax || 0,
-    hasSota && topScore > 0 ? topScore : 0,
-    Number.isFinite(score) && score > 0 ? score : 0,
-  );
-  const progressRatio = scale > 0 && Number.isFinite(score) ? clamp01(Math.max(0, score) / scale) : null;
-  const sotaRatio = hasSota && scale > 0 && topScore >= 0 ? clamp01(topScore / scale) : null;
+  const { points: historyPoints, totalRounds, improvement } = normalizeHistoryPoints(scoreHistory, attempt, score);
+  const deltaText = improvement ? formatSignedDelta(improvement) : '';
 
-  const validDims = (Array.isArray(dimensions) ? dimensions : [])
-    .filter((entry) => Array.isArray(entry) && typeof entry[0] === 'string' && Number.isFinite(entry[1]));
-  const maxPositiveDim = validDims.reduce((max, [, val]) => (val > max ? val : max), 0);
-  const renderedDimensions = validDims.slice(0, MAX_DIMENSIONS).map(([rawLabel, val]) => {
-    const localized = metricLabel(rawLabel);
-    const label = sanitizeShareText(localized, { maxChars: 48 })
-      || sanitizeShareText(rawLabel, { maxChars: 48 })
-      || msg('维度', 'Dimension');
-    const ratio = normalizeDimensionRatio(val, scoreMax, maxPositiveDim);
-    return {
-      label,
-      score: val,
-      scoreText: formatScore(val),
-      ratio,
-      low: ratio < LOW_DIMENSION_THRESHOLD,
-    };
+  const rows = [];
+  if (hasSota) {
+    rows.push({
+      label: msg('公开 SOTA', 'Public SOTA'),
+      value: formatJournalScore(topScore),
+      tone: 'gold',
+    });
+    if (isNewSota) {
+      rows.push({
+        label: leadDelta > 0 ? msg('领先优势', 'Lead over SOTA') : msg('榜首状态', 'Standing'),
+        value: leadDelta > 0 ? `+${formatJournalScore(leadDelta)}` : msg('追平榜首', 'Tied top'),
+        tone: 'gold',
+      });
+    } else {
+      rows.push({
+        label: msg('距榜首仅差', 'Gap to SOTA'),
+        value: formatJournalScore(gapToSota),
+        tone: 'emerald',
+      });
+    }
+  } else if (scoreMaxText) {
+    rows.push({
+      label: msg('满分基准', 'Score scale'),
+      value: scoreMaxText,
+      tone: 'gold',
+    });
+    rows.push({
+      label: msg('评测状态', 'Status'),
+      value: isFinal ? msg('最终评分', 'Final') : msg('参考分', 'Provisional'),
+      tone: 'emerald',
+    });
+  } else {
+    rows.push({
+      label: msg('提交编号', 'Record ID'),
+      value: `#${idStr}`,
+      tone: 'gold',
+    });
+    rows.push({
+      label: msg('评测状态', 'Status'),
+      value: isFinal ? msg('最终评分', 'Final') : msg('参考分', 'Provisional'),
+      tone: 'emerald',
+    });
+  }
+
+  rows.push({
+    label: msg('冲榜历程', 'Trajectory'),
+    value: totalRounds > 1
+      ? (deltaText
+        ? msg(`${totalRounds} 轮迭代 · ${deltaText}`, `${totalRounds} rounds · ${deltaText}`)
+        : msg(`${totalRounds} 轮迭代`, `${totalRounds} rounds`))
+      : (isFinal ? msg('首轮验证出分', 'First verified score') : msg('评测记录', 'Evaluation record')),
+    tone: 'ink',
   });
 
-  const dateText = formatBeijingDate(attempt.createdAt, now);
-  const footerMeta = `${dateText} · ${msg('仅含公开得分与脱敏维度', 'Public score & redacted metrics')}`;
+  const visualMode = historyPoints.length >= 2
+    ? 'climb'
+    : ((hasSota && topScore > 0) || (Number.isFinite(scoreMax) && scoreMax > 0)) ? 'gauge' : 'specimen';
 
   return {
     competition,
-    attemptTag,
+    mastheadLeft,
+    mastheadRight,
+    idStr,
+    dateText,
     title,
     isFinal,
     score,
     scoreText,
     scoreMax,
     scoreMaxText,
+    showScoreMaxDenominator: !hasSota && Boolean(scoreMaxText),
     hasSota,
-    matchedSota,
+    isNewSota,
+    matchedSota: isNewSota,
     topScore: hasSota ? topScore : undefined,
-    topScoreText: hasSota ? formatScore(topScore) : undefined,
-    sotaBadge,
-    progressRatio,
-    sotaRatio,
-    dimensions: renderedDimensions,
-    totalDimensions: validDims.length,
-    scoreHistory: Array.isArray(scoreHistory) ? scoreHistory : [],
-    dateText,
-    footerMeta,
+    topScoreText: hasSota ? formatJournalScore(topScore) : undefined,
+    sotaPct,
+    achievementBadge,
+    rows,
+    scoreHistory: historyPoints,
+    totalRounds,
+    improvement,
+    visualMode,
+    colophonLeft: msg('碳基硅基各显本领  ·  Open Agentic Science', 'Open Agentic Science  ·  Carbon & Silicon Together'),
+    colophonRight: 'play.bohrium.com',
   };
 }
 
-function drawPill(ctx, x, y, text, { bg, border, color, font, height = 24, paddingX = 10, maxWidth }) {
+function drawClimbChart(ctx, x, y, w, h, palette, model) {
+  const ptsInput = model.scoreHistory;
+  const vals = ptsInput.map((p) => p.score).concat(model.hasSota ? [model.topScore] : []);
+  const rawMin = Math.min(...vals);
+  const rawMax = Math.max(...vals);
+  const span = rawMax - rawMin;
+  const margin = Math.max(span * 0.18, rawMax <= 1 ? Math.max(rawMax * 0.12, 0.0005) : 3);
+  const minV = rawMin >= 0 ? Math.max(0, rawMin - margin) : rawMin - margin;
+  const maxV = rawMax + margin;
+  const range = Math.max(1e-9, maxV - minV);
+  const mapY = (v) => y + h - ((v - minV) / range) * (h - 28) - 12;
+
+  const padL = 22;
+  const padR = 24;
+  const stepX = (w - padL - padR) / Math.max(1, ptsInput.length - 1);
+  const pts = ptsInput.map((p, i) => ({
+    ...p,
+    px: x + padL + i * stepX,
+    py: mapY(p.score),
+  }));
+
   ctx.save();
-  ctx.font = font;
-  const innerMax = maxWidth ? Math.max(24, maxWidth - paddingX * 2) : Infinity;
-  const [label] = wrapLines(ctx, text, innerMax, { maxLines: 1 });
-  const textW = measureTextWidth(ctx, label || '');
-  const pillW = Math.min(maxWidth || Infinity, Math.ceil(textW + paddingX * 2));
-  roundRect(ctx, x, y, pillW, height, height / 2);
-  ctx.fillStyle = bg;
-  ctx.fill();
-  if (border) {
-    ctx.strokeStyle = border;
-    ctx.lineWidth = 1;
+  // Subtle horizontal reference grid
+  ctx.strokeStyle = palette.rule;
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 3; i += 1) {
+    const gy = y + 12 + ((h - 28) * i) / 3;
+    ctx.beginPath();
+    ctx.moveTo(x, gy);
+    ctx.lineTo(x + w, gy);
     ctx.stroke();
   }
-  ctx.fillStyle = color;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  if (label) ctx.fillText(label, x + paddingX, y + height / 2 + 0.5);
+
+  // SOTA horizon dashed line + gold label
+  if (model.hasSota) {
+    const sotaY = mapY(model.topScore);
+    ctx.strokeStyle = palette.gold;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash?.([5, 5]);
+    ctx.beginPath();
+    ctx.moveTo(x, sotaY);
+    ctx.lineTo(x + w, sotaY);
+    ctx.stroke();
+    ctx.setLineDash?.([]);
+
+    ctx.fillStyle = palette.gold;
+    ctx.font = `700 11.5px ${SHARE_FONT_MONO}`;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(`SOTA ${model.topScoreText}`, x + w, Math.max(y + 12, sotaY - 6));
+  }
+
+  // Area gradient under Bezier climb curve
+  let areaFill = model.isNewSota ? palette.goldSoft : palette.emeraldSoft;
+  if (typeof ctx.createLinearGradient === 'function') {
+    const grad = ctx.createLinearGradient(0, y, 0, y + h);
+    grad.addColorStop(0, model.isNewSota ? palette.chartFillTopGold : palette.chartFillTop);
+    grad.addColorStop(1, palette.chartFillBot);
+    areaFill = grad;
+  }
+
+  const traceBezier = () => {
+    pts.forEach((p, i) => {
+      if (i === 0) ctx.moveTo(p.px, p.py);
+      else {
+        const prev = pts[i - 1];
+        const cx = (prev.px + p.px) / 2;
+        if (typeof ctx.bezierCurveTo === 'function') {
+          ctx.bezierCurveTo(cx, prev.py, cx, p.py, p.px, p.py);
+        } else {
+          ctx.lineTo(p.px, p.py);
+        }
+      }
+    });
+  };
+
+  ctx.beginPath();
+  traceBezier();
+  ctx.lineTo(pts[pts.length - 1].px, y + h - 10);
+  ctx.lineTo(pts[0].px, y + h - 10);
+  ctx.closePath();
+  ctx.fillStyle = areaFill;
+  ctx.fill();
+
+  // Luminous trajectory stroke
+  const strokeTone = model.isNewSota ? palette.gold : palette.emerald;
+  ctx.beginPath();
+  traceBezier();
+  ctx.strokeStyle = strokeTone;
+  ctx.lineWidth = 2.8;
+  ctx.stroke();
+
+  // Points, score callouts, and round/date axis labels
+  const dense = pts.length > 5;
+  pts.forEach((p, idx) => {
+    const isBest = Boolean(p.best);
+    if (isBest) {
+      ctx.beginPath();
+      ctx.arc?.(p.px, p.py, 11, 0, Math.PI * 2);
+      ctx.fillStyle = model.isNewSota ? palette.goldSoft : palette.emeraldSoft;
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.arc?.(p.px, p.py, isBest ? 5 : 3.5, 0, Math.PI * 2);
+    ctx.fillStyle = isBest ? strokeTone : palette.ink;
+    ctx.fill();
+    ctx.strokeStyle = palette.bg;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    const showVal = !dense || isBest || idx === 0 || idx === pts.length - 1;
+    if (showVal) {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillStyle = isBest ? strokeTone : palette.inkMuted;
+      ctx.font = `${isBest ? '700' : '500'} 11.5px ${SHARE_FONT_MONO}`;
+      ctx.fillText(formatJournalScore(p.score), p.px, p.py - (isBest ? 14 : 9));
+    }
+
+    const showTick = !dense || idx === 0 || idx === pts.length - 1 || isBest;
+    if (showTick) {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = palette.inkFaint;
+      ctx.font = `500 10.5px ${SHARE_FONT_MONO}`;
+      const tickLabel = p.date ? `${p.label} · ${p.date}` : p.label;
+      ctx.fillText(tickLabel, p.px, y + h - 2);
+    }
+  });
   ctx.restore();
-  return pillW;
+}
+
+function drawSingleGauge(ctx, x, y, w, h, palette, model) {
+  const cx = x + w * 0.52;
+  const cy = y + h * 0.72;
+  const r = Math.min(w * 0.40, h * 0.62);
+  const startA = Math.PI * 1.08;
+  const endA = Math.PI * 1.92;
+  const span = endA - startA;
+
+  const refValue = model.hasSota && model.topScore > 0 ? model.topScore : model.scoreMax;
+  const safeScore = Number.isFinite(model.score) ? Math.max(0, model.score) : 0;
+  const dialMax = model.hasSota && model.topScore > 0
+    ? Math.max(refValue * 1.08, safeScore * 1.05)
+    : Math.max(refValue, safeScore, 1e-9);
+  const valA = startA + span * Math.min(1, safeScore / dialMax);
+  const refA = startA + span * Math.min(1, refValue / dialMax);
+  const arcColor = model.isNewSota ? palette.gold : palette.emerald;
+
+  ctx.save();
+  // 24 radial dial tick marks
+  for (let i = 0; i <= 24; i += 1) {
+    const a = startA + (span * i) / 24;
+    const inner = i % 6 === 0 ? r - 12 : r - 6;
+    ctx.strokeStyle = i % 6 === 0 ? palette.ruleStrong : palette.rule;
+    ctx.lineWidth = i % 6 === 0 ? 1.5 : 1;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
+    ctx.lineTo(cx + Math.cos(a) * (r + 2), cy + Math.sin(a) * (r + 2));
+    ctx.stroke();
+  }
+
+  // Track arc
+  ctx.beginPath();
+  ctx.arc?.(cx, cy, r - 20, startA, endA);
+  ctx.strokeStyle = palette.rule;
+  ctx.lineWidth = 10;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+
+  // Achieved arc
+  if (safeScore > 0) {
+    ctx.beginPath();
+    ctx.arc?.(cx, cy, r - 20, startA, Math.max(startA + 0.03, valA));
+    ctx.strokeStyle = arcColor;
+    ctx.lineWidth = 10;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  }
+
+  // Gold SOTA marker needle + label when SOTA exists
+  if (model.hasSota && model.topScore > 0) {
+    const sx1 = cx + Math.cos(refA) * (r - 32);
+    const sy1 = cy + Math.sin(refA) * (r - 32);
+    const sx2 = cx + Math.cos(refA) * (r - 4);
+    const sy2 = cy + Math.sin(refA) * (r - 4);
+    ctx.strokeStyle = palette.gold;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(sx1, sy1);
+    ctx.lineTo(sx2, sy2);
+    ctx.stroke();
+
+    ctx.fillStyle = palette.gold;
+    ctx.font = `600 11px ${SHARE_FONT_MONO}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const lx = Math.min(x + w - 42, Math.max(x + 42, cx + Math.cos(refA) * (r + 18) - 8));
+    const ly = Math.max(y + 10, cy + Math.sin(refA) * (r + 18));
+    ctx.fillText(`▲ SOTA ${model.topScoreText}`, lx, ly);
+  }
+
+  // Center percentage readout
+  const pct = refValue > 0 ? ((safeScore / refValue) * 100).toFixed(1) : '0.0';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = arcColor;
+  ctx.font = `700 34px ${SHARE_FONT_MONO}`;
+  ctx.fillText(`${pct}%`, cx, cy - 26);
+
+  ctx.fillStyle = palette.inkMuted;
+  ctx.font = `500 12px ${SHARE_FONT_SANS}`;
+  ctx.fillText(
+    model.hasSota ? msg('公开 SOTA 达成率', 'Public SOTA Reach') : msg('基准达成率', 'Benchmark Reach'),
+    cx,
+    cy + 4,
+  );
+  ctx.restore();
+}
+
+function drawSpecimenReticle(ctx, x, y, w, h, palette, model) {
+  const cx = x + w * 0.5;
+  const cy = y + h * 0.52;
+  const r = Math.min(w, h) * 0.36;
+
+  ctx.save();
+  ctx.strokeStyle = palette.ruleStrong;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc?.(cx, cy, r, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = palette.gold;
+  ctx.lineWidth = 1.4;
+  ctx.setLineDash?.([4, 5]);
+  ctx.beginPath();
+  ctx.arc?.(cx, cy, r * 0.72, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash?.([]);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = palette.emerald;
+  ctx.font = `700 22px ${SHARE_FONT_MONO}`;
+  ctx.fillText(`#${model.idStr}`, cx, cy - 8);
+
+  ctx.fillStyle = palette.inkMuted;
+  ctx.font = `500 11.5px ${SHARE_FONT_SANS}`;
+  ctx.fillText(msg('平台已核验结果', 'Platform verified'), cx, cy + 16);
+  ctx.restore();
 }
 
 export function renderScorecardShareCanvas(data, { theme, dpr = 2, documentRef = globalThis.document, windowRef = globalThis.window } = {}) {
@@ -246,303 +656,151 @@ export function renderScorecardShareCanvas(data, { theme, dpr = 2, documentRef =
   const model = buildScorecardShareModel(data);
 
   const { canvas, ctx } = createHiDpiCanvas(POSTER_WIDTH, POSTER_HEIGHT, dpr, documentRef);
-  const posterHeight = POSTER_HEIGHT;
+  const W = POSTER_WIDTH;
+  const H = POSTER_HEIGHT;
 
-  // Measure title lines directly on the poster context (up to 2 wrapped lines).
-  ctx.font = `700 22px ${SHARE_FONT_TITLE}`;
-  const titleLines = wrapLines(ctx, model.title, CONTENT_WIDTH, { maxLines: 2 });
-  const titleLineHeight = 28;
-  const titleHeight = Math.max(1, titleLines.length) * titleLineHeight;
+  // 1. Precision Observatory Backdrop & Archival Plate Frame
+  drawCelestialBackdrop(ctx, W, H, palette, W * 0.74, H * 0.56);
 
-  const hasProgress = model.progressRatio !== null;
-  const heroCardHeight = hasProgress ? 144 : 112;
-  const dimCount = model.dimensions.length;
-  const useTwoColumns = dimCount >= 4;
-  const dimRows = dimCount > 0 ? (useTwoColumns ? Math.ceil(dimCount / 2) : dimCount) : 0;
-  const dimRowStep = useTwoColumns ? 48 : 44;
-  const preferredLowerHeight = dimCount > 0
-    ? Math.max(108, 48 + Math.max(0, dimRows - 1) * dimRowStep + 26 + 18)
-    : 112;
+  // 2. Top Masthead: Official Ag Badge + BOHRIUM PLAYGROUND + Competition + RECORD #id · date
+  drawTopMasthead(ctx, W, palette, model.mastheadLeft, model.mastheadRight, { pad: PAD_X });
 
-  const topPad = 24;
-  const headerHeight = 26;
-  const baseGapHeader = 12;
-  const baseGapTitle = 14;
-  const baseGapHero = 14;
-  const bottomPad = 16;
-  const usableBottom = posterHeight - FOOTER_HEIGHT - bottomPad;
-  const baseContentHeight = topPad + headerHeight + baseGapHeader + titleHeight
-    + baseGapTitle + heroCardHeight + baseGapHero + preferredLowerHeight;
-  const extraSpace = Math.max(0, usableBottom - baseContentHeight);
-
-  // 1. Background canvas & subtle top accent hairline
-  ctx.fillStyle = palette.bg;
-  ctx.fillRect(0, 0, POSTER_WIDTH, posterHeight);
-
-  // Subtle dot grid texture in background
-  ctx.fillStyle = palette.gridDot;
-  for (let gx = 16; gx < POSTER_WIDTH; gx += 24) {
-    for (let gy = 16; gy < posterHeight - FOOTER_HEIGHT; gy += 24) {
-      ctx.fillRect(gx, gy, 1.5, 1.5);
-    }
-  }
-
-  // Crisp top brand hairline
-  ctx.fillStyle = palette.accent;
-  ctx.fillRect(0, 0, POSTER_WIDTH, 3);
-
-  // 2. Header row: competition pill (if known) + #attemptId · Final/Provisional mono tag
-  let cursorY = topPad;
-  const tagFont = `500 11.5px ${SHARE_FONT_MONO}`;
-  ctx.font = tagFont;
-  const tagWidth = Math.ceil(measureTextWidth(ctx, model.attemptTag) + 20);
-
-  if (model.competition) {
-    const compMaxWidth = Math.max(120, CONTENT_WIDTH - tagWidth - 12);
-    drawPill(ctx, PADDING_X, cursorY, model.competition, {
-      bg: palette.accentSoft,
-      border: palette.accentBorder,
-      color: palette.accent,
-      font: `600 11.5px ${SHARE_FONT_SANS}`,
-      height: headerHeight,
-      paddingX: 11,
-      maxWidth: compMaxWidth,
-    });
-    drawPill(ctx, POSTER_WIDTH - PADDING_X - tagWidth, cursorY, model.attemptTag, {
-      bg: palette.surface,
-      border: palette.border,
-      color: palette.muted,
-      font: tagFont,
-      height: headerHeight,
-      paddingX: 10,
-      maxWidth: tagWidth,
-    });
-  } else {
-    drawPill(ctx, PADDING_X, cursorY, model.attemptTag, {
-      bg: palette.surface,
-      border: palette.border,
-      color: palette.muted,
-      font: tagFont,
-      height: headerHeight,
-      paddingX: 10,
-      maxWidth: CONTENT_WIDTH,
-    });
-  }
-
-  // 3. Challenge Title (up to 2 wrapped lines)
-  cursorY += headerHeight + baseGapHeader;
+  // 3. Human Achievement Pill above Title
+  const badgeColor = model.achievementBadge.tone === 'gold' ? palette.gold : palette.emerald;
+  const badgeBg = model.achievementBadge.tone === 'gold' ? palette.goldSoft : palette.emeraldSoft;
   ctx.save();
-  ctx.font = `700 22px ${SHARE_FONT_TITLE}`;
-  ctx.fillStyle = palette.text;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  titleLines.forEach((line, index) => {
-    ctx.fillText(line, PADDING_X, cursorY + index * titleLineHeight);
-  });
-  ctx.restore();
-
-  // 4. Hero Score Card
-  const extraBeforeHero = Math.min(20, Math.round(extraSpace * 0.25));
-  const extraBeforeLower = Math.min(20, Math.round(extraSpace * 0.25));
-  cursorY += titleHeight + baseGapTitle + extraBeforeHero;
-  const heroX = PADDING_X;
-  const heroY = cursorY;
-  const heroInnerPad = 20;
-
-  roundRect(ctx, heroX, heroY, CONTENT_WIDTH, heroCardHeight, 14);
-  ctx.fillStyle = palette.surface;
+  ctx.font = `600 12.5px ${SHARE_FONT_SANS}`;
+  const maxBadgeTextW = W - PAD_X * 2 - 26;
+  const [badgeLine] = wrapLines(ctx, model.achievementBadge.text, maxBadgeTextW, { maxLines: 1 });
+  const bw = Math.min(W - PAD_X * 2, Math.ceil(measureTextWidth(ctx, badgeLine || '') + 26));
+  roundRect(ctx, PAD_X, 114, bw, 28, 14);
+  ctx.fillStyle = badgeBg;
   ctx.fill();
-  ctx.strokeStyle = palette.border;
+  ctx.strokeStyle = badgeColor;
   ctx.lineWidth = 1;
   ctx.stroke();
-
-  // Hero top row: label on left, SOTA comparison badge on right
-  ctx.save();
-  ctx.font = `500 12px ${SHARE_FONT_SANS}`;
-  ctx.fillStyle = palette.label;
+  ctx.fillStyle = badgeColor;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  const heroLabel = model.isFinal ? msg('最终得分', 'Final score') : msg('参考分（非最终分）', 'Reference score (not final)');
-  ctx.fillText(heroLabel, heroX + heroInnerPad, heroY + 24);
+  if (badgeLine) ctx.fillText(badgeLine, PAD_X + 13, 128.5);
   ctx.restore();
 
-  if (model.sotaBadge) {
-    const badgeColors = model.sotaBadge.tone === 'green'
-      ? { bg: palette.greenSoft, border: palette.greenBorder, color: palette.green }
-      : { bg: palette.accentSoft, border: palette.accentBorder, color: palette.accent };
-    const badgeFont = `600 11.5px ${SHARE_FONT_SANS}`;
-    ctx.font = badgeFont;
-    const badgeW = Math.min(CONTENT_WIDTH - 170, Math.ceil(measureTextWidth(ctx, model.sotaBadge.text) + 22));
-    drawPill(ctx, heroX + CONTENT_WIDTH - heroInnerPad - badgeW, heroY + 12, model.sotaBadge.text, {
-      ...badgeColors,
-      font: badgeFont,
-      height: 24,
-      paddingX: 11,
-      maxWidth: badgeW,
-    });
-  }
-
-  // Big Hero Score + / scoreMax
-  const scoreBaseY = heroY + 80;
+  // 4. Editorial Challenge Title (high-contrast, up to 2 lines)
   ctx.save();
-  ctx.font = `700 40px ${SHARE_FONT_MONO}`;
-  ctx.fillStyle = palette.text;
+  ctx.fillStyle = palette.ink;
+  ctx.font = `700 28px ${SHARE_FONT_SANS}`;
   ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
-  ctx.fillText(model.scoreText, heroX + heroInnerPad, scoreBaseY);
-  const scoreW = measureTextWidth(ctx, model.scoreText);
-  if (model.scoreMaxText) {
-    ctx.font = `500 19px ${SHARE_FONT_MONO}`;
-    ctx.fillStyle = palette.muted;
-    ctx.fillText(`/ ${model.scoreMaxText}`, heroX + heroInnerPad + scoreW + 10, scoreBaseY - 2);
+  ctx.textBaseline = 'top';
+  const titleLines = wrapLines(ctx, model.title, W - PAD_X * 2, { maxLines: 2 });
+  titleLines.forEach((line, index) => {
+    ctx.fillText(line, PAD_X, 160 + index * 38);
+  });
+  ctx.restore();
+
+  // 5. Two-Column Editorial Specimen Grid
+  const midTop = 258;
+  const midH = 240;
+  const leftW = 282;
+
+  // Left Column: Monumental Score Specimen
+  ctx.save();
+  ctx.fillStyle = palette.inkMuted;
+  ctx.font = `600 11.5px ${SHARE_FONT_MONO}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  const scoreEyebrow = model.isNewSota
+    ? 'NEW BENCHMARK SCORE'
+    : (model.isFinal ? 'BEST VERIFIED SCORE' : 'PROVISIONAL SCORE');
+  ctx.fillText(scoreEyebrow, PAD_X, midTop);
+
+  // Monumental tabular score numeral — auto-fit gracefully for long decimals (e.g. 0.00425)
+  // and reserve room for the subtle "/ max" denominator only when NO public SOTA exists.
+  const scoreMaxBoxW = leftW - 18;
+  const denomText = model.showScoreMaxDenominator ? `/ ${model.scoreMaxText}` : '';
+  ctx.font = `500 18px ${SHARE_FONT_MONO}`;
+  const denomW = denomText ? measureTextWidth(ctx, denomText) + 8 : 0;
+  let scoreFontSize = 84;
+  ctx.font = `700 ${scoreFontSize}px ${SHARE_FONT_MONO}`;
+  while (scoreFontSize > 40 && measureTextWidth(ctx, model.scoreText) + denomW > scoreMaxBoxW) {
+    scoreFontSize -= 6;
+    ctx.font = `700 ${scoreFontSize}px ${SHARE_FONT_MONO}`;
+  }
+  const scoreTopOffset = 22 + Math.round((84 - scoreFontSize) * 0.35);
+  ctx.fillStyle = model.isNewSota ? palette.gold : palette.ink;
+  ctx.fillText(model.scoreText, PAD_X - 3, midTop + scoreTopOffset);
+
+  if (denomText) {
+    const scoreW = measureTextWidth(ctx, model.scoreText);
+    ctx.font = `500 18px ${SHARE_FONT_MONO}`;
+    ctx.fillStyle = palette.inkMuted;
+    ctx.fillText(denomText, PAD_X + scoreW + 8, midTop + scoreTopOffset + scoreFontSize - 24);
   }
   ctx.restore();
 
-  // Progress bar with SOTA marker tick
-  if (hasProgress) {
-    const trackX = heroX + heroInnerPad;
-    const trackY = heroY + 104;
-    const trackW = CONTENT_WIDTH - heroInnerPad * 2;
-    const trackH = 9;
-
-    roundRect(ctx, trackX, trackY, trackW, trackH, 4.5);
-    ctx.fillStyle = palette.surfaceSubtle;
-    ctx.fill();
-    ctx.strokeStyle = palette.border;
+  // 3 clean hairline key-value rows beneath hero score
+  model.rows.forEach((row, idx) => {
+    const ry = midTop + 134 + idx * 34;
+    ctx.save();
+    ctx.strokeStyle = palette.rule;
     ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(PAD_X, ry);
+    ctx.lineTo(PAD_X + leftW - 18, ry);
     ctx.stroke();
 
-    const fillW = Math.max(model.progressRatio > 0 ? 6 : 0, Math.round(trackW * model.progressRatio));
-    if (fillW > 0) {
-      roundRect(ctx, trackX, trackY, Math.min(trackW, fillW), trackH, 4.5);
-      ctx.fillStyle = model.matchedSota ? palette.green : palette.accent;
-      ctx.fill();
-    }
-
-    if (model.sotaRatio !== null) {
-      const markerX = trackX + Math.max(2, Math.min(trackW - 2, Math.round(trackW * model.sotaRatio)));
-      ctx.save();
-      ctx.fillStyle = palette.marker;
-      roundRect(ctx, markerX - 1.5, trackY - 3, 3, trackH + 6, 1.5);
-      ctx.fill();
-
-      ctx.font = `600 10px ${SHARE_FONT_MONO}`;
-      ctx.fillStyle = palette.label;
-      ctx.textBaseline = 'top';
-      ctx.textAlign = model.sotaRatio > 0.85 ? 'right' : model.sotaRatio < 0.15 ? 'left' : 'center';
-      const labelX = model.sotaRatio > 0.85 ? trackX + trackW : model.sotaRatio < 0.15 ? trackX : markerX;
-      ctx.fillText(`SOTA ${model.topScoreText}`, labelX, trackY + trackH + 7);
-      ctx.restore();
-    }
-  }
-
-  // 5. Dimension Breakdown Card (1-col for 1-3 dims, crisp 2-col grid for 4-6 dims)
-  //    OR Redacted Status Summary Strip (0 dims), always fitting inside exact 4:3 bounds.
-  cursorY += heroCardHeight + baseGapHero + extraBeforeLower;
-  const lowerX = PADDING_X;
-  const lowerY = cursorY;
-  const lowerCardHeight = Math.min(usableBottom - lowerY, preferredLowerHeight + Math.min(24, Math.round(extraSpace * 0.25)));
-
-  roundRect(ctx, lowerX, lowerY, CONTENT_WIDTH, lowerCardHeight, 14);
-  ctx.fillStyle = palette.surface;
-  ctx.fill();
-  ctx.strokeStyle = palette.border;
-  ctx.lineWidth = 1;
-  ctx.stroke();
-
-  if (dimCount > 0) {
-    ctx.save();
-    ctx.font = `600 12.5px ${SHARE_FONT_SANS}`;
-    ctx.fillStyle = palette.text;
+    ctx.fillStyle = palette.inkMuted;
+    ctx.font = `500 12.5px ${SHARE_FONT_SANS}`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(msg('分维度评分', 'Score dimensions'), lowerX + heroInnerPad, lowerY + 23);
+    ctx.fillText(row.label, PAD_X, ry + 18);
 
-    if (model.totalDimensions > dimCount) {
-      ctx.font = `400 11px ${SHARE_FONT_SANS}`;
-      ctx.fillStyle = palette.label;
-      ctx.textAlign = 'right';
-      ctx.fillText(
-        msg(`展示前 ${dimCount} / ${model.totalDimensions} 项`, `Showing ${dimCount} of ${model.totalDimensions}`),
-        lowerX + CONTENT_WIDTH - heroInnerPad,
-        lowerY + 23,
-      );
-    }
+    ctx.textAlign = 'right';
+    ctx.fillStyle = row.tone === 'gold' ? palette.gold : row.tone === 'emerald' ? palette.emerald : palette.ink;
+    ctx.font = `700 14px ${SHARE_FONT_MONO}`;
+    ctx.fillText(row.value, PAD_X + leftW - 18, ry + 18);
     ctx.restore();
-
-    const innerW = CONTENT_WIDTH - heroInnerPad * 2;
-    const cols = useTwoColumns ? 2 : 1;
-    const colGap = 24;
-    const cellW = cols === 2 ? Math.floor((innerW - colGap) / 2) : innerW;
-    const startY = lowerY + 48;
-
-    model.dimensions.forEach((dim, index) => {
-      const col = cols === 2 ? index % 2 : 0;
-      const row = cols === 2 ? Math.floor(index / 2) : index;
-      const cellX = lowerX + heroInnerPad + col * (cellW + colGap);
-      const cellY = startY + row * dimRowStep;
-
-      ctx.save();
-      ctx.font = `600 12px ${SHARE_FONT_MONO}`;
-      const valW = measureTextWidth(ctx, dim.scoreText);
-      const labelMaxW = Math.max(72, cellW - valW - 12);
-
-      ctx.font = `500 12px ${SHARE_FONT_SANS}`;
-      const [labelLine] = wrapLines(ctx, dim.label, labelMaxW, { maxLines: 1 });
-      ctx.fillStyle = palette.text;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      if (labelLine) ctx.fillText(labelLine, cellX, cellY + 7);
-
-      ctx.font = `600 12px ${SHARE_FONT_MONO}`;
-      ctx.fillStyle = dim.low ? palette.amber : palette.muted;
-      ctx.textAlign = 'right';
-      ctx.fillText(dim.scoreText, cellX + cellW, cellY + 7);
-      ctx.restore();
-
-      const barY = cellY + 19;
-      const barH = 6;
-      roundRect(ctx, cellX, barY, cellW, barH, 3);
-      ctx.fillStyle = palette.surfaceSubtle;
-      ctx.fill();
-
-      const dimFillW = dim.ratio > 0 ? Math.max(5, Math.round(cellW * dim.ratio)) : 0;
-      if (dimFillW > 0) {
-        roundRect(ctx, cellX, barY, Math.min(cellW, dimFillW), barH, 3);
-        ctx.fillStyle = dim.low ? palette.amber : palette.accent;
-        ctx.fill();
-      }
-    });
-  } else {
-    // Clean redacted status summary strip when no dimensions exist
-    ctx.save();
-    const stripTitle = model.isFinal
-      ? msg('已确认最终评测结果', 'Verified final evaluation result')
-      : msg('当前评测快照', 'Current evaluation snapshot');
-    ctx.font = `600 13px ${SHARE_FONT_SANS}`;
-    ctx.fillStyle = palette.text;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.fillText(stripTitle, lowerX + heroInnerPad, lowerY + 22);
-
-    const summaryNote = msg(
-      '本提交未包含公开分维度明细，分享图已自动隐藏本地路径、账号信息与私有日志。',
-      'No public dimension breakdown was returned. Local paths, account details, and private logs are omitted.',
-    );
-    ctx.font = `400 12px ${SHARE_FONT_SANS}`;
-    ctx.fillStyle = palette.muted;
-    const noteLines = wrapLines(ctx, summaryNote, CONTENT_WIDTH - heroInnerPad * 2, { maxLines: 2 });
-    noteLines.forEach((line, index) => {
-      ctx.fillText(line, lowerX + heroInnerPad, lowerY + 48 + index * 19);
-    });
-    ctx.restore();
-  }
-
-  // 6. Restrained Brand Footer
-  drawBrandFooter(ctx, POSTER_WIDTH, posterHeight, palette, model.footerMeta, {
-    footerHeight: FOOTER_HEIGHT,
-    paddingX: PADDING_X,
   });
 
-  return { canvas, width: POSTER_WIDTH, height: posterHeight, dpr, palette, model };
+  // Vertical architectural divider
+  const divX = PAD_X + leftW + 10;
+  ctx.save();
+  ctx.strokeStyle = palette.rule;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(divX, midTop);
+  ctx.lineTo(divX, midTop + midH);
+  ctx.stroke();
+  ctx.restore();
+
+  // Right Column: Climb Trajectory Curve OR Semi-Circular SOTA Frontier Dial
+  const chartX = divX + 34;
+  const chartW = W - PAD_X - chartX;
+  const chartTop = midTop + 26;
+  const chartH = midH - 42;
+
+  ctx.save();
+  ctx.fillStyle = palette.inkMuted;
+  ctx.font = `600 11.5px ${SHARE_FONT_MONO}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  const rightEyebrow = model.visualMode === 'climb'
+    ? (model.hasSota ? 'ITERATION TRAJECTORY VS SOTA HORIZON' : 'ITERATION SCORE TRAJECTORY')
+    : model.visualMode === 'gauge'
+      ? (model.hasSota ? 'SOTA FRONTIER GAUGE' : 'SCORE BENCHMARK GAUGE')
+      : 'VERIFIED EVALUATION SPECIMEN';
+  ctx.fillText(rightEyebrow, chartX, midTop);
+  ctx.restore();
+
+  if (model.visualMode === 'climb') {
+    drawClimbChart(ctx, chartX, chartTop, chartW, chartH, palette, model);
+  } else if (model.visualMode === 'gauge') {
+    drawSingleGauge(ctx, chartX, chartTop, chartW, chartH, palette, model);
+  } else {
+    drawSpecimenReticle(ctx, chartX, chartTop, chartW, chartH, palette, model);
+  }
+
+  // 6. Editorial Bottom Colophon (zero privacy disclaimer on artwork)
+  drawBottomColophon(ctx, W, H, palette, model.colophonLeft, model.colophonRight, { pad: PAD_X });
+
+  return { canvas, width: W, height: H, dpr, palette, model };
 }

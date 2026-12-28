@@ -68,6 +68,7 @@ function createMockCanvasEnv({
       fillStyle: '#000',
       strokeStyle: '#000',
       lineWidth: 1,
+      lineCap: 'butt',
       textAlign: 'left',
       textBaseline: 'top',
       ops,
@@ -79,11 +80,23 @@ function createMockCanvasEnv({
       setTransform(...args) { ops.push({ op: 'setTransform', args }); },
       scale(x, y) { ops.push({ op: 'scale', x, y }); },
       clip() { ops.push({ op: 'clip' }); },
+      setLineDash(dash) { ops.push({ op: 'setLineDash', dash }); },
+      createRadialGradient(...args) {
+        const stops = [];
+        return { addColorStop(o, c) { stops.push([o, c]); }, stops };
+      },
+      createLinearGradient(...args) {
+        const stops = [];
+        return { addColorStop(o, c) { stops.push([o, c]); }, stops };
+      },
       beginPath() { ops.push({ op: 'beginPath' }); },
       closePath() { ops.push({ op: 'closePath' }); },
       moveTo(x, y) { ops.push({ op: 'moveTo', x, y }); },
       lineTo(x, y) { ops.push({ op: 'lineTo', x, y }); },
+      arc(x, y, r, s, e) { ops.push({ op: 'arc', x, y, r, s, e }); },
+      bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x, y) { ops.push({ op: 'bezierCurveTo', cp1x, cp1y, cp2x, cp2y, x, y }); },
       quadraticCurveTo(cpx, cpy, x, y) { ops.push({ op: 'quadraticCurveTo', cpx, cpy, x, y }); },
+      strokeRect(x, y, w, h) { ops.push({ op: 'strokeRect', x, y, w, h, strokeStyle: ctx.strokeStyle }); },
       fillRect(x, y, w, h) {
         fills.push(ctx.fillStyle);
         ops.push({ op: 'fillRect', x, y, w, h, fillStyle: ctx.fillStyle });
@@ -277,17 +290,17 @@ test('sanitizeShareText strips Windows/POSIX paths, spaced paths, UNC/device pat
 
 test('resolveShareTheme and SHARE_PALETTES honor explicit, preference, DSH data-ds-dark-theme, DOM, and media theme hints', async (t) => {
   const { share } = await loadShareModules(t);
-  assert.equal(share.SHARE_PALETTES.light.bg, '#f7f5f0');
-  assert.equal(share.SHARE_PALETTES.light.surface, '#ffffff');
-  assert.equal(share.SHARE_PALETTES.light.accent, '#5034dc');
-  assert.equal(share.SHARE_PALETTES.light.green, '#15803d');
-  assert.equal(share.SHARE_PALETTES.light.amber, '#b45309');
+  // V3 Option 1 Archival Ivory (light) palette
+  assert.equal(share.SHARE_PALETTES.light.bg, '#f5f1e8');
+  assert.equal(share.SHARE_PALETTES.light.ink, '#151722');
+  assert.equal(share.SHARE_PALETTES.light.gold, '#a6790b');
+  assert.equal(share.SHARE_PALETTES.light.emerald, '#0c7c66');
 
-  assert.equal(share.SHARE_PALETTES.dark.bg, '#0c0f18');
-  assert.equal(share.SHARE_PALETTES.dark.surface, '#161c2c');
-  assert.equal(share.SHARE_PALETTES.dark.accent, '#c6f24e');
-  assert.equal(share.SHARE_PALETTES.dark.green, '#4ade80');
-  assert.equal(share.SHARE_PALETTES.dark.amber, '#fbbf24');
+  // V3 Option 1 Observatory Obsidian (dark) palette
+  assert.equal(share.SHARE_PALETTES.dark.bg, '#0b0d13');
+  assert.equal(share.SHARE_PALETTES.dark.ink, '#f4f1ea');
+  assert.equal(share.SHARE_PALETTES.dark.gold, '#e8c547');
+  assert.equal(share.SHARE_PALETTES.dark.emerald, '#38d9a9');
 
   const darkDom = createMockCanvasEnv({ themeClass: 'pg-theme-dark' });
   assert.equal(share.resolveShareTheme(undefined, darkDom), 'dark');
@@ -476,70 +489,76 @@ test('downloadCanvasAsPng stays direct-gesture synchronous, defers ObjectURL rev
   assert.equal(fallbackEnv.anchors[0].clicked, 1);
 });
 
-test('renderScorecardShareCanvas enforces exact 4:3 aspect ratio with 2-line title and 6 dimensions, preserves precision, and redacts secrets', async (t) => {
-  const { scorecard, share } = await loadShareModules(t, 'zh');
+test('renderScorecardShareCanvas renders V3 Option 1 Frontier Journal with multi-point climb curve, exact 4:3 (1600x1200 @2x), no /100 when SOTA exists, no raw harbor_* keys, and no canvas disclaimer', async (t) => {
+  const { scorecard } = await loadShareModules(t, 'zh');
 
   for (const theme of ['light', 'dark']) {
     const env = createMockCanvasEnv();
     const attempt = {
-      id: 4096,
-      challengeId: 'nano-catalyst',
-      challengeTitleZh: '分子筛催化反应路径多尺度高通量计算与实验验证综合挑战赛 2026 年度总决赛 C:\\Users\\alice\\secret.py alice@example.com asp_tok123 Bearer mySecret999',
-      createdAt: '2026-12-26T04:00:00Z',
-      scoringState: { state: 'final', scoreIsFinal: true, displayScore: 0.003, scoreMax: 0.00425 },
+      id: 185540,
+      challengeId: 'husihan-hsh-qi-0001-66e37f38',
+      challengeTitleZh: '为量子运算备齐原子，在带噪观测下提高完整阵列交付率 C:\\Users\\alice\\secret.py alice@example.com asp_tok123 Bearer mySecret999',
+      createdAt: '2026-12-28T04:00:00Z',
+      scoringState: { state: 'final', scoreIsFinal: true, displayScore: 60.67, scoreMax: 100 },
     };
-    const dimensions = [
-      ['accuracy', 0.92],
-      ['packaging', 0.50], // <65% -> amber
-      ['executability', 0.80],
-      ['output_coverage', 0.40], // <65% -> amber
-      ['result_fidelity', 0.72],
-      ['trace_quality', 0.88],
-      ['extra_hidden_dim', 0.99], // 7th dimension truncated to top 6
+    const scoreHistory = [
+      { id: 185501, label: 'R1', score: 56.76, date: '12.26' },
+      { id: 185520, label: 'R2', score: 59.10, date: '12.27' },
+      { id: 185540, label: 'R3', score: 60.67, date: '12.27' },
+      { id: 185548, label: 'R4', score: 60.46, date: '12.28' },
     ];
 
     const rendered = scorecard.renderScorecardShareCanvas(
       {
         attempt,
-        topScore: 0.00425,
-        dimensions,
-        competitionName: '科学智能大赛 /Users/bob/private',
+        topScore: 66.43,
+        // Even if raw internal dimensions are passed, they must never leak onto the V3 poster.
+        dimensions: [['harbor_replay_executed', 1], ['harbor_reward', 0.6067], ['harbor_score', 60.67]],
+        scoreHistory,
       },
       { theme, dpr: 2, documentRef: env.documentRef, windowRef: env.windowRef },
     );
 
-    // Exact 4:3 poster ratio in both logical and HiDPI canvas pixels.
-    assert.equal(rendered.width, 760);
-    assert.equal(rendered.height, 570);
+    // Exact 4:3 poster ratio (800x600 logical -> 1600x1200 Retina 2x).
+    assert.equal(rendered.width, 800);
+    assert.equal(rendered.height, 600);
     assert.equal(rendered.width * 3, rendered.height * 4);
-    assert.equal(rendered.canvas.width, 1520);
-    assert.equal(rendered.canvas.height, 1140);
+    assert.equal(rendered.canvas.width, 1600);
+    assert.equal(rendered.canvas.height, 1200);
     assert.equal(rendered.canvas.width * 3, rendered.canvas.height * 4);
+    assert.equal(rendered.model.visualMode, 'climb');
 
-    // Every drawn text stays inside the poster canvas bounds (no vertical clipping/overflow).
+    // Every drawn text stays inside poster bounds.
     for (const item of rendered.canvas.ctx.texts) {
       assert.ok(item.y >= 0 && item.y <= rendered.height, `drawn text overflowed bounds: ${item.text} at y=${item.y}`);
     }
 
-    // 4-6 dimensions render in a crisp 2-column grid (2 distinct left x-coordinates for dimension labels).
-    const dimScoreYs = rendered.canvas.ctx.texts.filter((item) => ['0.92', '0.5', '0.8', '0.4', '0.72', '0.88'].includes(item.text));
-    assert.equal(dimScoreYs.length, 6);
-    assert.equal(new Set(dimScoreYs.map((item) => item.x)).size, 2, 'uses 2-column grid for 4-6 dimensions');
-    for (const item of dimScoreYs) {
-      assert.ok(item.y < rendered.height - 44, `dimension row intruded into footer: ${item.text} at y=${item.y}`);
-    }
+    // Bezier climb curve and archival frame are drawn.
+    assert.ok(rendered.canvas.ctx.ops.some((op) => op.op === 'bezierCurveTo'), 'draws smooth Bezier climb curve');
+    assert.ok(rendered.canvas.ctx.ops.some((op) => op.op === 'strokeRect'), 'draws archival inset border frame');
 
     const drawnTexts = rendered.canvas.ctx.texts.map((item) => item.text);
     const joined = drawnTexts.join('\n');
 
-    // Tiny fractional score precision preserved
-    assert.ok(drawnTexts.includes('0.003'), 'preserves 0.003 without rounding to 0');
-    assert.ok(drawnTexts.includes('/ 0.00425'), 'preserves / 0.00425');
-    assert.match(joined, /公开榜首 SOTA 0\.00425（达 71%）/);
-    assert.match(joined, /#4096 · 最终分/);
-    assert.match(joined, /展示前 6 \/ 7 项/);
-    assert.ok(drawnTexts.includes(share.BRAND_FOOTER_TEXT), 'draws restrained brand footer');
-    assert.match(joined, /2026-12-26 · 仅含公开得分与脱敏维度/);
+    // Masthead & colophon
+    assert.ok(drawnTexts.includes('BOHRIUM PLAYGROUND'));
+    assert.match(joined, /未来产业专项赛/);
+    assert.match(joined, /RECORD #185540\s+·\s+2026\.12\.28/);
+    assert.match(joined, /碳基硅基各显本领\s+·\s+Open Agentic Science/);
+    assert.ok(drawnTexts.includes('play.bohrium.com'));
+
+    // Smart hero score framing: monumental 60.67 with NO "/ 100" when SOTA exists!
+    assert.ok(drawnTexts.includes('60.67'));
+    assert.doesNotMatch(joined, /\/\s*100\b/, 'must not show humiliating / 100 when SOTA is present');
+    assert.match(joined, /逼近公开榜首 · 达成 SOTA 91\.3%/);
+    assert.match(joined, /公开 SOTA/);
+    assert.match(joined, /66\.43/);
+    assert.match(joined, /距榜首仅差/);
+    assert.match(joined, /5\.76/);
+    assert.match(joined, /冲榜历程/);
+    assert.match(joined, /4 轮迭代 · \+3\.91/);
+    assert.match(joined, /ITERATION TRAJECTORY VS SOTA HORIZON/);
+    assert.match(joined, /SOTA 66\.43/);
 
     // Official Playground Ag logo tile colors (#1a1a2e tile, #30314a accent bar, #e8c547 gold Ag path)
     assert.ok(rendered.canvas.ctx.fills.includes('#1a1a2e'), 'draws official Ag tile background');
@@ -547,55 +566,113 @@ test('renderScorecardShareCanvas enforces exact 4:3 aspect ratio with 2-line tit
     assert.ok(rendered.canvas.ctx.fills.includes('#e8c547'), 'draws official gold Ag vector path');
     assert.ok(!drawnTexts.includes('P'), 'replaces placeholder P text with official Ag vector logo');
 
-    // Palette check: background, surface, accent, and amber low-dimension highlight all used
-    const palette = share.SHARE_PALETTES[theme];
-    assert.ok(rendered.canvas.ctx.fills.includes(palette.bg));
-    assert.ok(rendered.canvas.ctx.fills.includes(palette.surface));
-    assert.ok(rendered.canvas.ctx.fills.includes(palette.accent));
-    assert.ok(rendered.canvas.ctx.fills.includes(palette.amber), 'highlights low (<65%) dimension bars in amber');
-
-    // Privacy check: zero leaked paths, emails, tokens
-    assert.doesNotMatch(joined, /C:\\|Users|alice|bob|secret\.py|@|asp_|Bearer|mySecret999|extra_hidden_dim/i);
+    // No raw internal backend keys, no privacy disclaimer on artwork, and zero leaked secrets!
+    assert.doesNotMatch(joined, /harbor_replay_executed|harbor_reward|harbor_score/i);
+    assert.doesNotMatch(joined, /仅含公开得分|脱敏|本地路径|私密日志|Redacted automatically/i);
+    assert.doesNotMatch(joined, /C:\\|Users|alice|secret\.py|@|asp_|Bearer|mySecret999/i);
   }
 });
 
-test('renderScorecardShareCanvas handles matched SOTA, 0-3 dimensions, exact 4:3 ratio, and English locale without CJK leaks', async (t) => {
-  const { scorecard, share } = await loadShareModules(t, 'en');
-  const env = createMockCanvasEnv();
-  const attempt = {
-    id: 88,
-    challengeId: 'protein-bench',
-    challengeTitle: 'Protein Folding Benchmark',
-    createdAt: '2026-12-26T08:00:00Z',
-    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 98.5, scoreMax: 100 },
-  };
+test('renderScorecardShareCanvas renders V3 NEW SOTA gold state, single-point SOTA dial, no-SOTA /max fallback, and English colophon with zero CJK leaks', async (t) => {
+  const { scorecard, prefs } = await loadShareModules(t, 'zh');
 
-  for (const count of [0, 1, 3, 4]) {
-    const dims = Array.from({ length: count }, (_, idx) => [`dim_${idx + 1}`, 0.8]);
-    const r = scorecard.renderScorecardShareCanvas(
-      { attempt, topScore: 98.5, dimensions: dims },
-      { theme: 'dark', dpr: 2, documentRef: env.documentRef, windowRef: env.windowRef },
-    );
-    assert.equal(r.width * 3, r.height * 4, `ratio violated for ${count} dimensions`);
-    assert.equal(r.canvas.width * 3, r.canvas.height * 4);
-  }
-
-  const rendered = scorecard.renderScorecardShareCanvas(
-    { attempt, topScore: 98.5, dimensions: [] },
-    { theme: 'dark', dpr: 2, documentRef: env.documentRef, windowRef: env.windowRef },
+  // 1. NEW SOTA record state (score > sota) -> gold badge & lead delta, no / 100
+  const sotaEnv = createMockCanvasEnv();
+  const sotaRendered = scorecard.renderScorecardShareCanvas(
+    {
+      attempt: {
+        id: 186104,
+        challengeId: 'challenge-40bba745',
+        challengeTitleZh: '驾驭燃烧的等离子体，在运行边界内把聚变增益推到最高',
+        createdAt: '2026-12-28T06:00:00Z',
+        scoringState: { state: 'final', scoreIsFinal: true, displayScore: 74.82, scoreMax: 100 },
+      },
+      topScore: 72.15,
+      scoreHistory: [
+        { id: 186001, score: 63.42, date: '12.24' },
+        { id: 186104, score: 74.82, date: '12.28' },
+      ],
+    },
+    { theme: 'dark', dpr: 2, documentRef: sotaEnv.documentRef, windowRef: sotaEnv.windowRef },
   );
+  const sotaJoined = sotaRendered.canvas.ctx.texts.map((item) => item.text).join('\n');
+  assert.equal(sotaRendered.model.isNewSota, true);
+  assert.match(sotaJoined, /★ 刷新公开 SOTA · 超越原榜首 \+2\.67/);
+  assert.match(sotaJoined, /NEW BENCHMARK SCORE/);
+  assert.match(sotaJoined, /领先优势/);
+  assert.match(sotaJoined, /\+2\.67/);
+  assert.doesNotMatch(sotaJoined, /\/\s*100\b/);
 
-  assert.equal(rendered.width, 760);
-  assert.equal(rendered.height, 570);
-  assert.equal(rendered.width * 3, rendered.height * 4);
-  const joined = rendered.canvas.ctx.texts.map((item) => item.text).join('\n');
-  assert.match(joined, /Matched public SOTA/);
-  assert.match(joined, /#88 · Final/);
-  assert.match(joined, /Public score & redacted metrics/);
-  assert.match(joined, /No public dimension breakdown was returned/);
-  assert.ok(joined.includes(share.BRAND_FOOTER_TEXT));
-  assert.ok(rendered.canvas.ctx.fills.includes(share.SHARE_PALETTES.dark.green), 'uses green accent for matched SOTA');
-  assert.doesNotMatch(joined, /[\u4e00-\u9fff]/, 'English poster must not leak CJK characters');
+  // 2. Single-point submission with SOTA -> semi-circular SOTA Frontier Dial (no climb curve)
+  const dialEnv = createMockCanvasEnv();
+  const dialRendered = scorecard.renderScorecardShareCanvas(
+    {
+      attempt: {
+        id: 185214,
+        challengeId: 'reduce-t-count-while-preserving-the-exact-phase-fu-8598d4b7',
+        challengeTitleZh: '减少容错量子计算的门开销',
+        createdAt: '2026-12-28T06:00:00Z',
+        scoringState: { state: 'final', scoreIsFinal: true, displayScore: 68.48, scoreMax: 100 },
+      },
+      topScore: 74.10,
+      scoreHistory: [{ id: 185214, score: 68.48, date: '12.28' }],
+    },
+    { theme: 'light', dpr: 2, documentRef: dialEnv.documentRef, windowRef: dialEnv.windowRef },
+  );
+  assert.equal(dialRendered.model.visualMode, 'gauge');
+  assert.equal(dialRendered.width * 3, dialRendered.height * 4);
+  assert.ok(dialRendered.canvas.ctx.ops.some((op) => op.op === 'arc'), 'draws semi-circular SOTA dial arcs');
+  assert.ok(!dialRendered.canvas.ctx.ops.some((op) => op.op === 'bezierCurveTo'), 'single point does not draw climb curve');
+  const dialJoined = dialRendered.canvas.ctx.texts.map((item) => item.text).join('\n');
+  assert.match(dialJoined, /SOTA FRONTIER GAUGE/);
+  assert.match(dialJoined, /92\.4%/);
+  assert.match(dialJoined, /公开 SOTA 达成率/);
+  assert.match(dialJoined, /▲ SOTA 74\.1/);
+  assert.match(dialJoined, /首轮验证出分/);
+  assert.doesNotMatch(dialJoined, /\/\s*100\b/);
+
+  // 3. No SOTA present -> shows subtle / scoreMax and preserves tiny fractional precision (0.003 / 0.00425)
+  const noSotaEnv = createMockCanvasEnv();
+  const noSotaRendered = scorecard.renderScorecardShareCanvas(
+    {
+      attempt: {
+        id: 4096,
+        challengeId: 'nano-catalyst',
+        challengeTitleZh: '分子筛催化',
+        createdAt: '2026-12-26T04:00:00Z',
+        scoringState: { state: 'final', scoreIsFinal: true, displayScore: 0.003, scoreMax: 0.00425 },
+      },
+    },
+    { theme: 'dark', dpr: 2, documentRef: noSotaEnv.documentRef, windowRef: noSotaEnv.windowRef },
+  );
+  const noSotaTexts = noSotaRendered.canvas.ctx.texts.map((item) => item.text);
+  assert.ok(noSotaTexts.includes('0.003'), 'preserves tiny fractional score');
+  assert.ok(noSotaTexts.includes('/ 0.00425'), 'shows subtle / scoreMax only when SOTA is absent');
+  assert.match(noSotaTexts.join('\n'), /已确认最终评测得分/);
+
+  // 4. English locale -> English colophon, zero CJK characters anywhere on canvas
+  prefs.setPreference('language', 'en');
+  const enEnv = createMockCanvasEnv();
+  const enRendered = scorecard.renderScorecardShareCanvas(
+    {
+      attempt: {
+        id: 88,
+        challengeId: 'protein-bench',
+        challengeTitle: 'Protein Folding Benchmark',
+        createdAt: '2026-12-26T08:00:00Z',
+        scoringState: { state: 'final', scoreIsFinal: true, displayScore: 98.5, scoreMax: 100 },
+      },
+      topScore: 98.5,
+    },
+    { theme: 'dark', dpr: 2, documentRef: enEnv.documentRef, windowRef: enEnv.windowRef },
+  );
+  assert.equal(enRendered.width, 800);
+  assert.equal(enRendered.height, 600);
+  const enJoined = enRendered.canvas.ctx.texts.map((item) => item.text).join('\n');
+  assert.match(enJoined, /★ NEW SOTA RECORD/);
+  assert.match(enJoined, /Open Agentic Science\s+·\s+Carbon & Silicon Together/);
+  assert.ok(enJoined.includes('play.bohrium.com'));
+  assert.doesNotMatch(enJoined, /[\u4e00-\u9fff]/, 'English poster must not leak CJK characters');
 });
 
 test('resolveScorecardCompetitionName resolves official competition badges via resolveChallengeSeries when attempt.competitionName is missing', async (t) => {

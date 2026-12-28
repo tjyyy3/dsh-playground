@@ -1792,11 +1792,13 @@ test('[starfield] single-challenge detail panel exposes Share result alongside V
       createElement(tag) {
         if (tag === 'canvas') {
           const ctx = {
-            font: '12px sans-serif', fillStyle: '#000', strokeStyle: '#000', lineWidth: 1,
+            font: '12px sans-serif', fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt',
             textAlign: 'left', textBaseline: 'top',
-            save() {}, restore() {}, translate() {}, setTransform() {}, scale() {}, clip() {},
-            beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {},
-            fillRect() {}, fill() {}, stroke() {},
+            save() {}, restore() {}, translate() {}, setTransform() {}, scale() {}, clip() {}, setLineDash() {},
+            createRadialGradient() { return { addColorStop() {} }; },
+            createLinearGradient() { return { addColorStop() {} }; },
+            beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, bezierCurveTo() {}, quadraticCurveTo() {},
+            strokeRect() {}, fillRect() {}, fill() {}, stroke() {},
             fillText(v) { drawnTexts.push(String(v)); },
             measureText(v) { return { width: Array.from(String(v)).length * 8 }; },
           };

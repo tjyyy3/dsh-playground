@@ -13,7 +13,7 @@ import { webRootOf } from '../shared/web-address.js';
 import { attemptKey, clock, displayAttemptTime as displayTime, receiptAttemptId, submissionCountsLine, submissionLimitsOf, taskAttemptScope, taskBundleMissingIds, withHistoryAttempt, withLatestAttempt } from './attempts.js';
 import { evaluationDiagnosticsBlock, quotaBadge, scoringQueueBlock, subtypeBadge } from './attempt-diagnostics.js';
 import { ArchivedTaskRow, TaskArchiveControl } from './list.js';
-import { buildResultSummaryText, renderScorecardShareCanvas, scorecardShareFilename } from './scorecard-share.js';
+import { buildResultSummaryText, buildScoreHistoryFromAttempts, renderScorecardShareCanvas, scorecardShareFilename } from './scorecard-share.js';
 import { SelectedTask } from './workflow.js';
 import { uniqueAttemptOwner, compareFinalScores, lifecycle, sortSubmissionRows, submissionStatus, submissionTotals } from './submit-evidence.js';
 import { submitCss } from './submit-styles.js';
@@ -345,7 +345,7 @@ function LinkedTaskPane({ session, link, openConversation, openError, query, acc
         button(msg('打开任务对话', 'Open task chat'), () => openConversation(session.id))),
       openError ? h('p', { className: 'pg-error', role: 'alert' }, openError) : null,
       h(TaskHistory, { history, active, tasks: [], openScore: (attempt) => { onSelectSubmission?.(); setPicked(attempt); } }),
-      picked && account != null && authStatus === 'authenticated' && !history.accountInvalid ? h(Scorecard, { key: authRevision, row: relatedRow(picked, []), query, account, active: active && authStatus === 'authenticated' && account != null && !history.accountInvalid, onRefresh: setPicked, invalidateReader: history.invalidateReader }) : null));
+      picked && account != null && authStatus === 'authenticated' && !history.accountInvalid ? h(Scorecard, { key: authRevision, row: relatedRow(picked, []), query, account, active: active && authStatus === 'authenticated' && account != null && !history.accountInvalid, onRefresh: setPicked, invalidateReader: history.invalidateReader, challengeHistory: history.items }) : null));
 }
 
 function detailReadError(error) {
@@ -355,7 +355,7 @@ function detailReadError(error) {
   return msg('评分详情读取失败。', 'Could not load score details.');
 }
 
-function Scorecard({ row, comparison, query, account, active, openTask, onRefresh, onClose, headingRef, validationFlow, openValidationController, onAnalyzeScore, openEarlier, renderFactorySlot, invalidateReader, liveMemberships }) {
+function Scorecard({ row, comparison, query, account, active, openTask, onRefresh, onClose, headingRef, validationFlow, openValidationController, onAnalyzeScore, openEarlier, renderFactorySlot, invalidateReader, liveMemberships, challengeHistory }) {
   const attempt = row.attempt;
   const scope = useRequestScope([rowKey(attempt), row.observation, active, query, row.session?.id, account, validationFlow?.scope]);
   const [detail, setDetail] = React.useState({});
@@ -449,7 +449,11 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const shareOpen = shareState.scope === scope && shareState.open === true;
   const dimensions = scoreDimensions(fresh);
   const competitionName = value.competitionName || stateOf(row.session)?.task?.competitionName;
-  const shareRenderKey = JSON.stringify([rowKey(value), finalScore, scoreMax, topScore, dimensions, competitionName, Boolean(current.busy)]);
+  const scoreHistory = React.useMemo(
+    () => buildScoreHistoryFromAttempts(challengeHistory, value),
+    [challengeHistory, value],
+  );
+  const shareRenderKey = JSON.stringify([rowKey(value), finalScore, scoreMax, topScore, competitionName, scoreHistory, Boolean(current.busy)]);
   const source = submissionStatus(value, row.bundleMissing);
   const missing = value.bundleNotReceived === true;
   const received = platformReceivedBundle(value);
@@ -645,9 +649,9 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       renderCanvas: ({ theme }) => renderScorecardShareCanvas({
         attempt: value,
         topScore,
-        dimensions,
         competitionName,
         liveMemberships,
+        scoreHistory,
       }, { theme }),
     }) : null);
 }
@@ -751,6 +755,9 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
         history.nextCursor ? h('footer', null, button(loadMoreLabel(history.busy), history.loadMore, { disabled: history.busy })) : null),
       focused ? h(Scorecard, { row: focused, comparison, query, account, active, openTask, headingRef, onClose: close,
         validationFlow, openValidationController, onAnalyzeScore, invalidateReader: history.invalidateReader, openEarlier: (attempt) => pick(attempt, true), renderFactorySlot, liveMemberships,
+        challengeHistory: (loaded || []).filter((item) => item.attempt.challengeId === focused.attempt.challengeId
+          && (!focused.attempt.baseUrl || !item.attempt.baseUrl || item.attempt.baseUrl === focused.attempt.baseUrl))
+          .map((item) => item.attempt),
         onRefresh: (value) => {
           if (!scope.isCurrent()) return;
           setUpdates((previous) => ({ scope, items: { ...(previous.scope === scope ? previous.items : {}),

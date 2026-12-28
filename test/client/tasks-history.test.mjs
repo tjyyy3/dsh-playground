@@ -398,6 +398,7 @@ function mockScorecardExportDom(t, { allowBlob = true, allowContext = true, blob
       fillStyle: '#000',
       strokeStyle: '#000',
       lineWidth: 1,
+      lineCap: 'butt',
       textAlign: 'left',
       textBaseline: 'top',
       save() {},
@@ -406,11 +407,17 @@ function mockScorecardExportDom(t, { allowBlob = true, allowContext = true, blob
       setTransform() {},
       scale() {},
       clip() {},
+      setLineDash() {},
+      createRadialGradient() { return { addColorStop() {} }; },
+      createLinearGradient() { return { addColorStop() {} }; },
       beginPath() {},
       closePath() {},
       moveTo() {},
       lineTo() {},
+      arc() {},
+      bezierCurveTo() {},
       quadraticCurveTo() {},
+      strokeRect() {},
       fillRect() {},
       fill() {},
       stroke() {},
@@ -625,7 +632,8 @@ test('[scorecard] ShareCardModal renders live preview, theme toggle, privacy not
   assert.ok((await written[0].data['image/png']) instanceof Blob);
   const drawn = env.drawnTexts.join('\n');
   assert.ok(drawn.includes('0.003'));
-  assert.ok(drawn.includes('/ 0.00425'));
+  assert.match(drawn, /SOTA 0\.00425/);
+  assert.doesNotMatch(drawn, /\/ 0\.00425/, 'omits / scoreMax denominator when SOTA is present');
   assert.doesNotMatch(drawn, /C:\\|Users|alice|secret\.py|@|asp_/i);
 
   modalTree = share.tree();

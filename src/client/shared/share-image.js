@@ -9,49 +9,81 @@ export const SHARE_FONT_MONO = '"JetBrains Mono", "Cascadia Mono", Consolas, "SF
 export const SHARE_PALETTES = Object.freeze({
   light: Object.freeze({
     mode: 'light',
-    bg: '#f7f5f0',
-    surface: '#ffffff',
-    surfaceSubtle: '#f0ede5',
-    border: '#e4ded2',
-    borderStrong: '#d2c9b8',
-    text: '#171c26',
-    muted: '#4d586b',
-    label: '#6a7487',
-    accent: '#5034dc',
-    accentSoft: 'rgba(80, 52, 220, 0.10)',
-    accentBorder: 'rgba(80, 52, 220, 0.24)',
-    accentText: '#ffffff',
-    green: '#15803d',
-    greenSoft: 'rgba(21, 128, 61, 0.10)',
-    greenBorder: 'rgba(21, 128, 61, 0.28)',
-    amber: '#b45309',
-    amberSoft: 'rgba(180, 83, 9, 0.11)',
-    amberBorder: 'rgba(180, 83, 9, 0.28)',
-    marker: '#171c26',
-    gridDot: 'rgba(23, 28, 38, 0.055)',
+    bg: '#f5f1e8',
+    bgAccent: '#ede6d7',
+    ink: '#151722',
+    inkMuted: 'rgba(21, 23, 34, 0.58)',
+    inkFaint: 'rgba(21, 23, 34, 0.30)',
+    rule: 'rgba(21, 23, 34, 0.13)',
+    ruleStrong: 'rgba(21, 23, 34, 0.26)',
+    gold: '#a6790b',
+    goldSoft: 'rgba(166, 121, 11, 0.13)',
+    emerald: '#0c7c66',
+    emeraldSoft: 'rgba(12, 124, 102, 0.11)',
+    arcStroke: 'rgba(21, 23, 34, 0.08)',
+    panelTint: 'rgba(21, 23, 34, 0.032)',
+    chartFillTop: 'rgba(12, 124, 102, 0.18)',
+    chartFillTopGold: 'rgba(166, 121, 11, 0.20)',
+    chartFillBot: 'rgba(12, 124, 102, 0.01)',
+    // Semantic aliases
+    surface: '#ede6d7',
+    surfaceSubtle: 'rgba(21, 23, 34, 0.04)',
+    border: 'rgba(21, 23, 34, 0.13)',
+    borderStrong: 'rgba(21, 23, 34, 0.26)',
+    text: '#151722',
+    muted: 'rgba(21, 23, 34, 0.58)',
+    label: 'rgba(21, 23, 34, 0.58)',
+    accent: '#a6790b',
+    accentSoft: 'rgba(166, 121, 11, 0.13)',
+    accentBorder: 'rgba(166, 121, 11, 0.34)',
+    accentText: '#f5f1e8',
+    green: '#0c7c66',
+    greenSoft: 'rgba(12, 124, 102, 0.11)',
+    greenBorder: 'rgba(12, 124, 102, 0.32)',
+    amber: '#a6790b',
+    amberSoft: 'rgba(166, 121, 11, 0.13)',
+    amberBorder: 'rgba(166, 121, 11, 0.34)',
+    marker: '#151722',
+    gridDot: 'rgba(21, 23, 34, 0.055)',
   }),
   dark: Object.freeze({
     mode: 'dark',
-    bg: '#0c0f18',
-    surface: '#161c2c',
-    surfaceSubtle: '#1f273c',
-    border: '#28324c',
-    borderStrong: '#39476b',
-    text: '#eef2f8',
-    muted: '#a4b0c7',
-    label: '#7f8ca8',
-    accent: '#c6f24e',
-    accentSoft: 'rgba(198, 242, 78, 0.13)',
-    accentBorder: 'rgba(198, 242, 78, 0.30)',
-    accentText: '#0c0f18',
-    green: '#4ade80',
-    greenSoft: 'rgba(74, 222, 128, 0.13)',
-    greenBorder: 'rgba(74, 222, 128, 0.30)',
-    amber: '#fbbf24',
-    amberSoft: 'rgba(251, 191, 36, 0.14)',
-    amberBorder: 'rgba(251, 191, 36, 0.32)',
-    marker: '#eef2f8',
-    gridDot: 'rgba(238, 242, 248, 0.055)',
+    bg: '#0b0d13',
+    bgAccent: '#121624',
+    ink: '#f4f1ea',
+    inkMuted: 'rgba(244, 241, 234, 0.56)',
+    inkFaint: 'rgba(244, 241, 234, 0.26)',
+    rule: 'rgba(244, 241, 234, 0.12)',
+    ruleStrong: 'rgba(244, 241, 234, 0.22)',
+    gold: '#e8c547',
+    goldSoft: 'rgba(232, 197, 71, 0.16)',
+    emerald: '#38d9a9',
+    emeraldSoft: 'rgba(56, 217, 169, 0.15)',
+    arcStroke: 'rgba(232, 197, 71, 0.10)',
+    panelTint: 'rgba(255, 255, 255, 0.028)',
+    chartFillTop: 'rgba(56, 217, 169, 0.24)',
+    chartFillTopGold: 'rgba(232, 197, 71, 0.25)',
+    chartFillBot: 'rgba(56, 217, 169, 0.01)',
+    // Semantic aliases
+    surface: '#121624',
+    surfaceSubtle: 'rgba(255, 255, 255, 0.04)',
+    border: 'rgba(244, 241, 234, 0.12)',
+    borderStrong: 'rgba(244, 241, 234, 0.22)',
+    text: '#f4f1ea',
+    muted: 'rgba(244, 241, 234, 0.56)',
+    label: 'rgba(244, 241, 234, 0.56)',
+    accent: '#e8c547',
+    accentSoft: 'rgba(232, 197, 71, 0.16)',
+    accentBorder: 'rgba(232, 197, 71, 0.34)',
+    accentText: '#0b0d13',
+    green: '#38d9a9',
+    greenSoft: 'rgba(56, 217, 169, 0.15)',
+    greenBorder: 'rgba(56, 217, 169, 0.34)',
+    amber: '#e8c547',
+    amberSoft: 'rgba(232, 197, 71, 0.16)',
+    amberBorder: 'rgba(232, 197, 71, 0.34)',
+    marker: '#f4f1ea',
+    gridDot: 'rgba(244, 241, 234, 0.055)',
   }),
 });
 
@@ -446,6 +478,128 @@ export function drawBrandLogoTile(ctx, x, y, size = 20) {
     traceSvgPathToCtx(ctx, AG_LOGO_PATH_D);
     ctx.fill();
   }
+  ctx.restore();
+}
+
+export function drawCelestialBackdrop(ctx, width, height, palette, focusX = width * 0.74, focusY = height * 0.56) {
+  // Subtle observatory radial depth (with solid fallback for minimal mocks).
+  if (typeof ctx.createRadialGradient === 'function') {
+    const bg = ctx.createRadialGradient(focusX, focusY, 20, focusX, focusY, width * 0.85);
+    bg.addColorStop(0, palette.bgAccent || palette.bg);
+    bg.addColorStop(1, palette.bg);
+    ctx.fillStyle = bg;
+  } else {
+    ctx.fillStyle = palette.bg;
+  }
+  ctx.fillRect(0, 0, width, height);
+
+  ctx.save();
+  // Precision observatory coordinate arcs (hairline geometry)
+  ctx.strokeStyle = palette.arcStroke || palette.rule;
+  ctx.lineWidth = 1;
+  [160, 290, 440, 610].forEach((radius, idx) => {
+    ctx.beginPath();
+    ctx.setLineDash?.(idx === 1 ? [3, 6] : []);
+    ctx.arc?.(focusX, focusY, radius, 0, Math.PI * 2);
+    ctx.stroke();
+  });
+  ctx.setLineDash?.([]);
+
+  // Subtle focus crosshairs
+  ctx.beginPath();
+  ctx.moveTo(focusX - 660, focusY);
+  ctx.lineTo(focusX + 660, focusY);
+  ctx.moveTo(focusX, focusY - 520);
+  ctx.lineTo(focusX, focusY + 520);
+  ctx.stroke();
+
+  // Archival inset border frame (24px inset)
+  ctx.strokeStyle = palette.rule;
+  ctx.lineWidth = 1;
+  if (typeof ctx.strokeRect === 'function') {
+    ctx.strokeRect(24, 24, width - 48, height - 48);
+  } else {
+    ctx.beginPath();
+    ctx.moveTo(24, 24);
+    ctx.lineTo(width - 24, 24);
+    ctx.lineTo(width - 24, height - 24);
+    ctx.lineTo(24, height - 24);
+    ctx.closePath();
+    ctx.stroke();
+  }
+
+  // Brass-gold corner registration ticks (scientific plate craft)
+  const corners = [[24, 24], [width - 24, 24], [24, height - 24], [width - 24, height - 24]];
+  ctx.strokeStyle = palette.gold;
+  ctx.lineWidth = 1.25;
+  for (const [cx, cy] of corners) {
+    const dx = cx < width / 2 ? 10 : -10;
+    const dy = cy < height / 2 ? 10 : -10;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + dy);
+    ctx.lineTo(cx, cy);
+    ctx.lineTo(cx + dx, cy);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+export function drawTopMasthead(ctx, width, palette, leftSubtitle = '', rightMeta = '', { pad = 52 } = {}) {
+  drawBrandLogoTile(ctx, pad, 46, 30);
+
+  ctx.save();
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'right';
+  ctx.fillStyle = palette.inkMuted;
+  ctx.font = `500 12px ${SHARE_FONT_MONO}`;
+  const safeRight = sanitizeShareText(rightMeta, { maxChars: 64 });
+  const rightW = safeRight ? measureTextWidth(ctx, safeRight) : 0;
+  if (safeRight) ctx.fillText(safeRight, width - pad, 62);
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = palette.ink;
+  ctx.font = `700 13px ${SHARE_FONT_MONO}`;
+  ctx.fillText('BOHRIUM PLAYGROUND', pad + 40, 56);
+
+  const safeLeft = sanitizeShareText(leftSubtitle, { maxChars: 80 });
+  const maxLeftW = Math.max(80, width - pad * 2 - 40 - rightW - 20);
+  if (safeLeft) {
+    ctx.fillStyle = palette.inkMuted;
+    ctx.font = `500 11px ${SHARE_FONT_SANS}`;
+    const [subLine] = wrapLines(ctx, safeLeft, maxLeftW, { maxLines: 1 });
+    if (subLine) ctx.fillText(subLine, pad + 40, 72);
+  }
+
+  // Crisp hairline divider
+  ctx.strokeStyle = palette.rule;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(pad, 92);
+  ctx.lineTo(width - pad, 92);
+  ctx.stroke();
+  ctx.restore();
+}
+
+export function drawBottomColophon(ctx, width, height, palette, leftTag = '', rightTag = 'play.bohrium.com', { pad = 52 } = {}) {
+  const y = height - 62;
+  ctx.save();
+  ctx.strokeStyle = palette.rule;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(pad, y - 16);
+  ctx.lineTo(width - pad, y - 16);
+  ctx.stroke();
+
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = palette.inkMuted;
+  ctx.font = `500 12px ${SHARE_FONT_SANS}`;
+  if (leftTag) ctx.fillText(leftTag, pad, y + 8);
+
+  ctx.textAlign = 'right';
+  ctx.fillStyle = palette.gold;
+  ctx.font = `600 13px ${SHARE_FONT_MONO}`;
+  if (rightTag) ctx.fillText(rightTag, width - pad, y + 8);
   ctx.restore();
 }
 
