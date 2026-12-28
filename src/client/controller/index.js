@@ -344,6 +344,9 @@ function ControllerPanel(props) {
   const latestCliSeqRef = React.useRef(0);
   const latestAuthSeqRef = React.useRef(0);
   const settledAuthIdentityRef = React.useRef(selection.authIdentity ?? null);
+  const sameCliUpdate = (left, right) => left?.current === right?.current
+    && left?.latest === right?.latest
+    && left?.observedAt === right?.observedAt;
   const resetDiagnosticsContext = () => {
     cliScopeRef.current.abort('version');
     latestCliSeqRef.current = nextDiagnosticsSequence();
@@ -351,6 +354,8 @@ function ControllerPanel(props) {
     setDiagnosticsResult(null);
     selection.cliResult = undefined;
     setCliResult(undefined);
+    selection.cliUpdate = undefined;
+    setCliUpdate(undefined);
     setDiagnosticsContextVersion((version) => version + 1);
   };
   const cliFieldsFromResult = (result) => ({
@@ -469,18 +474,48 @@ function ControllerPanel(props) {
       }
       return;
     }
+    const isTransientAuth = status === 'unavailable'
+      || status === 'unknown'
+      || status === 'error'
+      || (status === 'unauthenticated' && ['network', 'unavailable', 'error'].includes(reason));
+    if (isTransientAuth) {
+      setAuthReason(reason);
+      setCredentialDrift(drift ?? null);
+      if (selection.diagnosticsResult?.auth) {
+        const { auth: _staleAuth, ...rest } = selection.diagnosticsResult;
+        const synced = {
+          ...rest,
+          revision: nextDiagnosticsSequence(),
+          updatedAt: Date.now(),
+        };
+        selection.diagnosticsResult = synced;
+        setDiagnosticsResult(synced);
+      }
+      setAccountName('');
+      setAccountId(undefined);
+      setUploadAccount(undefined);
+      setConfiguredBase(baseUrl || '');
+      return;
+    }
+    const confirmedStatus = status === 'authenticated'
+      ? 'authenticated'
+      : (status === 'invalid' || ['rejected', 'forbidden'].includes(reason))
+        ? 'invalid'
+        : 'unauthenticated';
     const nextIdentity = {
-      status,
-      accountKey: status === 'authenticated' ? String(user?.id ?? user?.email ?? '') : '',
+      status: confirmedStatus,
+      accountKey: confirmedStatus === 'authenticated' ? String(user?.id ?? user?.email ?? '') : '',
       baseKey: baseUrl ? webRootOf(baseUrl) : '',
     };
     const previousIdentity = settledAuthIdentityRef.current;
     settledAuthIdentityRef.current = nextIdentity;
     selection.authIdentity = nextIdentity;
     const authContextChanged = Boolean(previousIdentity && (
-      previousIdentity.accountKey !== nextIdentity.accountKey
+      previousIdentity.status !== nextIdentity.status
+      || previousIdentity.accountKey !== nextIdentity.accountKey
       || previousIdentity.baseKey !== nextIdentity.baseKey
     ));
+    const previousCliUpdate = selection.cliUpdate;
     setAuthReason(reason);
     setCredentialDrift(drift ?? null);
     if (authContextChanged) {
@@ -502,8 +537,12 @@ function ControllerPanel(props) {
     setUploadAccount(status === 'authenticated' ? uploadAccountIdentity(user) : undefined);
     setConfiguredBase(baseUrl || '');
     // A cache replay keeps its identity. Rechecking the same version pair is new evidence.
-    if (selection.cliUpdate?.current !== update?.current || selection.cliUpdate?.latest !== update?.latest
-      || selection.cliUpdate?.observedAt !== update?.observedAt) {
+    if (authContextChanged) {
+      if (update && !sameCliUpdate(previousCliUpdate, update)) {
+        selection.cliUpdate = update;
+        setCliUpdate(update);
+      }
+    } else if (!sameCliUpdate(selection.cliUpdate, update)) {
       selection.cliUpdate = update;
       setCliUpdate(update);
     }

@@ -2064,6 +2064,102 @@ test('[B14] switching accounts or workspaces resets failed diagnostics snapshot 
   assert.equal(f.find(workCard, (n) => n.props?.['data-check'] === 'cli').props['data-status'], 'optional');
 });
 
+test('[B14] workspace reset clears stale cliUpdate, transient auth outage preserves verified CLI for same user, and base-only switch resets diagnostics', async (t) => {
+  const f = await clientFixture(t);
+  const Main = f.registrations.get('main').Component;
+  const selection = { view: 'settings', workspaceId: 'ws-1' };
+  const props = {
+    ...f.registrations.get('main').definition.inject(),
+    controllerSelection: selection,
+    useControllerTarget: (fn) => fn(null),
+    useWorkspaces: (fn) => fn({
+      phase: 'ready',
+      items: [
+        { workspaceId: 'ws-1', title: 'Lab 1' },
+        { workspaceId: 'ws-2', title: 'Lab 2' },
+      ],
+    }),
+    useSessions: (fn) => fn({ ids: [], byId: {} }),
+    inspectController: async () => ({ kind: 'absent', codex: 'registered' }),
+    query: async (input) => {
+      if (input.action === 'diagnostics') {
+        return {
+          ok: true,
+          hostVersion: '0.2.2-rc.5',
+          hostCompatible: true,
+          hostMinimum: '>=0.2.1-rc.5',
+          cliVersion: '0.1.58',
+          cliStatus: 'runnable',
+          cliObservedAt: 100,
+          credentialDrift: { status: 'aligned' },
+          auth: { authenticated: true },
+        };
+      }
+      return { ok: true, sections: {} };
+    },
+    renderSlot: () => null,
+  };
+
+  const renderMain = () => f.render(Main, props);
+  const renderSettingsDiag = () => {
+    const settingsEl = f.find(renderMain(), (n) => n.type?.name === 'SettingsPage');
+    const settingsTree = f.render(settingsEl.type, settingsEl.props);
+    const diagEl = f.find(settingsTree, (n) => n.type?.name === 'DiagnosticsPanel');
+    return f.expand(f.render(diagEl.type, diagEl.props), ['EnvironmentHealthList']);
+  };
+  const authPanel = () => f.find(renderMain(), (n) => n.type?.name === 'AuthStatusPanel');
+
+  // Establish authenticated acc-a with a cliUpdate notice and verified CLI 0.1.58.
+  const staleCliUpdate = { current: '0.1.58', latest: '0.1.62', observedAt: 90 };
+  authPanel().props.onStatusChange('authenticated', { id: 'acc-a', name: 'Alice' }, 'https://alpha.example.test', staleCliUpdate, '', { status: 'aligned' });
+  await f.find(renderSettingsDiag(), (n) => n.type === 'button' && text(n) === '检测环境').props.onClick();
+  assert.equal(selection.cliResult?.version, '0.1.58');
+  assert.equal(selection.cliUpdate?.current, '0.1.58');
+
+  // 1. Transient auth outage (checking -> unavailable with blank user/baseUrl -> checking -> authenticated same user & base) MUST preserve verified CLI 0.1.58!
+  authPanel().props.onStatusChange('checking');
+  authPanel().props.onStatusChange('unavailable', undefined, undefined, undefined, 'network', undefined);
+  assert.equal(selection.cliResult?.version, '0.1.58', 'transient auth outage must not wipe verified cliResult');
+  assert.equal(selection.diagnosticsResult?.cliVersion, '0.1.58', 'transient auth outage must not wipe diagnosticsResult CLI');
+  const duringOutage = renderSettingsDiag();
+  assert.equal(f.find(duringOutage, (n) => n.props?.['data-check'] === 'cli').props['data-status'], 'pass');
+  assert.equal(f.find(duringOutage, (n) => n.props?.['data-check'] === 'account').props['data-status'], 'warn');
+
+  authPanel().props.onStatusChange('checking');
+  authPanel().props.onStatusChange('authenticated', { id: 'acc-a', name: 'Alice' }, 'https://alpha.example.test', staleCliUpdate, '', { status: 'aligned' });
+  assert.equal(selection.cliResult?.version, '0.1.58', 'recovering same user after outage keeps verified cliResult');
+  const afterRecovery = renderSettingsDiag();
+  assert.equal(f.find(afterRecovery, (n) => n.props?.['data-check'] === 'cli').props['data-status'], 'pass');
+  assert.equal(f.find(afterRecovery, (n) => n.props?.['data-check'] === 'account').props['data-status'], 'pass');
+
+  // 2. Base-only switch (same account acc-a, different baseUrl) MUST reset diagnostics, cliResult, and stale replayed cliUpdate.
+  authPanel().props.onStatusChange('checking');
+  authPanel().props.onStatusChange('authenticated', { id: 'acc-a', name: 'Alice' }, 'https://beta.example.test', staleCliUpdate, '', { status: 'aligned' });
+  assert.equal(selection.diagnosticsResult, null);
+  assert.equal(selection.cliResult, undefined);
+  assert.equal(selection.cliUpdate, undefined);
+  const afterBaseSwitch = renderSettingsDiag();
+  assert.equal(f.find(afterBaseSwitch, (n) => n.props?.['data-check'] === 'cli').props['data-status'], 'optional');
+  assert.doesNotMatch(text(afterBaseSwitch), /0\.1\.58/);
+
+  // 3. Re-populate cliUpdate + verified CLI in ws-1, then switch workspace to ws-2: stale cliUpdate must NOT restore CLI pass!
+  authPanel().props.onStatusChange('authenticated', { id: 'acc-a', name: 'Alice' }, 'https://beta.example.test', { current: '0.1.58', latest: '0.1.63', observedAt: 120 }, '', { status: 'aligned' });
+  await f.find(renderSettingsDiag(), (n) => n.type === 'button' && text(n) === '检测环境').props.onClick();
+  assert.equal(selection.cliResult?.version, '0.1.58');
+  assert.equal(selection.cliUpdate?.current, '0.1.58');
+
+  f.find(renderMain(), (n) => n.type?.name === 'SettingsPage').props.onBack();
+  f.find(renderMain(), (n) => n.type === 'select' && n.props['aria-label'] === '工作区').props.onChange({ target: { value: 'ws-2' } });
+  assert.equal(selection.diagnosticsResult, null);
+  assert.equal(selection.cliResult, undefined);
+  assert.equal(selection.cliUpdate, undefined);
+  const homeEl = f.find(renderMain(), (n) => n.type?.name === 'HomePanel');
+  const homeTree = f.render(homeEl.type, homeEl.props);
+  const workCard = f.find(homeTree, (n) => n.props?.className === 'pg-home-work');
+  assert.equal(f.find(workCard, (n) => n.props?.['data-check'] === 'cli').props['data-status'], 'optional');
+  assert.doesNotMatch(text(workCard), /0\.1\.58/);
+});
+
 test('[G1] concurrent full diagnostics and standalone CLI checks never let an older observation overwrite a newer one', async (t) => {
   const f = await clientFixture(t);
   const Main = f.registrations.get('main').Component;
