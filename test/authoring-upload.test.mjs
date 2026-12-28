@@ -1375,3 +1375,77 @@ test('[A20/P2-5] uploadStatus scopes records to draftId, excludes workspace-only
   const statusC = await f.service.uploadStatus({ workspaceId: 'workspace', draftId: 'draft-c' });
   assert.deepEqual(statusC.operations, []);
 });
+
+test('[A20/R3-P1-1&2] invalidateUploadConfirmations mid-confirm preserves sign-out/account scope and stopUpload reports identity divergence', async (t) => {
+  let onIdentify;
+  let currentAccount = account;
+  const uploadEntered = Promise.withResolvers();
+  const finishUpload = Promise.withResolvers();
+  const f = await uploadFixture(t, {
+    identifyUploadAccount: async (signal) => {
+      if (onIdentify) {
+        const hook = onIdentify;
+        onIdentify = undefined;
+        return hook(signal);
+      }
+      return currentAccount;
+    },
+    upload: async (options, bytes) => {
+      uploadEntered.resolve(options.signal);
+      await finishUpload.promise;
+      return uploaded(options, bytes);
+    },
+  });
+  await f.invoke('prepare');
+
+  // Case 1: invalidateUploadConfirmations() fires while confirm() identity check detects sign-out.
+  const signOutPlan = await f.plan();
+  assert.equal(signOutPlan.status, 'confirm_upload');
+  onIdentify = async () => {
+    f.service.invalidateUploadConfirmations();
+    return undefined;
+  };
+  assert.deepEqual(await f.confirm(signOutPlan), { status: 'unavailable', error: 'account_required' });
+  assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 0);
+
+  // Case 2: invalidateUploadConfirmations() fires while confirm() identity check detects Account B.
+  const switchPlan = await f.plan();
+  assert.equal(switchPlan.status, 'confirm_upload');
+  onIdentify = async () => {
+    f.service.invalidateUploadConfirmations();
+    return { id: 18, name: 'Author B', token: 'other-tok' };
+  };
+  assert.deepEqual(await f.confirm(switchPlan), {
+    status: 'unavailable',
+    error: 'confirm_again',
+    account: { accountId: '18' },
+  });
+  assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 0);
+
+  // Case 3: stopUpload() during an in-flight upload reports account_required on sign-out and verified account on switch.
+  const peer = new AbortController().signal;
+  await f.invoke('prepare', {}, peer);
+  const runningPlan = await f.plan('private', {}, peer);
+  const inflight = f.confirm(runningPlan, peer);
+  try {
+    const uploadSignal = await uploadEntered.promise;
+    currentAccount = undefined;
+    assert.deepEqual(
+      await f.invoke('stopUpload', { confirmationId: runningPlan.confirmationId }, peer),
+      { status: 'unavailable', error: 'account_required' },
+    );
+    assert.equal(uploadSignal.aborted, false);
+
+    currentAccount = { id: 18, name: 'Author B', token: 'other-tok' };
+    assert.deepEqual(
+      await f.invoke('stopUpload', { confirmationId: runningPlan.confirmationId }, peer),
+      { status: 'unavailable', error: 'confirm_again', account: { accountId: '18' } },
+    );
+    assert.equal(uploadSignal.aborted, false);
+  } finally {
+    currentAccount = account;
+    finishUpload.resolve();
+  }
+  const done = await inflight;
+  assert.equal(done.status, 'received');
+});

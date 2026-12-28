@@ -409,12 +409,13 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
       || !accountVerifiedRef.current || accountDivergedRef.current) return;
     const operation = scope.begin('upload');
     if (!operation) return;
+    const uploadEpoch = planEpochRef.current;
     onHasHistory?.();
     setBusy('upload');
     setError('');
     try {
       const value = await entry.authoring({ ...entry.request, action: 'confirm' }, operation.signal);
-      if (!operation.isCurrent()) return;
+      if (!operation.isCurrent() || uploadEpoch !== planEpochRef.current || accountDivergedRef.current) return;
       if (isDivergentAccount(value)) {
         fenceAccountDivergence('account_required');
         return;
@@ -428,12 +429,12 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
       else if (value.error === 'prepare_again') expirePreview();
       else setError(value.error || 'upload_status_failed');
     } catch {
-      if (operation.isCurrent()) {
+      if (operation.isCurrent() && uploadEpoch === planEpochRef.current && !accountDivergedRef.current) {
         setError('upload_status_failed');
         void refresh();
       }
     } finally {
-      if (operation.isCurrent()) {
+      if (operation.isCurrent() && uploadEpoch === planEpochRef.current) {
         clear();
         setBusy('');
       }
@@ -448,7 +449,16 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
     if (!operation) return;
     try {
       const value = await entry.authoring({ ...entry.request, action: 'stopUpload' }, operation.signal);
-      if (operation.isCurrent() && held.current === entry && value.error) setError(value.error);
+      if (!operation.isCurrent()) return;
+      if (isDivergentAccount(value)) {
+        fenceAccountDivergence('account_required');
+        return;
+      }
+      if (IDENTITY_CLEARING_ERRORS.has(value?.error)) {
+        fenceAccountDivergence(value.error);
+        return;
+      }
+      if (held.current === entry && value?.error) setError(value.error);
     } catch {
       if (operation.isCurrent() && held.current === entry) setError('upload_status_failed');
     } finally { operation.finish(); }

@@ -1878,6 +1878,95 @@ test('[A20/R2-P2-3] changing authoring chat directory before first upload respon
   assert.equal(findAll(renderUpload(), (node) => node.type?.name === 'Receipt').length, 0);
 });
 
+test('[A20/R3-P1-2] stopUpload detecting sign-out or Account B fences panel and ignores late in-flight confirm receipt', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const sha256 = 'd'.repeat(64);
+  const taskDir = '/workspace/task';
+  const ready = {
+    status: 'ready', source: taskDir, snapshotAt: '2026-11-29T01:00:00Z', uploadAvailable: true,
+    preflight: { summary: { errors: 0, warnings: 0 }, metadata: {}, findings: [] },
+    archive: { sizeBytes: 500, sha256, counts: { agent: 1, runtime: 1, hidden: 1 } },
+  };
+  const opA = {
+    id: '8'.repeat(64), attempt: 1, status: 'received', account: { accountId: '17' }, accountName: 'Author A',
+    site: 'https://site.invalid/api', endpoint: 'https://worker.invalid/api/task-packages',
+    visibility: 'private', sha256, sizeBytes: 500, idempotencyKey: 'task-package:r3-op-a',
+    maxSends: 3, timeout: 20 * 60 * 1000, startedAt: '2026-11-29T01:00:00Z',
+    receipt: { challengeId: '801' },
+  };
+  const lateReceiptA = {
+    ...opA, id: '9'.repeat(64), receipt: { challengeId: '802' }, startedAt: '2026-11-29T01:05:00Z',
+  };
+  let statusHandler = async () => ({ operations: [opA], account: { accountId: '17' } });
+  let pendingConfirm = Promise.withResolvers();
+  let stopResult = { status: 'unavailable', error: 'confirm_again', account: { accountId: '18' } };
+  const { f, click, render, setAuthStatus } = await authoringReviewFixture(t, {
+    pickAuthorDirectory: async () => taskDir,
+    authoring: async (input, signal) => {
+      if (input.action === 'prepare') return ready;
+      if (input.action === 'uploadStatus') return statusHandler(signal);
+      if (input.action === 'plan') {
+        return {
+          status: 'confirm_upload', confirmationId: 'conf-r3', canUpload: true, account: { accountId: '17' },
+          site: 'https://site.invalid/api', maxSends: 3, accountName: 'Author A',
+          endpoint: 'https://worker.invalid/api/task-packages', visibility: 'private',
+          sha256, sizeBytes: 500, idempotencyKey: 'task-package:r3-plan', timeout: 20 * 60 * 1000,
+        };
+      }
+      if (input.action === 'confirm') return pendingConfirm.promise;
+      if (input.action === 'stopUpload') return stopResult;
+      return { status: 'cancelled' };
+    },
+  });
+  setAuthStatus('authenticated', { id: 17, name: 'Author A' }, 'https://site.invalid/api');
+  await click('开始预检');
+  const uploadEl = () => f.find(render(), (node) => node.type?.name === 'UploadPanel');
+  t.after(() => f.unmount(uploadEl().type));
+  await f.mount(uploadEl());
+  const renderUpload = () => f.render(uploadEl().type, uploadEl().props);
+  const receiptIds = () => findAll(renderUpload(), (node) => node.type?.name === 'Receipt').map((node) => node.props.operation.receipt?.challengeId);
+  assert.deepEqual(receiptIds(), ['801']);
+
+  // Subcase A: stopUpload returns Account B divergence while confirm() and uploadStatus() are in flight.
+  await buttonLabeled(f, renderUpload(), '核对上传信息').props.onClick();
+  const confirmA = buttonLabeled(f, renderUpload(), '确认上传').props.onClick();
+  const pendingStatus = Promise.withResolvers();
+  let statusSignal;
+  statusHandler = (signal) => { statusSignal = signal; return pendingStatus.promise; };
+  const statusA = buttonLabeled(f, renderUpload(), '刷新').props.onClick();
+
+  await buttonLabeled(f, renderUpload(), '请求停止上传').props.onClick();
+  assert.equal(statusSignal.aborted, true);
+  assert.deepEqual(receiptIds(), []);
+  assert.equal(buttonLabeled(f, renderUpload(), '核对上传信息'), undefined);
+  assert.match(text(renderUpload()), /核实 Playground 账号/);
+
+  // Late confirm receipt and late status for Account A MUST both be ignored.
+  pendingConfirm.resolve(lateReceiptA);
+  pendingStatus.resolve({ operations: [opA], account: { accountId: '17' } });
+  await Promise.all([confirmA, statusA]);
+  assert.deepEqual(receiptIds(), []);
+  assert.equal(buttonLabeled(f, renderUpload(), '核对上传信息'), undefined);
+
+  // Reconcile back to Account A.
+  statusHandler = async () => ({ operations: [opA], account: { accountId: '17' } });
+  await buttonLabeled(f, renderUpload(), '刷新').props.onClick();
+  assert.deepEqual(receiptIds(), ['801']);
+
+  // Subcase B: stopUpload returns account_required (sign-out) while confirm() is in flight.
+  pendingConfirm = Promise.withResolvers();
+  stopResult = { status: 'unavailable', error: 'account_required' };
+  await buttonLabeled(f, renderUpload(), '核对上传信息').props.onClick();
+  const confirmB = buttonLabeled(f, renderUpload(), '确认上传').props.onClick();
+  await buttonLabeled(f, renderUpload(), '请求停止上传').props.onClick();
+  assert.deepEqual(receiptIds(), []);
+  assert.equal(buttonLabeled(f, renderUpload(), '核对上传信息'), undefined);
+  pendingConfirm.resolve(lateReceiptA);
+  await confirmB;
+  assert.deepEqual(receiptIds(), []);
+  assert.equal(buttonLabeled(f, renderUpload(), '核对上传信息'), undefined);
+});
+
 test('PlaygroundCommandCard respects active language for challenge titles and keeps historical fallbacks', async (t) => {
   const payload = {
     playgroundCatalog: {
