@@ -1115,3 +1115,174 @@ test('[review-fix-r3] atomic orphan reclaim preserves reservations with publishe
   assert.equal(drifted.error, 'upload_plan_failed');
   assert.equal(dryCalls, 2);
 });
+
+test('[A20/B18+B19] uploadStatus distinguishes transient identity verification failure from sign-out and isolates accounts', async (t) => {
+  let mode = 'ok';
+  let abortTarget;
+  const f = await uploadFixture(t, {
+    identifyUploadAccount: async (signal) => {
+      if (mode === 'transient') throw new Error('network timeout');
+      if (mode === 'signed_out') return undefined;
+      if (mode === 'missing_id') return { name: 'Name Only', token: account.token };
+      if (mode === 'other_user') return { id: 18, name: 'Other author', token: 'other-token' };
+      if (mode === 'abort_during_check') {
+        abortTarget.abort();
+        signal.throwIfAborted();
+      }
+      return account;
+    },
+  });
+
+  await f.invoke('prepare');
+  const confirmed = await f.confirm(await f.plan());
+  assert.equal(confirmed.status, 'received');
+
+  // Normal authenticated read returns operations plus verified account scope.
+  const healthy = await f.invoke('uploadStatus');
+  assert.deepEqual(healthy.operations, [confirmed]);
+  assert.deepEqual(healthy.account, { accountId: '17' });
+
+  // Transient identity verification failure MUST surface account_verification_failed, not silent empty operations or account_required.
+  mode = 'transient';
+  assert.deepEqual(await f.invoke('uploadStatus'), { operations: [], error: 'account_verification_failed' });
+  assert.deepEqual(await f.plan(), { status: 'unavailable', error: 'account_verification_failed' });
+
+  // Pre-confirm transient identity failure fails closed with account_verification_failed and dispatches no upload.
+  mode = 'ok';
+  await writeFile(join(f.taskDir, 'instruction.md'), '# New version for confirm transient test\n');
+  await f.invoke('prepare');
+  const pendingPlan = await f.plan();
+  assert.equal(pendingPlan.status, 'confirm_upload');
+  mode = 'transient';
+  const confirmTransient = await f.confirm(pendingPlan);
+  assert.deepEqual(confirmTransient, { status: 'unavailable', error: 'account_verification_failed' });
+  assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 1);
+
+  // Genuine sign-out returns account_required; missing identity returns account_identity_missing.
+  mode = 'signed_out';
+  assert.deepEqual(await f.invoke('uploadStatus'), { operations: [], error: 'account_required' });
+  assert.deepEqual(await f.plan(), { status: 'unavailable', error: 'account_required' });
+
+  mode = 'missing_id';
+  assert.deepEqual(await f.invoke('uploadStatus'), { operations: [], error: 'account_identity_missing' });
+
+  // Genuine account switch isolates previous account's upload history.
+  mode = 'other_user';
+  const otherStatus = await f.invoke('uploadStatus');
+  assert.deepEqual(otherStatus, { operations: [], account: { accountId: '18' } });
+
+  // Aborting during plan's identity check returns confirm_again instead of account_required.
+  mode = 'abort_during_check';
+  abortTarget = new AbortController();
+  assert.deepEqual(
+    await f.service.plan({ ...f.input, visibility: 'private' }, abortTarget.signal),
+    { status: 'unavailable', error: 'confirm_again' },
+  );
+});
+
+test('[A20/B19] Host apply() identifyUploadAccount classifies transient /auth/me failures, 401 sign-out, and concurrent token swaps', async (t) => {
+  const { apply } = await import('../index.js');
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'dsh-authoring-apply-'));
+  const savedEnvToken = process.env.PLAYGROUND_TOKEN;
+  delete process.env.PLAYGROUND_TOKEN;
+  t.after(async () => {
+    if (savedEnvToken === undefined) delete process.env.PLAYGROUND_TOKEN;
+    else process.env.PLAYGROUND_TOKEN = savedEnvToken;
+    await rm(root, { recursive: true, force: true });
+  });
+  let providedQueries;
+  const disposers = [];
+  let token = 'tok-a';
+  const browser = { signal: new AbortController().signal };
+  const workspace = { id: 'workspace', path: '/workspace' };
+  const authQueue = [];
+  const tokenChanges = [];
+  const fetchCalls = [];
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    fetchCalls.push({ pathname: new URL(url).pathname, auth: options.headers.authorization });
+    const nextToken = tokenChanges.shift();
+    if (nextToken !== undefined) token = nextToken;
+    const handler = authQueue.shift();
+    return handler ? handler(url, options) : Response.json({ id: 17, name: 'Author A' });
+  });
+  t.after(() => fetchMock.mock.restore());
+
+  const ctx = {
+    get: (name) => name === 'credentials' ? { resolve: async () => (token ? { source: 'file', value: token } : undefined) } : undefined,
+    tools: { register() {} },
+    inject(deps, fn) {
+      if (deps.includes('workspaceRegistry')) {
+        const scope = {
+          get: (name) => name === 'connection' ? { browserPeer: browser } : undefined,
+          invocation: { peer: browser },
+          tools: { register() {} },
+          workspaceRegistry: { list: () => [workspace] },
+          credentials: { onChange: () => () => {} },
+          sessionProjections: { register() {} },
+          sessionController: {},
+          agents: {},
+          workingDirectory: { get: () => '' },
+          commands: { register() {} },
+          effect(fnEffect) { disposers.push(fnEffect()); },
+          inject(_subDeps, subFn) {
+            subFn({
+              provide(name, service) { if (name === 'playgroundQueries') providedQueries = service; },
+              typert: { register() {} },
+              systemPrompt: { context() {}, getContextOrder: () => 0 },
+            });
+          },
+        };
+        fn(scope);
+      }
+    },
+  };
+  apply(ctx, { baseUrl: 'https://play.invalid/api', credentialsPath: join(root, 'credentials.absent') });
+  t.after(async () => {
+    for (const dispose of disposers) await dispose?.();
+  });
+
+  const verifiedCtx = { get: () => ({ browserPeer: browser }), invocation: { peer: browser } };
+  const status = () => providedQueries.authoring.call({ ctx: verifiedCtx }, { action: 'uploadStatus', workspaceId: 'workspace' });
+
+  // 1. Transient HTTP 503 or network error -> account_verification_failed (never silent empty or account_required).
+  authQueue.push(() => new Response('upstream unavailable', { status: 503 }));
+  assert.deepEqual(await status(), { operations: [], error: 'account_verification_failed' });
+  authQueue.push(() => Promise.reject(new TypeError('fetch failed')));
+  assert.deepEqual(await status(), { operations: [], error: 'account_verification_failed' });
+
+  // 2. Definite HTTP 401 -> account_required.
+  authQueue.push(() => new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401 }));
+  assert.deepEqual(await status(), { operations: [], error: 'account_required' });
+
+  // 3. Concurrent token swap mid-/auth/me retries once with the new token and resolves Account B.
+  token = 'tok-a';
+  tokenChanges.push('tok-b');
+  authQueue.push(
+    () => Response.json({ id: 17, name: 'Author A' }),
+    () => Response.json({ id: 22, name: 'Author B' }),
+  );
+  const swapped = await status();
+  assert.deepEqual(swapped.account, { accountId: '22' });
+  assert.equal(swapped.error, undefined);
+
+  // 4. Continuous token churn across both attempts -> account_verification_failed (not unauthenticated).
+  token = 'tok-1';
+  tokenChanges.push('tok-2', 'tok-3');
+  authQueue.push(
+    () => Response.json({ id: 17, name: 'Author A' }),
+    () => Response.json({ id: 22, name: 'Author B' }),
+  );
+  assert.deepEqual(await status(), { operations: [], error: 'account_verification_failed' });
+
+  // 5. Token cleared mid-/auth/me -> account_required.
+  token = 'tok-a';
+  tokenChanges.push('');
+  authQueue.push(() => Response.json({ id: 17, name: 'Author A' }));
+  assert.deepEqual(await status(), { operations: [], error: 'account_required' });
+
+  // 6. No token at all -> account_required without calling fetch.
+  const callsBefore = fetchCalls.length;
+  token = '';
+  assert.deepEqual(await status(), { operations: [], error: 'account_required' });
+  assert.equal(fetchCalls.length, callsBefore);
+});

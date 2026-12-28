@@ -834,6 +834,9 @@ async function authoringReviewFixture(t, { authoring, pickAuthorDirectory, openS
   return { f, render, click, report, native, setAuthUser(user) {
     const auth = f.find(top(), (node) => node.type?.name === 'AuthStatusPanel' && node.props.onStatusChange);
     auth.props.onStatusChange('authenticated', user);
+  }, setAuthStatus(status, user, baseUrl) {
+    const auth = f.find(top(), (node) => node.type?.name === 'AuthStatusPanel' && node.props.onStatusChange);
+    auth.props.onStatusChange(status, user, baseUrl);
   }, async revisit() {
     const previous = view();
     tab('首页');
@@ -1227,6 +1230,131 @@ test('[review-fix-5&6] UploadPanel binds retryOperationId, shows retry_target_ch
   await buttonLabeled(f, view(), '刷新').props.onClick();
   assert.match(text(view()), /当前上传端点与原记录不一致/);
   assert.doesNotMatch(text(view()), /暂时无法核对上传/);
+});
+
+test('[A20/B18] UploadPanel preserves history on transient refresh/auth recheck/repackage and isolates on account switch or sign-out', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const sha256 = 'e'.repeat(64);
+  const taskDir = '/workspace/task';
+  let snapshotAt = '2026-11-29T01:00:00Z';
+  const makeReady = () => ({
+    status: 'ready', source: taskDir, snapshotAt, uploadAvailable: true,
+    preflight: { summary: { errors: 0, warnings: 0 }, metadata: {}, findings: [] },
+    archive: { sizeBytes: 500, sha256, counts: { agent: 1, runtime: 1, hidden: 1 } },
+  });
+  const opA = {
+    id: 'a'.repeat(64), attempt: 1, status: 'received', accountName: 'Author A',
+    site: 'https://site.invalid/api', endpoint: 'https://worker.invalid/api/task-packages',
+    visibility: 'private', sha256, sizeBytes: 500, idempotencyKey: 'task-package:author-a-key',
+    maxSends: 3, timeout: 20 * 60 * 1000, startedAt: '2026-11-29T01:00:00Z',
+    receipt: { challengeId: '101' },
+  };
+  const opB = {
+    id: 'b'.repeat(64), attempt: 1, status: 'received', accountName: 'Author B',
+    site: 'https://site.invalid/api', endpoint: 'https://worker.invalid/api/task-packages',
+    visibility: 'private', sha256, sizeBytes: 500, idempotencyKey: 'task-package:author-b-key',
+    maxSends: 3, timeout: 20 * 60 * 1000, startedAt: '2026-11-29T02:00:00Z',
+    receipt: { challengeId: '202' },
+  };
+  let statusResponse = { operations: [opA], account: { accountId: '17' } };
+  const { f, click, render, setAuthStatus } = await authoringReviewFixture(t, {
+    pickAuthorDirectory: async () => taskDir,
+    authoring: async (input) => {
+      if (input.action === 'prepare') return makeReady();
+      if (input.action === 'uploadStatus') return statusResponse;
+      if (input.action === 'plan') {
+        return {
+          status: 'confirm_upload', confirmationId: 'conf-1', canUpload: true,
+          site: 'https://site.invalid/api', maxSends: 3, accountName: 'Author A',
+          endpoint: 'https://worker.invalid/api/task-packages', visibility: 'private',
+          sha256, sizeBytes: 500, idempotencyKey: 'task-package:new-key', timeout: 20 * 60 * 1000,
+        };
+      }
+      return { status: 'cancelled' };
+    },
+  });
+  setAuthStatus('authenticated', { id: 17, name: 'Author A' }, 'https://site.invalid/api');
+  await click('开始预检');
+  const uploadEl = () => f.find(render(), (node) => node.type?.name === 'UploadPanel');
+  const initialKey = uploadEl().props.key;
+  t.after(() => f.unmount(uploadEl().type));
+  await f.mount(uploadEl());
+  const renderUpload = () => f.render(uploadEl().type, uploadEl().props);
+  const receiptIds = () => findAll(renderUpload(), (node) => node.type?.name === 'Receipt').map((node) => node.props.operation.receipt?.challengeId);
+
+  // Initial load shows Author A's upload history.
+  assert.deepEqual(receiptIds(), ['101']);
+
+  // 1. Transient identity verification error preserves visible history and surfaces the error.
+  statusResponse = { operations: [], error: 'account_verification_failed' };
+  await buttonLabeled(f, renderUpload(), '刷新').props.onClick();
+  assert.deepEqual(receiptIds(), ['101']);
+  assert.match(text(renderUpload()), /暂时无法核实 Playground 账号/);
+
+  // 2. Transient storage error also preserves visible history and surfaces upload_record_failed.
+  statusResponse = { operations: [], error: 'upload_record_failed' };
+  await buttonLabeled(f, renderUpload(), '刷新').props.onClick();
+  assert.deepEqual(receiptIds(), ['101']);
+  assert.match(text(renderUpload()), /无法读写 Host 的上传记录/);
+
+  // 3. Recovery clears refreshError and keeps Author A's history.
+  statusResponse = { operations: [opA], account: { accountId: '17' } };
+  await buttonLabeled(f, renderUpload(), '刷新').props.onClick();
+  assert.deepEqual(receiptIds(), ['101']);
+  assert.doesNotMatch(text(renderUpload()), /无法读写 Host 的上传记录|暂时无法核实 Playground 账号/);
+
+  // 4. Routine auth re-check (checking -> authenticated same account) keeps UploadPanel key & visible history.
+  setAuthStatus('checking');
+  assert.equal(uploadEl().props.key, initialKey);
+  assert.equal(uploadEl().props.accountVerified, false);
+  assert.deepEqual(receiptIds(), ['101']);
+  assert.equal(buttonLabeled(f, renderUpload(), '刷新').props.disabled, true);
+  setAuthStatus('authenticated', { id: 17, name: 'Author A' }, 'https://site.invalid/api');
+  assert.equal(uploadEl().props.key, initialKey);
+  assert.deepEqual(receiptIds(), ['101']);
+
+  // 5. Re-packaging the same draft clears stale confirmation without remounting or losing upload history.
+  await buttonLabeled(f, renderUpload(), '核对上传信息').props.onClick();
+  assert.ok(buttonLabeled(f, renderUpload(), '确认上传'));
+  snapshotAt = '2026-11-29T02:00:00Z';
+  const preflight = f.find(render(), (node) => node.type?.name === 'Preflight');
+  await buttonLabeled(f, f.render(preflight.type, preflight.props), '重新预检').props.onClick();
+  assert.equal(uploadEl().props.key, initialKey);
+  assert.equal(buttonLabeled(f, renderUpload(), '确认上传'), undefined);
+  assert.deepEqual(receiptIds(), ['101']);
+
+  // 6. Host account divergence clears visible history immediately instead of mixing another account's operations.
+  statusResponse = { operations: [opB], account: { accountId: '18' } };
+  await buttonLabeled(f, renderUpload(), '刷新').props.onClick();
+  assert.deepEqual(receiptIds(), []);
+  assert.match(text(renderUpload()), /核实 Playground 账号/);
+
+  // 7. Authoritative account_required clears visible history (no post-sign-out leakage).
+  statusResponse = { operations: [opA], account: { accountId: '17' } };
+  await buttonLabeled(f, renderUpload(), '刷新').props.onClick();
+  assert.deepEqual(receiptIds(), ['101']);
+  statusResponse = { operations: [], error: 'account_required' };
+  await buttonLabeled(f, renderUpload(), '刷新').props.onClick();
+  assert.deepEqual(receiptIds(), []);
+
+  // 8. Genuine account switch changes UploadPanel key AND resets state even if updated in place.
+  statusResponse = { operations: [opA], account: { accountId: '17' } };
+  await buttonLabeled(f, renderUpload(), '刷新').props.onClick();
+  assert.deepEqual(receiptIds(), ['101']);
+  setAuthStatus('authenticated', { id: 18, name: 'Author B' }, 'https://site.invalid/api');
+  const switchedKey = uploadEl().props.key;
+  assert.notEqual(switchedKey, initialKey);
+  // Rendering the updated props directly without unmounting must STILL immediately drop Author A's history.
+  assert.deepEqual(receiptIds(), []);
+  statusResponse = { operations: [opB], account: { accountId: '18' } };
+  await buttonLabeled(f, renderUpload(), '刷新').props.onClick();
+  assert.deepEqual(receiptIds(), ['202']);
+
+  // 9. Explicit sign-out changes UploadPanel key AND clears Author B's history immediately.
+  setAuthStatus('unauthenticated', undefined, 'https://site.invalid/api');
+  assert.notEqual(uploadEl().props.key, switchedKey);
+  assert.deepEqual(receiptIds(), []);
+  assert.equal(f.find(renderUpload(), (node) => node.type === 'section' && node.props['aria-label'] === '上传记录'), undefined);
 });
 
 test('PlaygroundCommandCard respects active language for challenge titles and keeps historical fallbacks', async (t) => {

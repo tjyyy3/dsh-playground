@@ -18,6 +18,8 @@ function errorText(code) {
     account_required: msg('请在连接设置中核实 Playground 账号。', 'Verify your Playground account in Connection settings.'),
     account_identity_missing: msg('当前账号缺少用户编号或邮箱，无法核实上传身份。请在连接设置中切换到有用户编号或邮箱的账号。',
       'This account needs a user ID or email to verify uploads. In Connection settings, switch to an account with a user ID or email.'),
+    account_verification_failed: msg('暂时无法核实 Playground 账号，请稍后刷新状态。',
+      'Could not verify your Playground account right now. Refresh status in a moment.'),
     cli_not_found: msg('找不到 Playground CLI，请安装或检查工作台中的 CLI 路径。',
       'Playground CLI was not found. Install it or check the workbench CLI path.'),
     cli_launch_failed: msg('无法启动 Playground CLI，请检查工作台中的 CLI 路径和权限。',
@@ -155,18 +157,97 @@ function mergeOperations(before, updates, replace = false) {
   return operations.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 }
 
-export function UploadPanel({ authoring, workspaceId, draft, ready, archiveSha256, uploadAvailable, accountVerified, accountIdentityMissing, warnings, expirePreview }) {
+const IDENTITY_CLEARING_ERRORS = new Set(['account_required', 'account_identity_missing']);
+
+function uploadAccountKey(account) {
+  if (!account || typeof account !== 'object') return '';
+  if (typeof account.accountId === 'string' && account.accountId) return `id:${account.accountId}`;
+  if (typeof account.accountEmail === 'string' && account.accountEmail) return `email:${account.accountEmail}`;
+  return '';
+}
+
+export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, archiveSha256, uploadAvailable, accountVerified, uploadAccount, accountIdentityMissing, warnings, expirePreview }) {
   usePluginLanguage();
-  const scope = useRequestScope([authoring, workspaceId, draft?.id, draft?.directory]);
+  const accountKey = uploadAccountKey(uploadAccount);
+  const scope = useRequestScope([authoring, workspaceId, draft?.id, draft?.directory, accountKey]);
   const bound = () => ({ workspaceId, draftId: draft?.id, taskDir: draft?.directory || '' });
   const [confirmation, setConfirmation] = React.useState(null);
   const [operations, setOperations] = React.useState([]);
   const [error, setError] = React.useState('');
   const [refreshError, setRefreshError] = React.useState('');
   const [busy, setBusy] = React.useState('');
+  const busyRef = React.useRef(busy);
+  busyRef.current = busy;
   const held = React.useRef(null);
   const operationUpdates = React.useRef(0);
   const canRefresh = Boolean(workspaceId && authoring && accountVerified);
+
+  function releaseHeldConfirmation() {
+    const entry = held.current;
+    held.current = null;
+    if (entry) void Promise.resolve().then(() => entry.authoring(entry.request)).catch(() => {});
+  }
+
+  function clear() {
+    releaseHeldConfirmation();
+    setConfirmation(null);
+  }
+
+  const prevScopeRef = React.useRef(scope);
+  const scopeChanged = prevScopeRef.current !== scope;
+  React.useLayoutEffect(() => {
+    if (prevScopeRef.current === scope) return;
+    prevScopeRef.current = scope;
+    releaseHeldConfirmation();
+    operationUpdates.current = 0;
+    setConfirmation(null);
+    setOperations([]);
+    setError('');
+    setRefreshError('');
+    setBusy('');
+  }, [scope]);
+
+  const prevVerifiedRef = React.useRef(accountVerified);
+  const signedOutWithoutKey = Boolean(prevVerifiedRef.current && !accountVerified && !accountKey);
+  const unverifiedReset = Boolean(prevVerifiedRef.current && !accountVerified && accountKey && busyRef.current !== 'upload');
+  React.useLayoutEffect(() => {
+    const wasVerified = prevVerifiedRef.current;
+    prevVerifiedRef.current = accountVerified;
+    if (wasVerified && !accountVerified) {
+      if (!accountKey) {
+        scope.abort('status');
+        releaseHeldConfirmation();
+        operationUpdates.current = 0;
+        setConfirmation(null);
+        setOperations([]);
+        setError('');
+        setRefreshError('');
+        setBusy('');
+      } else if (busyRef.current !== 'upload') {
+        releaseHeldConfirmation();
+        setConfirmation(null);
+      }
+    }
+  }, [accountVerified, accountKey, scope]);
+
+  const previewKey = JSON.stringify([Boolean(ready), snapshotAt ?? '', archiveSha256 ?? '', Boolean(uploadAvailable)]);
+  const prevPreviewRef = React.useRef(previewKey);
+  const previewChanged = prevPreviewRef.current !== previewKey;
+  React.useLayoutEffect(() => {
+    if (prevPreviewRef.current === previewKey) return;
+    prevPreviewRef.current = previewKey;
+    releaseHeldConfirmation();
+    setConfirmation(null);
+    setError('');
+  }, [previewKey]);
+
+  const resetAll = scopeChanged || signedOutWithoutKey;
+  const visibleOperations = resetAll ? [] : operations;
+  const visibleConfirmation = resetAll || unverifiedReset || previewChanged ? null : confirmation;
+  const visibleError = resetAll || previewChanged ? '' : error;
+  const visibleRefreshError = resetAll ? '' : refreshError;
+  const visibleBusy = resetAll ? '' : busy;
+
   const refresh = async () => {
     if (!canRefresh) return;
     const operation = scope.begin('status');
@@ -174,21 +255,40 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, archiveSha25
     const revision = operationUpdates.current;
     try {
       const value = await authoring({ action: 'uploadStatus', workspaceId, ...(draft?.id ? { draftId: draft.id } : {}) }, operation.signal);
-      if (operation.isCurrent()) {
-        // A status read started before a confirmation response may omit its operation.
-        const replace = revision === operationUpdates.current;
-        setOperations((before) => mergeOperations(before, value.operations || [], replace));
-        setRefreshError(value.error || '');
+      if (!operation.isCurrent()) return;
+      if (!value || typeof value !== 'object') {
+        setRefreshError('upload_status_failed');
+        return;
       }
+      if (value.error) {
+        if (IDENTITY_CLEARING_ERRORS.has(value.error)) {
+          operationUpdates.current++;
+          setOperations([]);
+          if (busyRef.current !== 'upload') clear();
+        }
+        setRefreshError(value.error);
+        return;
+      }
+      if (!Array.isArray(value.operations)) {
+        setRefreshError('upload_status_failed');
+        return;
+      }
+      const responseAccount = uploadAccountKey(value.account);
+      if (accountKey && responseAccount && responseAccount !== accountKey) {
+        operationUpdates.current++;
+        setOperations([]);
+        if (busyRef.current !== 'upload') clear();
+        setRefreshError('account_required');
+        return;
+      }
+      // A status read started before a confirmation response may omit its operation.
+      const replace = revision === operationUpdates.current;
+      setOperations((before) => mergeOperations(before, value.operations, replace));
+      setRefreshError('');
     } catch {
       if (operation.isCurrent()) setRefreshError('upload_status_failed');
     } finally { operation.finish(); }
   };
-  function releaseHeldConfirmation() {
-    const request = held.current;
-    held.current = null;
-    if (request) void Promise.resolve().then(() => authoring(request)).catch(() => {});
-  }
   React.useEffect(() => releaseHeldConfirmation, []);
   React.useEffect(() => {
     if (!canRefresh) return;
@@ -196,13 +296,11 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, archiveSha25
     const timer = setInterval(() => {
       if (!scope.pending('status')) void refresh();
     }, 10000);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      scope.abort('status');
+    };
   }, [scope, canRefresh]);
-
-  function clear() {
-    releaseHeldConfirmation();
-    setConfirmation(null);
-  }
 
   function record(value) {
     operationUpdates.current++;
@@ -225,7 +323,7 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, archiveSha25
       }, operation.signal);
       if (!operation.isCurrent()) return;
       if (value.status === 'confirm_upload') {
-        held.current = { action: 'cancelUpload', ...target, confirmationId: value.confirmationId };
+        held.current = { authoring, request: { action: 'cancelUpload', ...target, confirmationId: value.confirmationId } };
         setConfirmation(value);
       } else if (value.id) record(value);
       else if (value.error === 'prepare_again') expirePreview();
@@ -239,14 +337,14 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, archiveSha25
   }
 
   async function submit() {
-    const request = held.current;
-    if (!request || !confirmation?.canUpload || scope.pending('upload')) return;
+    const entry = held.current;
+    if (!entry || !confirmation?.canUpload || scope.pending('upload')) return;
     const operation = scope.begin('upload');
     if (!operation) return;
     setBusy('upload');
     setError('');
     try {
-      const value = await authoring({ ...request, action: 'confirm' }, operation.signal);
+      const value = await entry.authoring({ ...entry.request, action: 'confirm' }, operation.signal);
       if (!operation.isCurrent()) return;
       if (value.id) record(value);
       else if (value.status === 'cancelled') { /* Stopped before dispatch. */ }
@@ -267,19 +365,20 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, archiveSha25
   }
 
   async function stop() {
-    const request = held.current;
-    if (!request || busy !== 'upload') return;
+    const entry = held.current;
+    if (!entry || busy !== 'upload') return;
     const operation = scope.begin('stop');
     if (!operation) return;
     try {
-      const value = await authoring({ ...request, action: 'stopUpload' }, operation.signal);
-      if (operation.isCurrent() && held.current === request && value.error) setError(value.error);
+      const value = await entry.authoring({ ...entry.request, action: 'stopUpload' }, operation.signal);
+      if (operation.isCurrent() && held.current === entry && value.error) setError(value.error);
     } catch {
-      if (operation.isCurrent() && held.current === request) setError('upload_status_failed');
+      if (operation.isCurrent() && held.current === entry) setError('upload_status_failed');
     } finally { operation.finish(); }
   }
 
   const showConfirmation = accountVerified && ready && uploadAvailable;
+  const showHistory = canRefresh || Boolean(workspaceId && authoring && accountKey && visibleOperations.length);
   const notes = [
     ready && !uploadAvailable && errorText('local_preparation_only'),
     !ready && msg('请先生成有效的打包预览。', 'Prepare a valid package preview first.'),
@@ -288,9 +387,9 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, archiveSha25
   return h('div', { className: 'pg-author-upload' },
     showConfirmation ? h('section', { className: 'pg-author-upload-card', 'aria-label': title() },
       h('h2', null, title()),
-      confirmation ? h(React.Fragment, null,
-        packageFacts(confirmation),
-        confirmation.retryOf ? h('p', null, msg(
+      visibleConfirmation ? h(React.Fragment, null,
+        packageFacts(visibleConfirmation),
+        visibleConfirmation.retryOf ? h('p', null, msg(
           '本次将沿用已记录的幂等键重试上传，平台会按原幂等键自动去重。',
           'This retry reuses the recorded idempotency key so Playground deduplicates safely.',
         )) : null,
@@ -298,26 +397,27 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, archiveSha25
           'The ZIP includes hidden grading files. On a network error or retryable response, the same CLI call resends the original ZIP with the same key.')),
         warnings ? h('p', null, msg(`此题包有 ${warnings} 条预检警告，请核对。`,
           `Review the ${warnings} preflight warnings for this package.`)) : null,
-        !confirmation.canUpload ? h('p', { className: 'pg-author-upload-alert', role: 'alert' },
+        !visibleConfirmation.canUpload ? h('p', { className: 'pg-author-upload-alert', role: 'alert' },
           msg('完整题包含隐藏评测材料，不能明文传输。请平台提供 HTTPS 上传端点。',
             'Complete packages contain hidden grading files. The platform must provide an HTTPS upload endpoint.')) : null,
         h('div', { className: 'pg-author-actions' },
-          busy === 'upload' ? action(msg('请求停止上传', 'Request upload stop'), stop)
-            : action(msg('取消', 'Cancel'), clear, { disabled: Boolean(busy) }),
-          action(msg('确认上传', 'Confirm upload'), submit, { primary: true, disabled: !confirmation.canUpload || Boolean(busy) })))
-        : action(msg('核对上传信息', 'Review upload'), () => open(), { primary: true, disabled: Boolean(busy) })) : null,
-    notes.length && !confirmation ? h('p', null, notes.join(' ')) : null,
-    busy ? h('p', { role: 'status' }, busy === 'upload' ? statusLabel('uploading') : msg('正在核对上传信息…', 'Checking upload details…')) : null,
-    error ? h('p', { className: 'pg-author-upload-alert', role: 'alert' }, errorText(error)) : null,
-    canRefresh ? h('section', { className: 'pg-author-upload-history', 'aria-label': msg('上传记录', 'Upload history') },
-      h('header', null, h('h2', null, msg('上传记录', 'Upload history')), action(msg('刷新', 'Refresh'), refresh)),
-      refreshError ? h('p', { className: 'pg-author-upload-alert', role: 'alert' }, errorText(refreshError)) : null,
-      operations.map((item) => h(Receipt, {
+          visibleBusy === 'upload' ? action(msg('请求停止上传', 'Request upload stop'), stop)
+            : action(msg('取消', 'Cancel'), clear, { disabled: Boolean(visibleBusy) }),
+          action(msg('确认上传', 'Confirm upload'), submit, { primary: true, disabled: !visibleConfirmation.canUpload || Boolean(visibleBusy) })))
+        : action(msg('核对上传信息', 'Review upload'), () => open(), { primary: true, disabled: Boolean(visibleBusy) })) : null,
+    notes.length && !visibleConfirmation ? h('p', null, notes.join(' ')) : null,
+    visibleBusy ? h('p', { role: 'status' }, visibleBusy === 'upload' ? statusLabel('uploading') : msg('正在核对上传信息…', 'Checking upload details…')) : null,
+    visibleError ? h('p', { className: 'pg-author-upload-alert', role: 'alert' }, errorText(visibleError)) : null,
+    showHistory ? h('section', { className: 'pg-author-upload-history', 'aria-label': msg('上传记录', 'Upload history') },
+      h('header', null, h('h2', null, msg('上传记录', 'Upload history')),
+        action(msg('刷新', 'Refresh'), refresh, { disabled: !canRefresh })),
+      visibleRefreshError ? h('p', { className: 'pg-author-upload-alert', role: 'alert' }, errorText(visibleRefreshError)) : null,
+      visibleOperations.map((item) => h(Receipt, {
         key: JSON.stringify([item.id, item.attempt]),
         operation: item,
         workspaceId,
         authoring,
-        busy,
+        busy: visibleBusy,
         canRetry: showConfirmation && Boolean(archiveSha256) && item.sha256 === archiveSha256
           && (item.status === 'unknown' || item.status === 'rejected'),
         onRetry: () => open(item.id),

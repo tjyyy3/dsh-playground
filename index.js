@@ -99,12 +99,19 @@ export function apply(ctx, config) {
       readClient: client,
       site: client.baseUrl,
       async identifyUploadAccount(signal) {
-        const token = await resolveToken();
-        if (!token) return;
-        const auth = await client.getCurrentUser({ token, signal });
-        if (auth.authenticated && token === await resolveToken()) {
-          return { ...auth.user, token };
+        for (let attempt = 0; attempt < 2; attempt++) {
+          signal?.throwIfAborted();
+          const token = await resolveToken();
+          if (!token) return;
+          const auth = await client.getCurrentUser({ token, signal });
+          signal?.throwIfAborted();
+          const latestToken = await resolveToken();
+          if (!latestToken) return;
+          if (latestToken === token) {
+            return auth.authenticated ? { ...auth.user, token } : undefined;
+          }
         }
+        return { error: 'account_verification_failed' };
       },
     });
     scope.on?.('credentials/reference-updated', (ref) => {

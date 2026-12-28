@@ -527,9 +527,11 @@ export function AuthoringPanel(props) {
               : msg('运行预检后显示题目信息。', 'Run preflight to see task details.'))),
         h(Preview, { result, prepare, enabled: canPrepare }),
         h(UploadPanel, {
-          key: JSON.stringify([draft?.id, draft?.directory, result?.snapshotAt, accountVerified, uploadAccount]),
-          authoring, workspaceId, draft, ready: Boolean(result?.archive), archiveSha256: result?.archive?.sha256,
-          uploadAvailable: result?.uploadAvailable === true, accountVerified, accountIdentityMissing, warnings: report?.summary.warnings,
+          key: JSON.stringify([draft?.id, draft?.directory, uploadAccount ?? null]),
+          authoring, workspaceId, draft, ready: Boolean(result?.archive), snapshotAt: result?.snapshotAt,
+          archiveSha256: result?.archive?.sha256,
+          uploadAvailable: result?.uploadAvailable === true, accountVerified, uploadAccount, accountIdentityMissing,
+          warnings: report?.summary.warnings,
           expirePreview: () => {
             if (draft) draft.hasPreview = false;
             setResult(null);
