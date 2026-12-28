@@ -1971,6 +1971,99 @@ test('[B14] thrown diagnostics RPC error preserves standalone verified CLI resul
   assert.doesNotMatch(text(afterRealCliFail.diagTree), /环境体检通信失败/);
 });
 
+test('[B14] switching accounts or workspaces resets failed diagnostics snapshot and preserved CLI pass without leaking across contexts', async (t) => {
+  const f = await clientFixture(t);
+  const Main = f.registrations.get('main').Component;
+  const selection = { view: 'settings', workspaceId: 'ws-1' };
+  let shouldFail = false;
+  const props = {
+    ...f.registrations.get('main').definition.inject(),
+    controllerSelection: selection,
+    useControllerTarget: (fn) => fn(null),
+    useWorkspaces: (fn) => fn({
+      phase: 'ready',
+      items: [
+        { workspaceId: 'ws-1', title: 'Lab 1' },
+        { workspaceId: 'ws-2', title: 'Lab 2' },
+      ],
+    }),
+    useSessions: (fn) => fn({ ids: [], byId: {} }),
+    inspectController: async () => ({ kind: 'absent', codex: 'registered' }),
+    query: async (input) => {
+      if (input.action === 'diagnostics') {
+        if (shouldFail) throw new Error('transport error');
+        return {
+          ok: true,
+          hostVersion: '0.2.2-rc.5',
+          hostCompatible: true,
+          hostMinimum: '>=0.2.1-rc.5',
+          cliVersion: '0.1.60',
+          cliStatus: 'runnable',
+          cliObservedAt: 100,
+          credentialDrift: { status: 'aligned' },
+          auth: { authenticated: true },
+        };
+      }
+      return { ok: true, sections: {} };
+    },
+    renderSlot: () => null,
+  };
+
+  const renderMain = () => f.render(Main, props);
+  const renderSettingsDiag = () => {
+    const mainTree = renderMain();
+    const settingsEl = f.find(mainTree, (n) => n.type?.name === 'SettingsPage');
+    const settingsTree = f.render(settingsEl.type, settingsEl.props);
+    const diagEl = f.find(settingsTree, (n) => n.type?.name === 'DiagnosticsPanel');
+    return f.expand(f.render(diagEl.type, diagEl.props), ['EnvironmentHealthList']);
+  };
+  const authPanel = () => f.find(renderMain(), (n) => n.type?.name === 'AuthStatusPanel');
+
+  // Establish initial account A in ws-1, verify CLI 0.1.60, then hit transient diagnostics transport failure.
+  authPanel().props.onStatusChange('authenticated', { id: 'acc-a', name: 'Alice' }, 'https://play.bohrium.com', undefined, '', { status: 'aligned' });
+  await f.find(renderSettingsDiag(), (n) => n.type === 'button' && text(n) === '检测环境').props.onClick();
+  shouldFail = true;
+  await f.find(renderSettingsDiag(), (n) => n.type === 'button' && text(n) === '重新体检').props.onClick();
+
+  // Within the same account and workspace, verified CLI 0.1.60 is preserved alongside the transport notice.
+  const sameContextFail = renderSettingsDiag();
+  assert.equal(selection.cliResult?.version, '0.1.60');
+  assert.equal(selection.diagnosticsResult?.checkFailed, true);
+  assert.match(text(sameContextFail), /可运行 · 0\.1\.60/);
+  assert.match(text(sameContextFail), /环境体检通信失败/);
+
+  // 1. Account switch (acc-a -> acc-b) must reset both checkFailed and preserved CLI pass in Settings and Home.
+  authPanel().props.onStatusChange('checking');
+  authPanel().props.onStatusChange('authenticated', { id: 'acc-b', name: 'Bob' }, 'https://play.bohrium.com', undefined, '', { status: 'aligned' });
+  assert.equal(selection.diagnosticsResult, null);
+  assert.equal(selection.cliResult, undefined);
+  const afterAccountSwitch = renderSettingsDiag();
+  assert.doesNotMatch(text(afterAccountSwitch), /环境体检通信失败/);
+  assert.doesNotMatch(text(afterAccountSwitch), /0\.1\.60/);
+  assert.equal(f.find(afterAccountSwitch, (n) => n.props?.['data-check'] === 'cli').props['data-status'], 'optional');
+  assert.ok(f.find(afterAccountSwitch, (n) => n.type === 'button' && text(n) === '检测环境'));
+
+  // 2. Re-establish verified CLI + transport failure in ws-1, then switch workspace (ws-1 -> ws-2).
+  shouldFail = false;
+  await f.find(renderSettingsDiag(), (n) => n.type === 'button' && text(n) === '检测环境').props.onClick();
+  shouldFail = true;
+  await f.find(renderSettingsDiag(), (n) => n.type === 'button' && text(n) === '重新体检').props.onClick();
+  assert.match(text(renderSettingsDiag()), /可运行 · 0\.1\.60/);
+  assert.match(text(renderSettingsDiag()), /环境体检通信失败/);
+
+  // Leave Settings to Home, switch workspace picker from ws-1 to ws-2: stale failed snapshot and 0.1.60 must clear!
+  f.find(renderMain(), (n) => n.type?.name === 'SettingsPage').props.onBack();
+  f.find(renderMain(), (n) => n.type === 'select' && n.props['aria-label'] === '工作区').props.onChange({ target: { value: 'ws-2' } });
+  assert.equal(selection.diagnosticsResult, null);
+  assert.equal(selection.cliResult, undefined);
+  const homeEl = f.find(renderMain(), (n) => n.type?.name === 'HomePanel');
+  const homeTree = f.render(homeEl.type, homeEl.props);
+  const workCard = f.find(homeTree, (n) => n.props?.className === 'pg-home-work');
+  assert.doesNotMatch(text(workCard), /环境体检通信失败/);
+  assert.doesNotMatch(text(workCard), /0\.1\.60/);
+  assert.equal(f.find(workCard, (n) => n.props?.['data-check'] === 'cli').props['data-status'], 'optional');
+});
+
 test('[G1] concurrent full diagnostics and standalone CLI checks never let an older observation overwrite a newer one', async (t) => {
   const f = await clientFixture(t);
   const Main = f.registrations.get('main').Component;

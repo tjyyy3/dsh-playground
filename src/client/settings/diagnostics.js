@@ -2,6 +2,7 @@ import * as React from 'react';
 import { cleanDetail } from '../../../lib/redaction.js';
 import { useFeedbackLink } from '../shared/feedback.js';
 import {
+  authStatusLabel,
   browserSystem,
   cliVersionLabel,
   driftStatusLabel,
@@ -72,11 +73,6 @@ function summary({ diagnostics, releaseInfo, releaseStatus, configuredBase, auth
     git_unpinned: msg('Git（未固定提交）', 'Git (unpinned)'),
     file: msg('本地文件或安装包', 'Local file or archive'), link: msg('本地链接', 'Local link'),
   };
-  const authLabels = {
-    authenticated: msg('已登录', 'Signed in'), unauthenticated: msg('未登录', 'Signed out'),
-    invalid: msg('凭据失效', 'Credentials invalid'), checking: msg('检测中', 'Checking'),
-    unavailable: msg('检测失败', 'Check failed'),
-  };
   const recent = diagnostics?.recent() ?? [];
   const cliText = cliDiag ? cliVersionLabel(cliDiag, { forSummary: true }) : undefined;
   const driftText = driftStatusLabel(credentialDrift);
@@ -95,7 +91,7 @@ function summary({ diagnostics, releaseInfo, releaseStatus, configuredBase, auth
     [msg('凭据一致性', 'Credential alignment'), driftText],
     [msg('API 地址', 'API address'), !configuredBase ? missing : webRootOf(configuredBase) === 'https://play.bohrium.com'
       ? msg('默认（play.bohrium.com）', 'Default (play.bohrium.com)') : msg('自定义', 'Custom')],
-    [msg('登录状态', 'Sign-in status'), valueFor(authLabels, authStatus) ?? missing],
+    [msg('登录状态', 'Sign-in status'), authStatusLabel(authStatus)],
     [msg('最近错误', 'Recent errors'), recent.length ? '' : msg('无', 'None')],
   ].filter(([, value]) => value !== undefined).map(([label, value]) => label + msg('：', ': ') + value).concat(
     recent.map(({ time, source, detail }) => `- ${time} · ${msg(...sourceLabels[source])} · ${msg(...detail)}`),

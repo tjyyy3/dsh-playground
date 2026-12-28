@@ -440,6 +440,36 @@ test('HomePanel renders cleanly in English with zero unintended CJK leaks', asyn
   const transportFailedCopy = assertNoUnintendedCjk(transportFailedTree, { label: 'HomePanel (transport failure)' });
   assert.ok(transportFailedCopy.includes('Diagnostics request failed to reach the DSH host.'));
   assert.ok(transportFailedCopy.includes('Environment check · 4/4 (check failed)'));
+
+  // Unknown/error auth and absent drift with runnable CLI render cleanly in English with zero CJK leaks.
+  for (const [label, extraProps, expectedPhrase] of [
+    ['HomePanel (unknown auth)', { authStatus: 'unknown' }, 'Playground sign-in status is unverified.'],
+    ['HomePanel (error auth)', { authStatus: 'error' }, 'Check failed'],
+    ['HomePanel (absent drift with runnable CLI)', {
+      authStatus: 'authenticated',
+      cliResult: { status: 'runnable', version: '0.1.48' },
+      diagnosticsResult: {
+        hostVersion: '0.2.1-rc.5',
+        hostCompatible: true,
+        hostMinimum: '>=0.2.1-rc.5',
+        cliVersion: '0.1.48',
+        cliStatus: 'runnable',
+        hasDrift: true,
+        credentialDrift: null,
+        auth: { authenticated: true },
+      },
+    }, 'local CLI credential alignment has not been verified'],
+  ]) {
+    const tree = expandComponents(f, f.render(homeEl.type, {
+      ...homeEl.props,
+      sections,
+      workspace: { workspaceId: 'ws', title: 'Lab Workspace' },
+      inspection: { kind: 'absent', codex: 'registered' },
+      ...extraProps,
+    }, label));
+    const copy = assertNoUnintendedCjk(tree, { label });
+    assert.ok(copy.includes(expectedPhrase), `missing phrase "${expectedPhrase}" in ${label}`);
+  }
 });
 
 test('CatalogPanel and ChallengeDetailDrawer render cleanly in English with zero unintended CJK leaks', async (t) => {

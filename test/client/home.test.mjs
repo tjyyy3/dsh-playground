@@ -1242,6 +1242,19 @@ test('[B13][B14][R04] Home health check handles cli_check_unavailable, preserves
   assert.ok(buttonLabeled(page.f, accountStep, '前往账号设置'));
   assert.doesNotMatch(text(uninitUnverified), /环境就绪 · 4\/4/);
 
+  // Absent drift when CLI is runnable also never produces 4/4 ready.
+  const absentDriftWorkHealth = renderWorkHealth({
+    ...unverifiedDriftProps,
+    credentialDrift: null,
+    diagnosticsResult: {
+      ...unverifiedDriftProps.diagnosticsResult,
+      credentialDrift: null,
+    },
+  });
+  assert.equal(absentDriftWorkHealth.props['data-tone'], 'warn');
+  assert.match(text(absentDriftWorkHealth), /环境体检 · 3\/4（有提示）/);
+  assert.doesNotMatch(text(absentDriftWorkHealth), /环境就绪 · 4\/4/);
+
   // B14: transport failure preserves previously verified CLI 0.1.62 in MyWorkHealth and never reports 4/4 ready.
   const transportFailedProps = {
     ...unverifiedDriftProps,

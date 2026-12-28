@@ -337,9 +337,22 @@ function ControllerPanel(props) {
   const [cliUpdate, setCliUpdate] = React.useState(() => selection.cliUpdate);
   const [cliResult, setCliResult] = React.useState(() => selection.cliResult);
   const [diagnosticsResult, setDiagnosticsResult] = React.useState(() => selection.diagnosticsResult ?? null);
+  const [diagnosticsContextVersion, setDiagnosticsContextVersion] = React.useState(0);
   const cliScope = useRequestScope([props.query]);
+  const cliScopeRef = React.useRef(cliScope);
+  cliScopeRef.current = cliScope;
   const latestCliSeqRef = React.useRef(0);
   const latestAuthSeqRef = React.useRef(0);
+  const settledAuthIdentityRef = React.useRef(selection.authIdentity ?? null);
+  const resetDiagnosticsContext = () => {
+    cliScopeRef.current.abort('version');
+    latestCliSeqRef.current = nextDiagnosticsSequence();
+    selection.diagnosticsResult = null;
+    setDiagnosticsResult(null);
+    selection.cliResult = undefined;
+    setCliResult(undefined);
+    setDiagnosticsContextVersion((version) => version + 1);
+  };
   const cliFieldsFromResult = (result) => ({
     cliStatus: result.status,
     cliVersion: result.status === 'runnable' ? result.version : result.status === 'not_found' ? 'not_found' : 'unknown',
@@ -436,6 +449,7 @@ function ControllerPanel(props) {
   };
   const envDiagnostics = useEnvironmentDiagnostics({
     query: props.query,
+    contextKey: diagnosticsContextVersion,
     checkCli,
     externalResult: diagnosticsResult,
     onResult: updateDiagnosticsResult,
@@ -455,9 +469,23 @@ function ControllerPanel(props) {
       }
       return;
     }
+    const nextIdentity = {
+      status,
+      accountKey: status === 'authenticated' ? String(user?.id ?? user?.email ?? '') : '',
+      baseKey: baseUrl ? webRootOf(baseUrl) : '',
+    };
+    const previousIdentity = settledAuthIdentityRef.current;
+    settledAuthIdentityRef.current = nextIdentity;
+    selection.authIdentity = nextIdentity;
+    const authContextChanged = Boolean(previousIdentity && (
+      previousIdentity.accountKey !== nextIdentity.accountKey
+      || previousIdentity.baseKey !== nextIdentity.baseKey
+    ));
     setAuthReason(reason);
     setCredentialDrift(drift ?? null);
-    if (selection.diagnosticsResult) {
+    if (authContextChanged) {
+      resetDiagnosticsContext();
+    } else if (selection.diagnosticsResult) {
       const { auth: _staleAuth, ...rest } = selection.diagnosticsResult;
       const synced = {
         ...rest,
@@ -590,6 +618,7 @@ function ControllerPanel(props) {
     setStageSelection(null);
     setTaskSnapshot(null);
     setIncludeChallengeId('');
+    resetDiagnosticsContext();
     setWorkspaceId(id);
   };
   const targetWorkspaceId = controllerTarget && (controllerTarget.workspaceId ||

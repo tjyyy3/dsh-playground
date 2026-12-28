@@ -418,6 +418,7 @@ test('[B15] rendered DiagnosticsPanel and copied diagnostic report use the exact
       propAuthStatus: 'unauthenticated',
       propAuthReason: '',
       diagAuth: { authenticated: true },
+      diagDrift: { status: 'aligned' },
       expectedStatus: 'pass',
       expectedRendered: /已就绪/,
       expectedCopied: '登录状态：已登录',
@@ -440,6 +441,42 @@ test('[B15] rendered DiagnosticsPanel and copied diagnostic report use the exact
       expectedRendered: /检测中/,
       expectedCopied: '登录状态：检测中',
     },
+    {
+      name: 'unknown authStatus renders Unverified and copies Unverified without claiming Signed out or Not provided',
+      propAuthStatus: 'unknown',
+      propAuthReason: '',
+      diagAuth: null,
+      expectedStatus: 'optional',
+      expectedRendered: /未核实/,
+      expectedCopied: '登录状态：未核实',
+    },
+    {
+      name: 'error authStatus normalizes to Check failed in both rendered panel and copied report',
+      propAuthStatus: 'error',
+      propAuthReason: '',
+      diagAuth: null,
+      expectedStatus: 'warn',
+      expectedRendered: /检测失败/,
+      expectedCopied: '登录状态：检测失败',
+    },
+    {
+      name: 'diagnostics auth with error reason normalizes to Check failed in both rendered panel and copied report',
+      propAuthStatus: 'authenticated',
+      propAuthReason: '',
+      diagAuth: { authenticated: false, reason: 'error' },
+      expectedStatus: 'warn',
+      expectedRendered: /检测失败/,
+      expectedCopied: '登录状态：检测失败',
+    },
+    {
+      name: 'diagnostics auth with unrecognized reason normalizes to Unverified in both rendered panel and copied report',
+      propAuthStatus: 'authenticated',
+      propAuthReason: '',
+      diagAuth: { authenticated: false, reason: 'unknown' },
+      expectedStatus: 'optional',
+      expectedRendered: /未核实/,
+      expectedCopied: '登录状态：未核实',
+    },
   ];
 
   for (const tc of cases) {
@@ -460,7 +497,7 @@ test('[B15] rendered DiagnosticsPanel and copied diagnostic report use the exact
               cliVersion: '0.1.61',
               cliStatus: 'runnable',
               hasDrift: true,
-              credentialDrift: null,
+              credentialDrift: tc.diagDrift ?? null,
               auth: tc.diagAuth,
               revision: 1,
             },
@@ -473,6 +510,38 @@ test('[B15] rendered DiagnosticsPanel and copied diagnostic report use the exact
       assert.match(text(accountRow), tc.expectedRendered);
       await h.f.find(tree, (node) => node.type === 'button' && text(node) === '复制诊断信息').props.onClick();
       assert.ok(copied.split('\n').includes(tc.expectedCopied), `expected ${tc.expectedCopied} in:\n${copied}`);
+    });
+  }
+});
+
+test('[B13] absent credentialDrift only passes when CLI is confirmed not_found, never when CLI is runnable or unchecked', async (t) => {
+  for (const [name, cliPatch, expectedStatus, expectedText] of [
+    ['runnable CLI with omitted drift warns as unverified', { cliVersion: '0.1.61', cliStatus: 'runnable' }, 'warn', /未核实/],
+    ['unchecked CLI with omitted drift stays optional unverified', {}, 'optional', /未核实/],
+    ['not_found CLI with omitted drift passes as intentionally non-applicable', { cliVersion: 'not_found', cliStatus: 'not_found' }, 'pass', /已就绪/],
+  ]) {
+    await t.test(name, async (t) => {
+      const h = await diagnosticsFixture(t);
+      const node = h.component();
+      const tree = h.f.expand(h.f.render(node.type, {
+        ...node.props,
+        authStatus: 'authenticated',
+        workspace: { workspaceId: 'ws', title: 'Lab' },
+        inspection: { kind: 'existing', codex: 'registered' },
+        diagnosticsResult: {
+          hostVersion: '0.2.2-rc.5',
+          hostCompatible: true,
+          hostMinimum: '>=0.2.1-rc.5',
+          hasDrift: true,
+          credentialDrift: null,
+          auth: { authenticated: true },
+          revision: 1,
+          ...cliPatch,
+        },
+      }), ['EnvironmentHealthList']);
+      const accountRow = h.f.find(tree, (item) => item.props?.['data-check'] === 'account');
+      assert.equal(accountRow.props['data-status'], expectedStatus);
+      assert.match(text(accountRow), expectedText);
     });
   }
 });

@@ -285,7 +285,7 @@ function readiness({ workspace, health, checking, canCheck, runCheck, checkCli, 
       optional: true,
       done: accountItem.status === 'pass',
       status: accountItem.status,
-      title: accountItem.status === 'optional'
+      title: accountItem.actionKind === 'account_signin'
         ? msg('账号与凭据一致性（可选）', 'Account & credential alignment (optional)')
         : msg('账号与凭据一致性', 'Account & credential alignment'),
       detail: accountItem.detail,

@@ -167,14 +167,33 @@ export function resolveAuthStatus({ diagnostics, authStatus, authReason, checkin
   if (diagnostics?.auth) {
     if (diagnostics.auth.authenticated) return 'authenticated';
     if (['rejected', 'forbidden'].includes(diagnostics.auth.reason)) return 'invalid';
-    if (['network', 'unavailable'].includes(diagnostics.auth.reason)) return 'unavailable';
+    if (['network', 'unavailable', 'error'].includes(diagnostics.auth.reason)) return 'unavailable';
+    if (diagnostics.auth.reason === 'no_token') return 'unauthenticated';
+    return 'unknown';
+  }
+  if (authStatus === 'authenticated') return 'authenticated';
+  if (authStatus === 'invalid') return 'invalid';
+  if (authStatus === 'unavailable' || authStatus === 'error') return 'unavailable';
+  if (authStatus === 'unauthenticated') {
+    if (['rejected', 'forbidden'].includes(authReason)) return 'invalid';
+    if (['network', 'unavailable', 'error'].includes(authReason)) return 'unavailable';
     return 'unauthenticated';
   }
-  if (authStatus === 'unauthenticated' && ['rejected', 'forbidden'].includes(authReason)) {
-    return 'invalid';
-  }
-  return authStatus;
+  return 'unknown';
 }
+
+export function authStatusLabel(status) {
+  switch (status) {
+    case 'authenticated': return msg('已登录', 'Signed in');
+    case 'unauthenticated': return msg('未登录', 'Signed out');
+    case 'invalid': return msg('凭据失效', 'Credentials invalid');
+    case 'checking': return msg('检测中', 'Checking');
+    case 'unavailable': return msg('检测失败', 'Check failed');
+    default: return msg('未核实', 'Unverified');
+  }
+}
+
+const VERIFIED_DRIFT_STATUSES = new Set(['aligned', 'same_account', 'single_source']);
 
 /**
  * Evaluate the unified 4-item environment health check model.
@@ -442,7 +461,7 @@ export function evaluateHealthCheck({
           'Workbench is signed in, but local CLI credential alignment could not be verified. Re-check later or review Account settings.'),
         actionKind: 'account',
       };
-    } else {
+    } else if (VERIFIED_DRIFT_STATUSES.has(effectiveDrift?.status) || (!effectiveDrift && cliDiag.state === 'not_found')) {
       accountItem = {
         id: 'account',
         title: msg('Playground 账号与凭据一致性', 'Account & credential alignment'),
@@ -453,17 +472,51 @@ export function evaluateHealthCheck({
           ? msg(`已登录 · ${driftText}`, `Signed in · ${driftText}`)
           : msg('已登录，凭据正常。', 'Signed in and credentials ready.'),
       };
+    } else if (cliDiag.state === 'version') {
+      accountItem = {
+        id: 'account',
+        title: msg('Playground 账号与凭据一致性', 'Account & credential alignment'),
+        status: 'warn',
+        blocking: false,
+        statusLabel: msg('未核实', 'Unverified'),
+        value: msg('凭据一致性未核实', 'Credential alignment unverified'),
+        detail: msg('工作台已登录，但尚未核实本机 CLI 凭据是否一致，请重新体检或前往账号设置核对。',
+          'Workbench is signed in, but local CLI credential alignment has not been verified. Re-check or review Account settings.'),
+        actionKind: 'account',
+      };
+    } else {
+      accountItem = {
+        id: 'account',
+        title: msg('Playground 账号与凭据一致性', 'Account & credential alignment'),
+        status: 'optional',
+        statusLabel: msg('未核实', 'Unverified'),
+        value: msg('已登录（凭据一致性未核实）', 'Signed in (alignment unverified)'),
+        detail: msg('工作台已登录，但尚未核实与本机 CLI 凭据的一致性，请运行环境体检或前往账号设置核对。',
+          'Workbench is signed in, but alignment with local CLI credentials is unverified. Run a health check or review Account settings.'),
+        actionKind: 'account',
+      };
     }
-  } else {
+  } else if (effectiveAuthStatus === 'unauthenticated') {
     accountItem = {
       id: 'account',
       title: msg('Playground 账号与凭据一致性', 'Account & credential alignment'),
       status: 'optional',
       statusLabel: msg('可选', 'Optional'),
-      value: msg('未登录', 'Signed out'),
+      value: authStatusLabel('unauthenticated'),
       detail: msg('未登录（非阻塞）。浏览赛题与本地解题无需登录；查看个人提交或上传评测包时再登录即可。',
         'Signed out (optional). Browsing challenges and local solving work without signing in; sign in when viewing submissions or uploading packages.'),
       actionKind: 'account_signin',
+    };
+  } else {
+    accountItem = {
+      id: 'account',
+      title: msg('Playground 账号与凭据一致性', 'Account & credential alignment'),
+      status: 'optional',
+      statusLabel: msg('未核实', 'Unverified'),
+      value: authStatusLabel('unknown'),
+      detail: msg('尚未核实 Playground 登录状态，请重新体检或前往账号设置确认。',
+        'Playground sign-in status is unverified. Re-check or open Account settings to verify.'),
+      actionKind: 'account',
     };
   }
 
@@ -524,6 +577,7 @@ function preserveDiagnosticsSnapshot(previous, overrides) {
 
 export function useEnvironmentDiagnostics({
   query,
+  contextKey,
   checkCli,
   externalResult,
   externalChecking = false,
@@ -533,13 +587,14 @@ export function useEnvironmentDiagnostics({
   autoRun = false,
   autoRunGuard,
 } = {}) {
-  const scope = useRequestScope([query]);
-  const [localCheck, setLocalCheck] = React.useState(null);
+  const scope = useRequestScope([query, contextKey]);
+  const [localCheckState, setLocalCheckState] = React.useState(null);
   const [checkingScope, setCheckingScope] = React.useState(null);
   const autoTriggeredRef = React.useRef(null);
   const delegated = typeof externalRunCheck === 'function' && query === externalQuery;
   const checking = delegated ? Boolean(externalChecking) : checkingScope === scope;
 
+  const localCheck = localCheckState?.scope === scope ? localCheckState.value : null;
   const activeCheck = localCheck && externalResult
     ? ((localCheck.revision ?? 0) > (externalResult.revision ?? 0) ? localCheck : externalResult)
     : (localCheck ?? externalResult ?? null);
@@ -556,7 +611,7 @@ export function useEnvironmentDiagnostics({
       revision: nextDiagnosticsSequence(),
       updatedAt: Date.now(),
     });
-    setLocalCheck(failedSnapshot);
+    setLocalCheckState({ scope, value: failedSnapshot });
     onResult?.(failedSnapshot);
   };
 
@@ -590,7 +645,7 @@ export function useEnvironmentDiagnostics({
           revision: nextDiagnosticsSequence(),
           updatedAt: Date.now(),
         };
-        setLocalCheck(snapshot);
+        setLocalCheckState({ scope, value: snapshot });
         onResult?.(snapshot);
       } else {
         commitFailure(startedSeq, typeof result?.error === 'string' && result.error ? result.error : 'failed');
