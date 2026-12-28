@@ -187,6 +187,7 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
   const held = React.useRef(null);
   const operationUpdates = React.useRef(0);
   const planEpochRef = React.useRef(0);
+  const uploadEpochRef = React.useRef(0);
   const statusEpochRef = React.useRef(0);
   const canRefresh = Boolean(workspaceId && authoring && accountVerified);
 
@@ -213,6 +214,7 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
 
   function fenceAccountDivergence(errorCode = 'account_required') {
     planEpochRef.current++;
+    uploadEpochRef.current++;
     statusEpochRef.current++;
     scope.abort('status');
     scope.abort('upload');
@@ -233,6 +235,7 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
     if (prevScopeRef.current === scope) return;
     prevScopeRef.current = scope;
     planEpochRef.current++;
+    uploadEpochRef.current++;
     statusEpochRef.current++;
     releaseHeldConfirmation();
     operationUpdates.current = 0;
@@ -254,6 +257,7 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
     if (wasVerified && !accountVerified) {
       planEpochRef.current++;
       if (!accountKey) {
+        uploadEpochRef.current++;
         statusEpochRef.current++;
         scope.abort('status');
         scope.abort('upload');
@@ -363,6 +367,7 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
     const operation = scope.begin('upload');
     if (!operation) return;
     const planEpoch = planEpochRef.current;
+    const uploadEpoch = uploadEpochRef.current;
     clear();
     setBusy('dry-run');
     setError('');
@@ -374,19 +379,21 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
         visibility: 'private',
         ...(retryOperationId ? { retryOperationId } : {}),
       }, operation.signal);
+      if (scope.isCurrent() && uploadEpoch === uploadEpochRef.current) {
+        if (isDivergentAccount(value)) {
+          if (value?.status === 'confirm_upload') cancelServerConfirmation(authoring, target, value.confirmationId);
+          fenceAccountDivergence('account_required');
+          return;
+        }
+        if (IDENTITY_CLEARING_ERRORS.has(value?.error)) {
+          fenceAccountDivergence(value.error);
+          return;
+        }
+      }
       const stale = !operation.isCurrent() || planEpoch !== planEpochRef.current
         || !accountVerifiedRef.current || accountDivergedRef.current;
       if (stale) {
         if (value?.status === 'confirm_upload') cancelServerConfirmation(authoring, target, value.confirmationId);
-        return;
-      }
-      if (isDivergentAccount(value)) {
-        if (value?.status === 'confirm_upload') cancelServerConfirmation(authoring, target, value.confirmationId);
-        fenceAccountDivergence('account_required');
-        return;
-      }
-      if (IDENTITY_CLEARING_ERRORS.has(value?.error)) {
-        fenceAccountDivergence(value.error);
         return;
       }
       if (value.status === 'confirm_upload') {
@@ -409,13 +416,13 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
       || !accountVerifiedRef.current || accountDivergedRef.current) return;
     const operation = scope.begin('upload');
     if (!operation) return;
-    const uploadEpoch = planEpochRef.current;
+    const uploadEpoch = uploadEpochRef.current;
     onHasHistory?.();
     setBusy('upload');
     setError('');
     try {
       const value = await entry.authoring({ ...entry.request, action: 'confirm' }, operation.signal);
-      if (!operation.isCurrent() || uploadEpoch !== planEpochRef.current || accountDivergedRef.current) return;
+      if (!operation.isCurrent() || uploadEpoch !== uploadEpochRef.current) return;
       if (isDivergentAccount(value)) {
         fenceAccountDivergence('account_required');
         return;
@@ -424,17 +431,18 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, snapshotAt, 
         fenceAccountDivergence(value.error);
         return;
       }
+      if (accountDivergedRef.current) return;
       if (value.id) record(value);
       else if (value.status === 'cancelled') { /* Stopped before dispatch. */ }
       else if (value.error === 'prepare_again') expirePreview();
       else setError(value.error || 'upload_status_failed');
     } catch {
-      if (operation.isCurrent() && uploadEpoch === planEpochRef.current && !accountDivergedRef.current) {
+      if (operation.isCurrent() && uploadEpoch === uploadEpochRef.current && !accountDivergedRef.current) {
         setError('upload_status_failed');
         void refresh();
       }
     } finally {
-      if (operation.isCurrent() && uploadEpoch === planEpochRef.current) {
+      if (operation.isCurrent() && uploadEpoch === uploadEpochRef.current) {
         clear();
         setBusy('');
       }
