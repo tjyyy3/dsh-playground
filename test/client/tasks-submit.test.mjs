@@ -325,7 +325,7 @@ test('[submit-page] compares two explicit final scores and omits dimensions with
   assert.equal(findAll(scorecard, (node) => node.props?.className === 'pg-submit-dimensions').length, 0);
 });
 
-test('[B21] the close control expands history and a row restores its scorecard', async (t) => {
+test('[B21] the close control dismisses the scorecard drawer or pane and a row restores it', async (t) => {
   const f = await submitFixture(t);
   const pane = f.openScores();
   let selectedCalls = 0;
@@ -336,20 +336,23 @@ test('[B21] the close control expands history and a row restores its scorecard',
   let score = f.renderElement(f.component(tree, 'Scorecard'));
   assert.equal(close(score).props['aria-label'], '关闭评分详情');
   assert.equal(grid(tree).props['data-score-dismissed'], false);
+  // In By-challenge mode, closing dismisses the slide-over Scorecard drawer while keeping the trail visible.
   close(score).props.onClick();
   assert.equal(selectedCalls, 1, 'closing consumes an explicit destination via onSelectSubmission');
   tree = render({ picked: null });
   assert.equal(f.component(tree, 'Scorecard'), undefined);
-  assert.equal(grid(tree).props['data-score-dismissed'], true);
   assert.equal(close(tree), undefined);
-
-  f.find(tree, (node) => node.props?.className === 'pg-history-item').props.onClick({ currentTarget: {} });
+  // Clicking a submission table row restores the Scorecard drawer.
+  f.find(tree, (node) => node.type === 'tr' && text(node).includes('#20')).props.onClick({ target: { closest: () => null } });
   tree = render({ picked: submitOlder });
   assert.equal(f.component(tree, 'Scorecard').props.row.attempt.id, 20);
-  assert.equal(grid(tree).props['data-score-dismissed'], false);
+  // In By-submission mode, closing expands the list (data-score-dismissed=true) and a filter/account change restores Scorecard.
+  f.btn(tree, '按提交').props.onClick();
+  tree = render({ picked: submitOlder });
   close(f.renderElement(f.component(tree, 'Scorecard'))).props.onClick();
   tree = render({ picked: null });
   assert.equal(f.component(tree, 'Scorecard'), undefined);
+  assert.equal(grid(tree).props['data-score-dismissed'], true);
 
   tree = render({ picked: null, challenge: 'fixture' });
   assert.equal(f.component(tree, 'Scorecard').props.row.attempt.id, 21);

@@ -44,23 +44,19 @@ test('[pr258] ScoreChart uses dynamic zoomed Y-axis and avoids colliding score l
   const [lane] = buildTrail({ rows }).lanes;
   const geom = computeScoreChartGeometry(lane, { sota: 76.51 });
 
-  // Dynamic Y domain zooms into ~50..85 instead of squashing onto 0..100.
   assert.ok(geom.low > 40, `expected zoomed low > 40, got ${geom.low}`);
   assert.ok(geom.high < 95, `expected zoomed high < 95, got ${geom.high}`);
-
-  // No point label crosses the SOTA dashed line.
   for (const pt of geom.points) {
     assert.ok(Math.abs(pt.labelY - geom.sotaY) >= 12, `label for #${pt.id} at ${pt.labelY} should stay clear of sotaY ${geom.sotaY}`);
   }
 
-  // When a point sits right below SOTA so above-dot label would hit SOTA, it flips cleanly below the dot.
   const tight = computeScoreChartGeometry(lane, { sota: 70.2 });
   const topPoint = tight.points.find((p) => p.id === 185214);
   assert.equal(topPoint.labelBelow, true, 'label right under SOTA line should flip below dot');
   assert.ok(Math.abs(topPoint.labelY - tight.sotaY) >= 12);
 });
 
-test('[pr258] ScoringPane renders non-duplicate SOTA/gain stats, same-day X-axis times, footer load-more, clean left rows, and 6-column table with G2/G3 Scorecard', async (t) => {
+test('[pr258] Scheme B keeps drawer closed by default, supports row Share/Refresh actions, slides out Scorecard drawer on click, and switches cleanly to By-Submission layout', async (t) => {
   const items = [
     makeAttempt(185214, 'F05', 68.4779, '2026-12-28T03:05:00Z', 100),
     makeAttempt(183900, 'F05', 67.87, '2026-12-27T11:00:00Z', 100),
@@ -68,10 +64,19 @@ test('[pr258] ScoringPane renders non-duplicate SOTA/gain stats, same-day X-axis
     makeAttempt(180795, 'F05', 60.75, '2026-12-25T02:00:00Z', 100),
     makeAttempt(180100, 'F02', 60.46, '2026-12-24T01:00:00Z', 100),
   ];
+  const refreshedCalls = [];
   const f = await submitFixture(t, {
     query: async (input) => {
       if (input.action === 'my_attempts') return { ok: true, items, nextCursor: 'cursor-2', submissionCounts: { total: 195 } };
       if (input.action === 'challenge_leaderboard') return { ok: true, challengeId: input.challengeId, topScore: 76.51, sampleCount: 18 };
+      if (input.action === 'attempt') {
+        refreshedCalls.push(input.attemptId);
+        return {
+          ...items.find((it) => it.id === input.attemptId),
+          updatedAt: '2026-12-28T09:00:00Z',
+          scoringState: { state: 'final', displayScore: 69.5, scoreMax: 100, scoreIsFinal: true },
+        };
+      }
       return { ok: true };
     },
   });
@@ -81,36 +86,76 @@ test('[pr258] ScoringPane renders non-duplicate SOTA/gain stats, same-day X-axis
   page.update();
   await settle();
 
-  const paneTree = f.renderElement(f.component(page.update(), 'ScoringPane'));
+  const paneEl = f.component(page.update(), 'ScoringPane');
+  const paneView = renderWithEffects(f, paneEl);
+  t.after(() => paneView.unmount());
+  paneView.update();
+  await settle();
+  let paneTree = paneView.update();
 
-  // Left list omits repetitive "已加载最佳" on every row and puts Load More inside left footer.
+  // 1. Scheme B default (By challenge): drawer is closed, full-width 7-column table (no Challenge column, includes Actions).
+  assert.equal(f.find(paneTree, (n) => n.props?.['data-drawer'] === 'scorecard'), undefined, 'drawer starts closed in By-challenge mode');
+  assert.equal(f.component(paneTree, 'Scorecard'), undefined);
+  const headers = findAll(paneTree, (n) => n.type === 'th').map((th) => text(th));
+  assert.deepEqual(headers, ['对比', '编号', '状态', '关联', '时间', '分数', '操作']);
+
+  // Left list omits repetitive "已加载最佳" and puts Load More inside left footer.
   const rows = findAll(paneTree, (n) => n.props?.className === 'pg-history-item');
   assert.equal(rows.length, 2);
   for (const row of rows) {
-    assert.doesNotMatch(text(row), /已加载最佳|历史最佳/, 'left list rows should not repeat 已加载最佳');
+    assert.doesNotMatch(text(row), /已加载最佳|历史最佳/);
   }
-  const listFooter = f.find(paneTree, (n) => n.props?.className === 'pg-history-list-footer');
-  assert.ok(listFooter, 'load more moves into left list footer instead of full-width top banner');
-  assert.match(text(listFooter), /加载更多/);
-  assert.equal(f.find(paneTree, (n) => n.props?.className === 'pg-history-more'), undefined);
+  assert.ok(f.find(paneTree, (n) => n.props?.className === 'pg-history-list-footer'));
 
-  // Per-challenge submission table omits redundant Challenge column (6 columns, not 7).
-  const headers = findAll(paneTree, (n) => n.type === 'th').map((th) => text(th));
-  assert.deepEqual(headers, ['对比', '编号', '状态', '关联', '时间', '分数']);
-
-  // ScoreTrail shows non-duplicate Best / Public SOTA / Gain cards and same-day clock tspans on X-axis.
+  // ScoreTrail receives SOTA immediately even while drawer is closed, shows non-duplicate Best/SOTA/Gain + same-day times.
   const trailEl = f.component(paneTree, 'ScoreTrail');
-  const expandedTrail = f.expand({ ...trailEl, props: { ...trailEl.props, sota: 76.51 } }, ['ScoreTrail', 'Lane', 'ScoreChart'], 'pr258-trail');
+  assert.equal(trailEl.props.sota, 76.51);
+  const expandedTrail = f.expand(trailEl, ['ScoreTrail', 'Lane', 'ScoreChart'], 'pr258-trail');
   const statKeys = findAll(expandedTrail, (n) => n.props?.['data-stat']).map((n) => n.props['data-stat']);
-  assert.deepEqual(statKeys, ['best', 'sota', 'gain'], 'best === latest promotes Public SOTA + Gain instead of repeating Latest');
-  assert.match(text(expandedTrail), /公开 SOTA/);
-  assert.match(text(expandedTrail), /\+7\.73/);
-  const timeTspans = findAll(expandedTrail, (n) => n.type === 'tspan' && n.props?.className === 'pg-trail-axis-time');
-  assert.equal(timeTspans.length, 2, 'two same-day 12.27 submissions disambiguate with HH:MM tspans');
+  assert.deepEqual(statKeys, ['best', 'sota', 'gain']);
+  assert.equal(findAll(expandedTrail, (n) => n.type === 'tspan' && n.props?.className === 'pg-trail-axis-time').length, 2);
 
-  // Scorecard is mounted cleanly inside .pg-history-workspace with G2/G3 props wired.
-  const scorecardEl = f.component(paneTree, 'Scorecard');
-  assert.ok(scorecardEl);
-  assert.equal(scorecardEl.props.row.attempt.id, 185214);
-  assert.equal(scorecardEl.props.challengeHistory.length, 4);
+  // 2. Clicking row-tail Share opens ShareCardModal directly WITHOUT opening the slide-over Scorecard drawer.
+  const rowShareBtn = f.find(paneTree, (n) => n.props?.['data-action'] === 'row-share' && n.props?.['aria-label'] === '分享提交 #183900');
+  assert.ok(rowShareBtn);
+  rowShareBtn.props.onClick({ stopPropagation() {} });
+  paneTree = paneView.update();
+  assert.ok(f.component(paneTree, 'ShareCardModal'), 'row Share icon opens ShareCardModal directly');
+  assert.equal(f.find(paneTree, (n) => n.props?.['data-drawer'] === 'scorecard'), undefined, 'row Share does not open Scorecard drawer');
+  f.component(paneTree, 'ShareCardModal').props.onClose();
+  paneTree = paneView.update();
+  assert.equal(f.component(paneTree, 'ShareCardModal'), undefined);
+
+  // 3. Clicking row-tail Refresh updates that attempt in-place WITHOUT opening the drawer.
+  const rowRefreshBtn = f.find(paneTree, (n) => n.props?.['data-action'] === 'row-refresh' && n.props?.['aria-label'] === '刷新提交 #185214');
+  assert.ok(rowRefreshBtn);
+  rowRefreshBtn.props.onClick({ stopPropagation() {} });
+  await settle();
+  paneTree = paneView.update();
+  assert.deepEqual(refreshedCalls, [185214]);
+  assert.equal(f.find(paneTree, (n) => n.props?.['data-drawer'] === 'scorecard'), undefined);
+  assert.match(text(paneTree), /69\.5/, 'in-place row refresh updates score immediately');
+
+  // 4. Clicking a table row opens the slide-over Scorecard drawer; clicking backdrop closes it.
+  const targetRow = f.find(paneTree, (n) => n.type === 'tr' && text(n).includes('#183900'));
+  targetRow.props.onClick({ target: { closest: () => null } });
+  paneTree = paneView.update(f.component(page.update(), 'ScoringPane').props);
+  const backdrop = f.find(paneTree, (n) => n.props?.['data-drawer'] === 'scorecard');
+  assert.ok(backdrop, 'clicking table row slides open Scorecard drawer');
+  assert.equal(f.component(paneTree, 'Scorecard').props.row.attempt.id, 183900);
+  backdrop.props.onClick({ target: backdrop, currentTarget: backdrop });
+  paneTree = paneView.update();
+  assert.equal(f.find(paneTree, (n) => n.props?.['data-drawer'] === 'scorecard'), undefined, 'clicking backdrop closes Scorecard drawer');
+
+  // 5. Switching to By-submission mode renders full-width Scorecard directly without ScoreTrail or drawer overlay.
+  f.btn(paneTree, '按提交').props.onClick();
+  paneTree = paneView.update();
+  assert.equal(f.component(paneTree, 'ScoreTrail'), undefined, 'By-submission omits ScoreTrail');
+  assert.equal(f.find(paneTree, (n) => n.props?.['data-drawer'] === 'scorecard'), undefined, 'By-submission renders Scorecard inline without drawer');
+  assert.ok(f.component(paneTree, 'Scorecard'), 'By-submission renders full-width Scorecard directly');
+  const backToTrail = f.btn(paneTree, '查看本题评分走势 →');
+  assert.ok(backToTrail);
+  backToTrail.props.onClick();
+  paneTree = paneView.update();
+  assert.ok(f.component(paneTree, 'ScoreTrail'), 'link returns smoothly to By-challenge score trail');
 });
