@@ -1857,13 +1857,21 @@ test('[G1] failed diagnostics re-check persists when switching between Home and 
   // 1. Succeed on Settings with CLI 0.1.48.
   await f.find(renderSettingsDiag(), (n) => n.type === 'button' && text(n) === '检测环境').props.onClick();
   assert.match(text(renderSettingsDiag()), /可运行 · 0\.1\.48/);
+  assert.equal(selection.cliResult.version, '0.1.48');
 
-  // 2. Re-check fails on Settings.
+  // 2. Diagnostics RPC transport/host failure preserves previously verified CLI 0.1.48 and reports transport failure instead of misleading CLI reinstall copy.
   shouldFail = true;
   await f.find(renderSettingsDiag(), (n) => n.type === 'button' && text(n) === '重新体检').props.onClick();
-  assert.match(text(renderSettingsDiag()), /无法运行本机 Playground CLI/);
+  const afterFailSettings = renderSettingsDiag();
+  assert.equal(selection.cliResult.status, 'runnable');
+  assert.equal(selection.cliResult.version, '0.1.48');
+  assert.equal(f.find(afterFailSettings, (n) => n.props?.['data-check'] === 'cli').props['data-status'], 'pass');
+  assert.match(text(afterFailSettings), /可运行 · 0\.1\.48/);
+  assert.match(text(afterFailSettings), /环境体检通信失败/);
+  assert.doesNotMatch(text(afterFailSettings), /无法运行本机 Playground CLI/);
+  assert.doesNotMatch(text(afterFailSettings), /复制安装命令/);
 
-  // 3. Switch to Home -> My work readiness must show the failed re-check, NOT revert to 0.1.48!
+  // 3. Switch to Home -> My work readiness persists BOTH the transport failure notice and the preserved CLI 0.1.48 result.
   f.find(renderMain(), (n) => n.type?.name === 'SettingsPage').props.onBack();
   const homeEl = f.find(renderMain(), (n) => n.type?.name === 'HomePanel');
   const homeTree = f.render(homeEl.type, homeEl.props);
@@ -1871,9 +1879,96 @@ test('[G1] failed diagnostics re-check persists when switching between Home and 
   assert.equal(styleText(homeStyle).includes('.pg-home-work-health'), false, 'HomePanel must not duplicate healthCheckCss');
   assert.equal(f.find(homeTree, (n) => n.type?.name === 'HomeHealthStrip'), undefined, 'no separate top Home health banner');
   const workCard = f.find(homeTree, (n) => n.props?.className === 'pg-home-work');
-  assert.equal(f.find(workCard, (n) => n.props?.['data-check'] === 'cli').props['data-status'], 'warn');
-  assert.match(text(workCard), /无法运行本机 Playground CLI/);
-  assert.doesNotMatch(text(workCard), /0\.1\.48/);
+  assert.equal(f.find(workCard, (n) => n.props?.['data-check'] === 'cli').props['data-status'], 'pass');
+  assert.equal(f.find(workCard, (n) => n.props?.['data-health-error'] === 'transport')?.props.role, 'status');
+  assert.match(text(workCard), /可运行 · 0\.1\.48/);
+  assert.match(text(workCard), /环境体检通信失败/);
+  assert.doesNotMatch(text(workCard), /无法运行本机 Playground CLI/);
+});
+
+test('[B14] thrown diagnostics RPC error preserves standalone verified CLI result and clears on subsequent success, while genuine host-reported CLI failure still warns', async (t) => {
+  const f = await clientFixture(t);
+  const Main = f.registrations.get('main').Component;
+  const selection = { view: 'settings', workspaceId: 'ws-1' };
+  let diagMode = 'throw';
+  const props = {
+    ...f.registrations.get('main').definition.inject(),
+    controllerSelection: selection,
+    useControllerTarget: (fn) => fn(null),
+    useWorkspaces: (fn) => fn({ phase: 'ready', items: [{ workspaceId: 'ws-1', title: 'Lab 1' }] }),
+    useSessions: (fn) => fn({ ids: [], byId: {} }),
+    inspectController: async () => ({ kind: 'existing', sessionId: 'c1', codex: 'registered' }),
+    query: async (input) => {
+      if (input.action === 'cli_version') {
+        return { status: 'runnable', version: '0.1.55', observedAt: 100 };
+      }
+      if (input.action === 'diagnostics') {
+        if (diagMode === 'throw') throw new Error('RPC transport disconnected');
+        if (diagMode === 'cli_broken') {
+          return {
+            ok: true,
+            hostVersion: '0.2.2-rc.5',
+            hostCompatible: true,
+            hostMinimum: '>=0.2.1-rc.5',
+            cliVersion: 'unknown',
+            cliStatus: 'failed',
+            cliObservedAt: 200,
+          };
+        }
+        return {
+          ok: true,
+          hostVersion: '0.2.2-rc.5',
+          hostCompatible: true,
+          hostMinimum: '>=0.2.1-rc.5',
+          cliVersion: '0.1.55',
+          cliStatus: 'runnable',
+          cliObservedAt: 150,
+        };
+      }
+      return { ok: true, sections: {} };
+    },
+    renderSlot: () => null,
+  };
+
+  const renderSettings = () => {
+    const settingsEl = f.find(f.render(Main, props), (n) => n.type?.name === 'SettingsPage');
+    const settingsTree = f.render(settingsEl.type, settingsEl.props);
+    const diagEl = f.find(settingsTree, (n) => n.type?.name === 'DiagnosticsPanel');
+    const cliEl = f.find(settingsTree, (n) => n.type?.name === 'CliSettings');
+    return {
+      diagTree: f.expand(f.render(diagEl.type, diagEl.props), ['EnvironmentHealthList']),
+      cliTree: f.render(cliEl.type, cliEl.props),
+    };
+  };
+
+  // 1. Standalone CLI check verifies 0.1.55 first.
+  await f.find(renderSettings().cliTree, (n) => n.type === 'button' && text(n) === '检测本机 CLI').props.onClick();
+  assert.equal(selection.cliResult.version, '0.1.55');
+
+  // 2. Diagnostics RPC throws a transport error: CLI 0.1.55 must remain intact in both panels and selection.cliResult.
+  await f.find(renderSettings().diagTree, (n) => n.type === 'button' && text(n) === '检测环境').props.onClick();
+  const afterThrow = renderSettings();
+  assert.equal(selection.cliResult.status, 'runnable');
+  assert.equal(selection.cliResult.version, '0.1.55');
+  assert.match(text(afterThrow.cliTree), /可运行.*0\.1\.55/);
+  assert.match(text(afterThrow.diagTree), /可运行 · 0\.1\.55/);
+  assert.match(text(afterThrow.diagTree), /环境体检通信失败/);
+  assert.doesNotMatch(text(afterThrow.diagTree), /无法运行本机 Playground CLI/);
+
+  // 3. Subsequent diagnostics success clears the transport error notice.
+  diagMode = 'ok';
+  await f.find(renderSettings().diagTree, (n) => n.type === 'button' && text(n) === '重新体检').props.onClick();
+  const afterRecover = renderSettings();
+  assert.doesNotMatch(text(afterRecover.diagTree), /环境体检通信失败/);
+  assert.match(text(afterRecover.diagTree), /可运行 · 0\.1\.55/);
+
+  // 4. A genuine host-reported CLI execution failure (ok: true, cliStatus: 'failed') DOES warn properly.
+  diagMode = 'cli_broken';
+  await f.find(renderSettings().diagTree, (n) => n.type === 'button' && text(n) === '重新体检').props.onClick();
+  const afterRealCliFail = renderSettings();
+  assert.equal(f.find(afterRealCliFail.diagTree, (n) => n.props?.['data-check'] === 'cli').props['data-status'], 'warn');
+  assert.match(text(afterRealCliFail.diagTree), /无法运行本机 Playground CLI/);
+  assert.doesNotMatch(text(afterRealCliFail.diagTree), /环境体检通信失败/);
 });
 
 test('[G1] concurrent full diagnostics and standalone CLI checks never let an older observation overwrite a newer one', async (t) => {

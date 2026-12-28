@@ -353,7 +353,15 @@ function ControllerPanel(props) {
     const incomingCli = { observedAt: snapshot.cliObservedAt, requestSeq: incomingSeq };
     const staleCli = cliCheckInFlightNewer || isStaleCliResult(incomingCli, selection.cliResult);
 
-    if (staleCli) {
+    if (snapshot.checkFailed) {
+      if (selection.cliResult && selection.cliResult.status !== 'checking') {
+        next = {
+          ...next,
+          ...cliFieldsFromResult(selection.cliResult),
+          revision: nextDiagnosticsSequence(),
+        };
+      }
+    } else if (staleCli) {
       if (selection.cliResult) {
         next = {
           ...next,

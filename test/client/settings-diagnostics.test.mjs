@@ -262,7 +262,7 @@ test('[settings-diagnostics] displays unified 4-item health check on demand in z
   await h.f.find(unverifiedOld, (node) => node.type === 'button' && text(node) === '复制诊断信息').props.onClick();
   assert.ok(copied.split('\n').includes('DSH 版本：0.1.9（未核实，最低要求 >=0.2.1-rc.5）'));
 
-  // A failed diagnostics query preserves previously detected prop-supplied credentialDrift instead of hiding it.
+  // A failed diagnostics query preserves previously detected prop-supplied credentialDrift and reports transport failure without falsely blaming the CLI.
   const preservedHost = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } } });
   const renderPreserved = () => {
     const node = preservedHost.component();
@@ -274,8 +274,11 @@ test('[settings-diagnostics] displays unified 4-item health check on demand in z
     }), ['EnvironmentHealthList']);
   };
   await preservedHost.f.find(renderPreserved(), (node) => node.type === 'button' && text(node) === '检测环境').props.onClick();
-  assert.match(text(renderPreserved()), /无法运行本机 Playground CLI/);
-  assert.match(text(renderPreserved()), /账号不一致/);
+  const preservedTree = renderPreserved();
+  assert.match(text(preservedTree), /环境体检通信失败/);
+  assert.doesNotMatch(text(preservedTree), /无法运行本机 Playground CLI/);
+  assert.equal(preservedHost.f.find(preservedTree, (node) => node.props?.['data-check'] === 'cli').props['data-status'], 'optional');
+  assert.match(text(preservedTree), /账号不一致/);
 
   // Windows platform copies official Windows install steps referencing install.sh and never @paper2arm/playground-cli.
   const winHost = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } }, browserPlatform: 'Win32' });
@@ -344,4 +347,215 @@ test('[settings-diagnostics] changing query while a diagnostics check is pending
   firstPending.resolve({ ok: true, hostVersion: '0.1.0', hostCompatible: false, cliVersion: '0.1.0', cliStatus: 'runnable' });
   await runPromise;
   assert.equal(h.f.find(renderPanel(), (node) => node.props?.['data-check'] === 'host').props['data-status'], 'optional');
+});
+
+test('[B13] cli_check_unavailable is never treated as a passed check in zh or en', async (t) => {
+  const diag = {
+    ok: true,
+    hostVersion: '0.2.2-rc.5',
+    hostCompatible: true,
+    hostMinimum: '>=0.2.1-rc.5',
+    cliVersion: '0.1.61',
+    cliStatus: 'runnable',
+    hasDrift: true,
+    credentialDrift: { status: 'cli_check_unavailable' },
+    auth: { authenticated: true },
+  };
+  for (const [language, runLabel, copyLabel, expectedPill, expectedDrift, expectedAuth] of [
+    ['zh', '检测环境', '复制诊断信息', /未核实/, '凭据一致性：CLI 凭据暂无法核对', '登录状态：已登录'],
+    ['en', 'Run check', 'Copy diagnostics', /Unverified/, 'Credential alignment: CLI check unavailable', 'Sign-in status: Signed in'],
+  ]) {
+    await t.test(language, async (t) => {
+      let copied;
+      const h = await diagnosticsFixture(t, { language, clipboard: { writeText: (value) => { copied = value; } } });
+      const renderPanel = () => {
+        const node = h.component();
+        return h.f.expand(h.f.render(node.type, {
+          ...node.props,
+          authStatus: 'authenticated',
+          workspace: { workspaceId: 'ws', title: 'Lab' },
+          inspection: { kind: 'existing', codex: 'registered' },
+          query: async () => diag,
+        }), ['EnvironmentHealthList']);
+      };
+      await h.f.find(renderPanel(), (node) => node.type === 'button' && text(node) === runLabel).props.onClick();
+      const tree = renderPanel();
+      const accountRow = h.f.find(tree, (node) => node.props?.['data-check'] === 'account');
+      assert.equal(accountRow.props['data-status'], 'warn');
+      assert.match(text(accountRow), expectedPill);
+      assert.ok(h.f.find(accountRow, (node) => node.type === 'button' && text(node) === (language === 'zh' ? '前往账号设置' : 'Account settings')));
+      const items = findAll(tree, (node) => node.props?.className === 'pg-health-item');
+      assert.equal(items.filter((node) => node.props['data-status'] === 'pass').length, 3);
+      await h.f.find(tree, (node) => node.type === 'button' && text(node) === copyLabel).props.onClick();
+      assert.ok(copied.split('\n').includes(expectedDrift), copied);
+      assert.ok(copied.split('\n').includes(expectedAuth), copied);
+    });
+  }
+});
+
+test('[B15] rendered DiagnosticsPanel and copied diagnostic report use the exact same unified auth status', async (t) => {
+  const cases = [
+    {
+      name: 'diagnostics rejected overrides stale authenticated prop',
+      propAuthStatus: 'authenticated',
+      propAuthReason: '',
+      diagAuth: { authenticated: false, reason: 'rejected' },
+      expectedStatus: 'fail',
+      expectedRendered: /凭据失效/,
+      expectedCopied: '登录状态：凭据失效',
+    },
+    {
+      name: 'diagnostics unavailable overrides stale authenticated prop',
+      propAuthStatus: 'authenticated',
+      propAuthReason: '',
+      diagAuth: { authenticated: false, reason: 'unavailable' },
+      expectedStatus: 'warn',
+      expectedRendered: /检测失败/,
+      expectedCopied: '登录状态：检测失败',
+    },
+    {
+      name: 'diagnostics authenticated overrides stale unauthenticated prop',
+      propAuthStatus: 'unauthenticated',
+      propAuthReason: '',
+      diagAuth: { authenticated: true },
+      expectedStatus: 'pass',
+      expectedRendered: /已就绪/,
+      expectedCopied: '登录状态：已登录',
+    },
+    {
+      name: 'authReason rejected normalizes unauthenticated prop without live diagnostics',
+      propAuthStatus: 'unauthenticated',
+      propAuthReason: 'rejected',
+      diagAuth: null,
+      expectedStatus: 'fail',
+      expectedRendered: /凭据失效/,
+      expectedCopied: '登录状态：凭据失效',
+    },
+    {
+      name: 'checking prop takes precedence over stale diagnostics auth',
+      propAuthStatus: 'checking',
+      propAuthReason: '',
+      diagAuth: { authenticated: false, reason: 'rejected' },
+      expectedStatus: 'checking',
+      expectedRendered: /检测中/,
+      expectedCopied: '登录状态：检测中',
+    },
+  ];
+
+  for (const tc of cases) {
+    await t.test(tc.name, async (t) => {
+      let copied;
+      const h = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } } });
+      const renderPanel = () => {
+        const node = h.component();
+        return h.f.expand(h.f.render(node.type, {
+          ...node.props,
+          authStatus: tc.propAuthStatus,
+          authReason: tc.propAuthReason,
+          ...(tc.diagAuth ? {
+            diagnosticsResult: {
+              hostVersion: '0.2.2-rc.5',
+              hostCompatible: true,
+              hostMinimum: '>=0.2.1-rc.5',
+              cliVersion: '0.1.61',
+              cliStatus: 'runnable',
+              hasDrift: true,
+              credentialDrift: null,
+              auth: tc.diagAuth,
+              revision: 1,
+            },
+          } : {}),
+        }), ['EnvironmentHealthList']);
+      };
+      const tree = renderPanel();
+      const accountRow = h.f.find(tree, (node) => node.props?.['data-check'] === 'account');
+      assert.equal(accountRow.props['data-status'], tc.expectedStatus);
+      assert.match(text(accountRow), tc.expectedRendered);
+      await h.f.find(tree, (node) => node.type === 'button' && text(node) === '复制诊断信息').props.onClick();
+      assert.ok(copied.split('\n').includes(tc.expectedCopied), `expected ${tc.expectedCopied} in:\n${copied}`);
+    });
+  }
+});
+
+test('[R04] shared HealthCheckActions renders unified list actions with bilingual copy and accessibility attributes', async (t) => {
+  const clicked = [];
+  const h = await diagnosticsFixture(t, {
+    language: 'en',
+    clipboard: { writeText: async () => { throw new Error('denied'); } },
+  });
+  const renderPanel = (overrides = {}) => {
+    const node = h.component();
+    return h.f.expand(h.f.render(node.type, {
+      ...node.props,
+      authStatus: 'unauthenticated',
+      workspace: null,
+      cliResult: { status: 'failed' },
+      diagnosticsResult: {
+        hostVersion: '0.1.9',
+        hostCompatible: false,
+        hostMinimum: '>=0.2.1-rc.5',
+        cliVersion: 'unknown',
+        cliStatus: 'failed',
+        hasDrift: true,
+        credentialDrift: null,
+        revision: 1,
+      },
+      onOpenUpdates: () => clicked.push('updates'),
+      onSelectWorkspace: () => clicked.push('workspace'),
+      onOpenAccount: () => clicked.push('account'),
+      checkCli: () => clicked.push('check_cli'),
+      ...overrides,
+    }), ['EnvironmentHealthList']);
+  };
+
+  const tree = renderPanel();
+  const hostItem = h.f.find(tree, (n) => n.props?.['data-check'] === 'host');
+  const subagentItem = h.f.find(tree, (n) => n.props?.['data-check'] === 'subagent');
+  const cliItem = h.f.find(tree, (n) => n.props?.['data-check'] === 'cli');
+  const accountItem = h.f.find(tree, (n) => n.props?.['data-check'] === 'account');
+
+  const updatesBtn = h.f.find(hostItem, (n) => n.type === 'button' && text(n) === 'View version');
+  const workspaceBtn = h.f.find(subagentItem, (n) => n.type === 'button' && text(n) === 'Choose workspace');
+  const cliRecheckBtn = h.f.find(cliItem, (n) => n.type === 'button' && text(n) === 'Re-check');
+  const cliCopyBtn = h.f.find(cliItem, (n) => n.type === 'button' && text(n) === 'Copy install command');
+  const cliGuideLink = h.f.find(cliItem, (n) => n.type === 'a' && text(n) === 'Install guide');
+  const signInBtn = h.f.find(accountItem, (n) => n.type === 'button' && text(n) === 'Sign in');
+
+  for (const btn of [updatesBtn, workspaceBtn, cliRecheckBtn, cliCopyBtn, signInBtn]) {
+    assert.ok(btn);
+    assert.equal(btn.props.type, 'button');
+  }
+  assert.equal(cliGuideLink.props.rel, 'noopener noreferrer');
+  assert.equal(cliGuideLink.props.target, '_blank');
+
+  updatesBtn.props.onClick();
+  workspaceBtn.props.onClick();
+  signInBtn.props.onClick();
+  await cliCopyBtn.props.onClick();
+  assert.deepEqual(clicked, ['updates', 'workspace', 'account']);
+
+  const afterFallback = renderPanel();
+  const fallback = h.f.find(afterFallback, (n) => n.type === 'code' && n.props.className === 'pg-health-copy-fallback');
+  assert.ok(fallback);
+  assert.equal(fallback.props.role, 'status');
+  assert.equal(text(fallback), 'curl -fsSL https://play.bohrium.com/install.sh | bash');
+
+  // Update guide action renders when CLI has an advisory update.
+  const updateTree = renderPanel({
+    cliResult: { status: 'runnable', version: '0.1.40' },
+    cliUpdate: { current: '0.1.40', latest: '0.1.62' },
+    diagnosticsResult: {
+      hostVersion: '0.2.2-rc.5',
+      hostCompatible: true,
+      hostMinimum: '>=0.2.1-rc.5',
+      cliVersion: '0.1.40',
+      cliStatus: 'runnable',
+      hasDrift: true,
+      credentialDrift: null,
+      revision: 2,
+    },
+  });
+  const updateGuide = h.f.find(updateTree, (n) => n.type === 'a' && text(n) === 'Update guide');
+  assert.ok(updateGuide);
+  assert.equal(updateGuide.props.rel, 'noopener noreferrer');
 });

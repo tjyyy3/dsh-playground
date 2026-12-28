@@ -2,10 +2,14 @@ import * as React from 'react';
 import { currentLanguage, msg, usePluginLanguage } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
 import {
-  CLI_GUIDE_URL,
   evaluateHealthCheck,
+  HealthCheckActions,
+  HealthCheckCopyFeedback,
+  HealthCheckRunButton,
+  HealthCheckTransportNotice,
   healthSummaryHeadline,
   MyWorkHealth,
+  useCliInstallCopy,
   useEnvironmentDiagnostics,
 } from '../shared/health-check.js';
 import { removeBookmark, useBookmarks } from '../shared/bookmarks.js';
@@ -220,42 +224,20 @@ function readiness({ workspace, health, checking, canCheck, runCheck, checkCli, 
     ? hostItem.detail
     : msg('插件已加载 · ', 'Plugin loaded · ') + hostItem.detail;
 
-  const cliAction = () => {
-    if (cliItem.actionKind === 'check_cli' && canCheck) {
-      return h('button', { type: 'button', className: 'pg-button', disabled: checking, onClick: runCheck || checkCli },
-        msg('检测 CLI', 'Check CLI'));
-    }
-    if (cliItem.actionKind === 'install_cli') {
-      return h('button', { type: 'button', className: 'pg-button', onClick: copyInstallCommand },
-        copyState?.status === 'copied' ? msg('已复制', 'Copied') : health.installCopy.buttonLabel);
-    }
-    if (cliItem.actionKind === 'install_cli_recheck') {
-      return h('span', { className: 'pg-home-readiness-actions' },
-        canCheck ? h('button', { type: 'button', className: 'pg-button', disabled: checking, onClick: runCheck || checkCli },
-          msg('重新检测', 'Re-check')) : null,
-        h('button', { type: 'button', className: 'pg-button', onClick: copyInstallCommand },
-          copyState?.status === 'copied' ? msg('已复制', 'Copied') : health.installCopy.buttonLabel));
-    }
-    if (cliItem.actionKind === 'cli_guide') {
-      return h('a', { className: 'pg-button', href: CLI_GUIDE_URL, target: '_blank', rel: 'noopener noreferrer' },
-        msg('更新指南', 'Update guide'));
-    }
-    return null;
-  };
-
-  const cliExtra = (cliItem.actionKind === 'install_cli' || cliItem.actionKind === 'install_cli_recheck')
-    ? (copyState?.status === 'copied'
-      ? h('span', { className: 'pg-health-copy-status', role: 'status' }, msg('已复制到剪贴板', 'Copied to clipboard'))
-      : copyState?.status === 'fallback'
-        ? h('code', { className: 'pg-health-copy-fallback', role: 'status' }, copyState.value)
-        : null)
-    : null;
-
-  const accountActionLabel = accountItem.status === 'pass'
-    ? msg('查看账号', 'View account')
-    : accountItem.actionKind === 'account'
-      ? msg('前往账号设置', 'Account settings')
-      : msg('用 API 令牌登录', 'Sign in with an API token');
+  const renderItemActions = (item) => HealthCheckActions({
+    item,
+    variant: 'readiness',
+    installCopy: health.installCopy,
+    copyState,
+    onCopyInstall: copyInstallCommand,
+    checking,
+    onOpenAccount: actions.settings,
+    onOpenUpdates: actions.versions,
+    onSelectWorkspace: actions.focusWorkspace,
+    onRecheckSubagent: actions.recheck,
+    onRunCheck: canCheck ? (runCheck || checkCli) : undefined,
+    onCheckCli: canCheck ? checkCli : undefined,
+  });
 
   const steps = [
     {
@@ -265,7 +247,7 @@ function readiness({ workspace, health, checking, canCheck, runCheck, checkCli, 
       title: hostItem.title,
       detail: hostDetail,
       statusLabel: hostItem.statusLabel,
-      control: homeAction(msg('查看版本', 'View version'), actions.versions),
+      control: renderItemActions(hostItem),
     },
     {
       id: 'workspace',
@@ -294,9 +276,9 @@ function readiness({ workspace, health, checking, canCheck, runCheck, checkCli, 
         ? msg('Playground CLI', 'Playground CLI')
         : msg('Playground CLI（可选）', 'Playground CLI (optional)'),
       detail: cliItem.detail,
-      extra: cliExtra,
+      extra: HealthCheckCopyFeedback({ item: cliItem, copyState }),
       statusLabel: cliItem.statusLabel,
-      control: cliAction(),
+      control: renderItemActions(cliItem),
     },
     {
       id: 'account',
@@ -308,7 +290,7 @@ function readiness({ workspace, health, checking, canCheck, runCheck, checkCli, 
         : msg('账号与凭据一致性', 'Account & credential alignment'),
       detail: accountItem.detail,
       statusLabel: accountItem.statusLabel,
-      control: homeAction(accountActionLabel, actions.settings),
+      control: renderItemActions(accountItem),
     },
     {
       id: 'subagent',
@@ -320,10 +302,7 @@ function readiness({ workspace, health, checking, canCheck, runCheck, checkCli, 
         : msg('Codex / 子智能体（可选）', 'Codex / Subagents (optional)'),
       detail: subagentItem.detail,
       statusLabel: subagentItem.statusLabel,
-      control: homeAction(
-        workspace ? msg('检查子智能体', 'Check subagents') : msg('选择工作区', 'Choose workspace'),
-        workspace ? actions.recheck : actions.focusWorkspace,
-      ),
+      control: renderItemActions(subagentItem),
     },
   ];
   const nextId = workspace ? 'controller' : 'workspace';
@@ -333,6 +312,7 @@ function readiness({ workspace, health, checking, canCheck, runCheck, checkCli, 
       h('span', { className: 'pg-home-readiness-summary', 'data-tone': health.overallTone },
         h('span', { className: 'pg-health-dot', 'data-tone': health.overallTone, 'aria-hidden': true }),
         healthSummaryHeadline(health))),
+    HealthCheckTransportNotice({ summary: health }),
     h('ol', { className: 'pg-home-readiness' }, steps.map((step, index) =>
       h('li', {
         key: step.id,
@@ -365,14 +345,12 @@ function myWork({ workspace, health, diagnostics, checking, canCheck, runCheck, 
       controllerId
         ? h('span', { className: 'pg-home-ready', 'data-running': running > 0 ? 'true' : undefined },
           running > 0 ? msg(`已初始化 · ${running} 运行中`, `Initialized · ${running} running`) : msg('已初始化', 'Initialized'))
-        : canCheck
-          ? h('button', {
-            type: 'button',
-            className: 'pg-button pg-home-health-trigger',
-            disabled: checking,
-            onClick: runCheck,
-          }, checking ? msg('正在体检…', 'Checking…') : diagnostics ? msg('重新体检', 'Re-check') : msg('一键体检', 'Run check'))
-          : null),
+        : HealthCheckRunButton({
+          checking,
+          hasResult: Boolean(diagnostics),
+          onRunCheck: canCheck ? runCheck : undefined,
+          className: 'pg-button pg-home-health-trigger',
+        })),
     controllerId
       ? h(React.Fragment, null,
         h('dl', { className: 'pg-home-work-kpis' },
@@ -459,8 +437,6 @@ export function HomePanel({ active = true, sections, revision = 0, query, accoun
   const bookmarks = useBookmarks();
   const [attempt, setAttempt] = React.useState(null);
   const [detail, setDetail] = React.useState(null);
-  const [copyState, setCopyState] = React.useState(null);
-  const copyScope = useRequestScope([]);
   const heading = React.useRef(null);
   const entries = React.useRef(new Map());
   const { diagnostics, checking, runCheck } = useEnvironmentDiagnostics({
@@ -485,21 +461,7 @@ export function HomePanel({ active = true, sections, revision = 0, query, accoun
     credentialDrift,
   });
   const canCheck = typeof query === 'function' || typeof checkCli === 'function';
-  const copyInstallCommand = async () => {
-    const request = copyScope.begin('copy-install');
-    if (!request) return;
-    const { command } = health.installCopy;
-    setCopyState(null);
-    try {
-      if (!globalThis.navigator?.clipboard?.writeText) throw new Error('clipboard unavailable');
-      await globalThis.navigator.clipboard.writeText(command);
-      if (request.isCurrent()) setCopyState({ status: 'copied' });
-    } catch {
-      if (request.isCurrent()) setCopyState({ status: 'fallback', value: command });
-    } finally {
-      request.finish();
-    }
-  };
+  const { copyState, copyInstallCommand } = useCliInstallCopy(health.installCopy);
 
   React.useEffect(() => {
     setAttempt(null);

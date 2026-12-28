@@ -387,6 +387,59 @@ test('HomePanel renders cleanly in English with zero unintended CJK leaks', asyn
   for (const phrase of ['Environment ready · 4/4', 'My work', 'Initialized', 'Dispatched tasks', 'Open controller', 'View submissions']) {
     assert.ok(myWorkCopy.includes(phrase), `missing HomePanel my-work phrase: ${phrase}`);
   }
+
+  // My work with cli_check_unavailable and transport failure renders cleanly in English with zero CJK leaks.
+  const driftUnverifiedTree = expandComponents(f, f.render(homeEl.type, {
+    ...homeEl.props,
+    sections,
+    workspace: { workspaceId: 'ws', title: 'Lab Workspace' },
+    inspection: { kind: 'existing', codex: 'registered' },
+    cliResult: { status: 'runnable', version: '0.1.48' },
+    credentialDrift: { status: 'cli_check_unavailable' },
+    diagnosticsResult: {
+      hostVersion: '0.2.1-rc.5',
+      hostCompatible: true,
+      hostMinimum: '>=0.2.1-rc.5',
+      cliVersion: '0.1.48',
+      cliStatus: 'runnable',
+      hasDrift: true,
+      credentialDrift: { status: 'cli_check_unavailable' },
+      auth: { authenticated: true },
+    },
+    controllerId: 'ctrl-1',
+    taskRows: [{ childId: 'child-1', state: 'running' }],
+    authStatus: 'authenticated',
+    account: 'acct-1',
+  }, 'home-my-work-unverified-drift'));
+  const driftUnverifiedCopy = assertNoUnintendedCjk(driftUnverifiedTree, { label: 'HomePanel (cli_check_unavailable)' });
+  assert.ok(driftUnverifiedCopy.includes('Environment check · 3/4 (advisory)'));
+  assert.equal(driftUnverifiedCopy.includes('Environment ready · 4/4'), false);
+
+  const transportFailedTree = expandComponents(f, f.render(homeEl.type, {
+    ...homeEl.props,
+    sections,
+    workspace: { workspaceId: 'ws', title: 'Lab Workspace' },
+    inspection: { kind: 'absent', codex: 'registered' },
+    cliResult: { status: 'runnable', version: '0.1.48' },
+    credentialDrift: { status: 'aligned' },
+    diagnosticsResult: {
+      hostVersion: '0.2.1-rc.5',
+      hostCompatible: true,
+      hostMinimum: '>=0.2.1-rc.5',
+      cliVersion: '0.1.48',
+      cliStatus: 'runnable',
+      hasDrift: true,
+      credentialDrift: { status: 'aligned' },
+      auth: { authenticated: true },
+      checkFailed: true,
+      checkError: 'transport_failed',
+    },
+    authStatus: 'authenticated',
+    account: 'acct-1',
+  }, 'home-readiness-transport-failed'));
+  const transportFailedCopy = assertNoUnintendedCjk(transportFailedTree, { label: 'HomePanel (transport failure)' });
+  assert.ok(transportFailedCopy.includes('Diagnostics request failed to reach the DSH host.'));
+  assert.ok(transportFailedCopy.includes('Environment check · 4/4 (check failed)'));
 });
 
 test('CatalogPanel and ChallengeDetailDrawer render cleanly in English with zero unintended CJK leaks', async (t) => {

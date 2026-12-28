@@ -1191,3 +1191,91 @@ test('[G1] Workbench auto-runs diagnostics once on cold mount, shares results ac
   assert.equal(diagnosticsCalls, 2, 'returning to Home does not trigger another auto-run');
   assert.match(text(page.renderHome()), /0\.1\.62/);
 });
+
+test('[B13][B14][R04] Home health check handles cli_check_unavailable, preserves CLI on transport failure, and renders shared HealthCheckActions', async (t) => {
+  const storage = new Map();
+  t.mock.getter(globalThis, 'navigator', () => ({ platform: 'Linux x86_64', clipboard: { writeText: async () => { throw new Error('denied'); } } }));
+  const page = await homeFixture(t, undefined, {
+    controllerSelection: { view: 'home', workspaceId: 'ws' },
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Lab' }] }),
+  });
+  globalThis.window.localStorage = {
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: (key) => storage.delete(key),
+  };
+
+  const renderWorkHealth = (overrides = {}) => {
+    const homeTree = page.renderHome({ controllerId: 'ctrl-1', ...overrides });
+    const healthEl = page.f.find(homeTree, (node) => node.type?.name === 'MyWorkHealth');
+    return page.f.expand(page.f.render(healthEl.type, healthEl.props), ['EnvironmentHealthList']);
+  };
+
+  // B13: cli_check_unavailable never displays 环境就绪 · 4/4 in initialized MyWorkHealth or uninitialized readiness.
+  const unverifiedDriftProps = {
+    workspace: { workspaceId: 'ws', title: 'Lab' },
+    inspection: { kind: 'existing', codex: 'registered' },
+    cliResult: { status: 'runnable', version: '0.1.62' },
+    authStatus: 'authenticated',
+    credentialDrift: { status: 'cli_check_unavailable' },
+    diagnosticsResult: {
+      hostVersion: '0.2.2-rc.5',
+      hostCompatible: true,
+      hostMinimum: '>=0.2.1-rc.5',
+      cliVersion: '0.1.62',
+      cliStatus: 'runnable',
+      hasDrift: true,
+      credentialDrift: { status: 'cli_check_unavailable' },
+      auth: { authenticated: true },
+    },
+  };
+  const unverifiedWorkHealth = renderWorkHealth(unverifiedDriftProps);
+  assert.equal(unverifiedWorkHealth.props['data-tone'], 'warn');
+  assert.equal(unverifiedWorkHealth.props['data-blocking'], 'false');
+  assert.match(text(unverifiedWorkHealth), /环境体检 · 3\/4（有提示）/);
+  assert.doesNotMatch(text(unverifiedWorkHealth), /环境就绪 · 4\/4/);
+
+  const uninitUnverified = page.renderHome(unverifiedDriftProps);
+  const accountStep = page.f.find(uninitUnverified, (node) => node.props?.['data-check'] === 'account');
+  assert.equal(accountStep.props['data-status'], 'warn');
+  assert.match(text(accountStep), /未核实/);
+  assert.ok(buttonLabeled(page.f, accountStep, '前往账号设置'));
+  assert.doesNotMatch(text(uninitUnverified), /环境就绪 · 4\/4/);
+
+  // B14: transport failure preserves previously verified CLI 0.1.62 in MyWorkHealth and never reports 4/4 ready.
+  const transportFailedProps = {
+    ...unverifiedDriftProps,
+    credentialDrift: { status: 'aligned' },
+    diagnosticsResult: {
+      ...unverifiedDriftProps.diagnosticsResult,
+      credentialDrift: { status: 'aligned' },
+      checkFailed: true,
+      checkError: 'transport_failed',
+    },
+  };
+  const failedWorkHealth = renderWorkHealth(transportFailedProps);
+  assert.equal(failedWorkHealth.props['data-tone'], 'warn');
+  assert.match(text(failedWorkHealth), /环境体检 · 4\/4（检测失败）/);
+  assert.doesNotMatch(text(failedWorkHealth), /环境就绪 · 4\/4/);
+  assert.equal(buttonLabeled(page.f, failedWorkHealth, '暂不处理'), undefined, 'transport check failure stays visible until retried');
+  buttonLabeled(page.f, failedWorkHealth, '展开详情').props.onClick();
+  const expandedFailed = renderWorkHealth(transportFailedProps);
+  assert.match(text(expandedFailed), /环境体检通信失败/);
+  assert.match(text(expandedFailed), /可运行 · 0\.1\.62/);
+  assert.doesNotMatch(text(expandedFailed), /无法运行本机 Playground CLI/);
+
+  // R04: readiness CLI clipboard fallback renders via shared HealthCheckActions + HealthCheckCopyFeedback.
+  const fallbackProps = {
+    workspace: { workspaceId: 'ws', title: 'Lab' },
+    inspection: { kind: 'absent', codex: 'registered' },
+    cliResult: { status: 'not_found' },
+    authStatus: 'unauthenticated',
+  };
+  const beforeCopy = page.renderHome(fallbackProps);
+  await buttonLabeled(page.f, beforeCopy, '复制安装命令').props.onClick();
+  const afterCopy = page.renderHome(fallbackProps);
+  const fallbackCode = page.f.find(afterCopy, (node) => node.type === 'code' && node.props.className === 'pg-health-copy-fallback');
+  assert.ok(fallbackCode, 'shared HealthCheckCopyFeedback renders fallback command when clipboard is denied');
+  assert.equal(fallbackCode.props.role, 'status');
+  assert.equal(text(fallbackCode), 'curl -fsSL https://play.bohrium.com/install.sh | bash');
+});

@@ -7,6 +7,7 @@ import {
   driftStatusLabel,
   EnvironmentHealthList,
   evaluateHealthCheck,
+  HealthCheckRunButton,
   hostVersionSummary,
   publicVersion,
   useEnvironmentDiagnostics,
@@ -137,6 +138,7 @@ export function DiagnosticsPanel(props) {
     const browser = globalThis.navigator;
     const value = summary({
       ...props,
+      authStatus: health.effectiveAuthStatus,
       browser,
       cliDiag: health.cliDiag,
       credentialDrift: health.effectiveDrift,
@@ -171,12 +173,13 @@ export function DiagnosticsPanel(props) {
         h('p', null, msg('遇到异常时可检测环境或复制脱敏摘要用于反馈。',
           'Run a check or copy a token-free summary when troubleshooting or reporting an issue.')),
         h('div', { className: 'pg-settings-diagnostics-actions' },
-          typeof query === 'function' || typeof checkCli === 'function'
-            ? h('button', { type: 'button', className: 'pg-button', disabled: checkingDiag || health.cliDiag.state === 'checking', onClick: runCheck },
-              checkingDiag || health.cliDiag.state === 'checking'
-                ? msg('正在检测…', 'Checking…')
-                : envDiag ? msg('重新体检', 'Re-check') : msg('检测环境', 'Run check'))
-            : null,
+          HealthCheckRunButton({
+            checking: checkingDiag || health.cliDiag.state === 'checking',
+            hasResult: Boolean(envDiag),
+            onRunCheck: typeof query === 'function' || typeof checkCli === 'function' ? runCheck : undefined,
+            idleLabel: msg('检测环境', 'Run check'),
+            checkingLabel: msg('正在检测…', 'Checking…'),
+          }),
           h('button', { type: 'button', className: 'pg-button', onClick: copy }, msg('复制诊断信息', 'Copy diagnostics')),
           feedback.link)),
       feedback.fallback),

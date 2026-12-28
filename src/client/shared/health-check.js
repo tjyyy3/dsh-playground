@@ -162,6 +162,20 @@ export function writeHealthDismissed(dismissed, storage) {
   } catch { /* ignore storage errors */ }
 }
 
+export function resolveAuthStatus({ diagnostics, authStatus, authReason, checking = false } = {}) {
+  if (checking || authStatus === 'checking') return 'checking';
+  if (diagnostics?.auth) {
+    if (diagnostics.auth.authenticated) return 'authenticated';
+    if (['rejected', 'forbidden'].includes(diagnostics.auth.reason)) return 'invalid';
+    if (['network', 'unavailable'].includes(diagnostics.auth.reason)) return 'unavailable';
+    return 'unauthenticated';
+  }
+  if (authStatus === 'unauthenticated' && ['rejected', 'forbidden'].includes(authReason)) {
+    return 'invalid';
+  }
+  return authStatus;
+}
+
 /**
  * Evaluate the unified 4-item environment health check model.
  */
@@ -181,6 +195,12 @@ export function evaluateHealthCheck({
   const cliDiag = resolveCliDiagnostic({ liveCheck: diagnostics, cliResult, cliUpdate, checking: checkingDiagnostics });
   const cliAdvisory = visibleCliAdvisory(cliUpdate, cliResult);
   const effectiveDrift = diagnostics?.hasDrift ? diagnostics.credentialDrift : credentialDrift;
+  const effectiveAuthStatus = resolveAuthStatus({
+    diagnostics,
+    authStatus,
+    authReason,
+    checking: checkingDiagnostics,
+  });
   const installCopy = cliInstallCopyInfo(browser);
 
   // 1. DSH host compatibility
@@ -350,18 +370,6 @@ export function evaluateHealthCheck({
   }
 
   // 4. Playground account & credential alignment
-  let effectiveAuthStatus = authStatus;
-  if (authStatus === 'checking') {
-    effectiveAuthStatus = 'checking';
-  } else if (diagnostics?.auth) {
-    if (diagnostics.auth.authenticated) effectiveAuthStatus = 'authenticated';
-    else if (['rejected', 'forbidden'].includes(diagnostics.auth.reason)) effectiveAuthStatus = 'invalid';
-    else if (['network', 'unavailable'].includes(diagnostics.auth.reason)) effectiveAuthStatus = 'unavailable';
-    else effectiveAuthStatus = 'unauthenticated';
-  } else if (authStatus === 'unauthenticated' && ['rejected', 'forbidden'].includes(authReason)) {
-    effectiveAuthStatus = 'invalid';
-  }
-
   let accountItem;
   if (checkingDiagnostics || effectiveAuthStatus === 'checking') {
     accountItem = {
@@ -422,6 +430,18 @@ export function evaluateHealthCheck({
           'Workbench is signed in, but the local CLI token is invalid or expired. Review it in Account settings.'),
         actionKind: 'account',
       };
+    } else if (effectiveDrift?.status === 'cli_check_unavailable') {
+      accountItem = {
+        id: 'account',
+        title: msg('Playground 账号与凭据一致性', 'Account & credential alignment'),
+        status: 'warn',
+        blocking: false,
+        statusLabel: msg('未核实', 'Unverified'),
+        value: driftText,
+        detail: msg('工作台已登录，但暂时无法核对本机 CLI 凭据是否一致，请稍后重新体检或前往账号设置核对。',
+          'Workbench is signed in, but local CLI credential alignment could not be verified. Re-check later or review Account settings.'),
+        actionKind: 'account',
+      };
     } else {
       accountItem = {
         id: 'account',
@@ -447,6 +467,10 @@ export function evaluateHealthCheck({
     };
   }
 
+  const checkFailed = Boolean(!checkingDiagnostics && diagnostics?.checkFailed);
+  const hasPreservedDiagnostics = Boolean(
+    host.compatible !== null || cliDiag.state === 'version' || cliDiag.state === 'not_found',
+  );
   const items = [hostItem, subagentItem, cliItem, accountItem];
   const passCount = items.filter((item) => item.status === 'pass').length;
   const hasFail = items.some((item) => item.status === 'fail');
@@ -455,9 +479,9 @@ export function evaluateHealthCheck({
   const hasAdvisory = items.some((item) => item.status === 'warn' && !item.blocking);
   const hasOptional = items.some((item) => item.status === 'optional');
   const isChecking = items.some((item) => item.status === 'checking');
-  const allPassed = passCount === items.length;
+  const allPassed = passCount === items.length && !checkFailed;
   const overallTone = hasFail ? 'fail'
-    : hasWarn ? 'warn'
+    : (hasWarn || checkFailed) ? 'warn'
       : allPassed ? 'pass'
         : isChecking ? 'checking'
           : 'optional';
@@ -467,6 +491,8 @@ export function evaluateHealthCheck({
     passCount,
     total: items.length,
     allPassed,
+    checkFailed,
+    hasPreservedDiagnostics,
     hasFail,
     hasWarn,
     hasBlocking,
@@ -476,6 +502,7 @@ export function evaluateHealthCheck({
     overallTone,
     cliDiag,
     effectiveDrift,
+    effectiveAuthStatus,
     host,
     installCopy,
   };
@@ -487,6 +514,10 @@ function preserveDiagnosticsSnapshot(previous, overrides) {
     ...(previous?.hostVersion ? { hostVersion: previous.hostVersion } : {}),
     ...(typeof previous?.hostCompatible === 'boolean' ? { hostCompatible: previous.hostCompatible } : {}),
     ...(previous?.hostMinimum ? { hostMinimum: previous.hostMinimum } : {}),
+    ...(previous?.cliStatus !== undefined ? { cliStatus: previous.cliStatus } : {}),
+    ...(previous?.cliVersion !== undefined ? { cliVersion: previous.cliVersion } : {}),
+    ...(previous?.cliObservedAt !== undefined ? { cliObservedAt: previous.cliObservedAt } : {}),
+    ...(previous?.auth ? { auth: previous.auth } : {}),
     ...overrides,
   };
 }
@@ -517,10 +548,10 @@ export function useEnvironmentDiagnostics({
   const checkingRef = React.useRef(checking);
   checkingRef.current = checking;
 
-  const commitFailure = (startedSeq) => {
+  const commitFailure = (startedSeq, errorCode = 'transport_failed') => {
     const failedSnapshot = preserveDiagnosticsSnapshot(activeCheckRef.current, {
-      cliVersion: 'unknown',
-      cliStatus: 'failed',
+      checkFailed: true,
+      checkError: errorCode,
       startedSeq,
       revision: nextDiagnosticsSequence(),
       updatedAt: Date.now(),
@@ -562,10 +593,10 @@ export function useEnvironmentDiagnostics({
         setLocalCheck(snapshot);
         onResult?.(snapshot);
       } else {
-        commitFailure(startedSeq);
+        commitFailure(startedSeq, typeof result?.error === 'string' && result.error ? result.error : 'failed');
       }
     } catch {
-      if (request.isCurrent()) commitFailure(startedSeq);
+      if (request.isCurrent()) commitFailure(startedSeq, 'transport_failed');
     } finally {
       if (request.isCurrent()) {
         checkingRef.current = false;
@@ -611,25 +642,18 @@ function statusGlyph(status) {
   }
 }
 
-export function EnvironmentHealthList({
-  summary,
-  layout = 'stack',
-  onOpenAccount,
-  onOpenUpdates,
-  onSelectWorkspace,
-  onRecheckSubagent,
-  onRunCheck,
-  onCheckCli,
-  checking = false,
-}) {
-  usePluginLanguage();
+export function useCliInstallCopy(installCopy) {
   const copyScope = useRequestScope([]);
   const [copyState, setCopyState] = React.useState(null);
 
   const copyInstallCommand = async () => {
     const request = copyScope.begin('copy-install');
     if (!request) return;
-    const { command } = summary.installCopy;
+    const command = installCopy?.command;
+    if (!command) {
+      request.finish();
+      return;
+    }
     setCopyState(null);
     try {
       if (!globalThis.navigator?.clipboard?.writeText) throw new Error('clipboard unavailable');
@@ -642,54 +666,170 @@ export function EnvironmentHealthList({
     }
   };
 
-  const renderActions = (item) => {
-    const controls = [];
-    if (item.actionKind === 'updates' && onOpenUpdates) {
-      controls.push(h('button', { key: 'updates', type: 'button', className: 'pg-button pg-health-action', onClick: onOpenUpdates },
-        msg('查看版本', 'View version')));
-    }
-    if (item.actionKind === 'workspace' && onSelectWorkspace) {
-      controls.push(h('button', { key: 'workspace', type: 'button', className: 'pg-button pg-health-action', onClick: onSelectWorkspace },
-        msg('选择工作区', 'Choose workspace')));
-    }
-    if (item.actionKind === 'recheck_subagent' && (onRecheckSubagent || onRunCheck)) {
-      controls.push(h('button', { key: 'recheck-subagent', type: 'button', className: 'pg-button pg-health-action', onClick: onRecheckSubagent || onRunCheck },
-        msg('重新检查', 'Re-check')));
-    }
-    if (item.actionKind === 'check_cli' && (onRunCheck || onCheckCli)) {
-      controls.push(h('button', { key: 'check-cli', type: 'button', className: 'pg-button pg-health-action', disabled: checking,
-        onClick: onRunCheck || onCheckCli }, msg('检测 CLI', 'Check CLI')));
-      controls.push(h('a', { key: 'guide', className: 'pg-button pg-health-action', href: CLI_GUIDE_URL, target: '_blank', rel: 'noopener noreferrer' },
-        msg('安装指南', 'Install guide')));
-    }
-    if (item.actionKind === 'install_cli' || item.actionKind === 'install_cli_recheck') {
-      if (item.actionKind === 'install_cli_recheck' && (onRunCheck || onCheckCli)) {
-        controls.push(h('button', { key: 'recheck-cli', type: 'button', className: 'pg-button pg-health-action', disabled: checking,
-          onClick: onRunCheck || onCheckCli }, msg('重新检测', 'Re-check')));
-      }
-      controls.push(h('button', { key: 'copy-cli', type: 'button', className: 'pg-button pg-health-action', onClick: copyInstallCommand },
-        copyState?.status === 'copied' ? msg('已复制', 'Copied') : summary.installCopy.buttonLabel));
-      controls.push(h('a', { key: 'guide', className: 'pg-button pg-health-action', href: CLI_GUIDE_URL, target: '_blank', rel: 'noopener noreferrer' },
-        msg('安装指南', 'Install guide')));
-    }
-    if (item.actionKind === 'cli_guide') {
-      controls.push(h('a', { key: 'guide', className: 'pg-button pg-health-action', href: CLI_GUIDE_URL, target: '_blank', rel: 'noopener noreferrer' },
-        msg('更新指南', 'Update guide')));
-    }
-    if ((item.actionKind === 'account' || item.actionKind === 'account_signin') && onOpenAccount) {
-      controls.push(h('button', { key: 'account', type: 'button', className: 'pg-button pg-health-action', onClick: onOpenAccount },
-        item.actionKind === 'account_signin' ? msg('去登录', 'Sign in') : msg('前往账号设置', 'Account settings')));
-    }
-    if (!controls.length) return null;
-    const showFallback = (item.actionKind === 'install_cli' || item.actionKind === 'install_cli_recheck') && copyState?.status === 'fallback';
-    const showCopiedStatus = (item.actionKind === 'install_cli' || item.actionKind === 'install_cli_recheck') && copyState?.status === 'copied';
-    return h('div', { className: 'pg-health-item-actions' },
-      controls,
-      showCopiedStatus ? h('span', { className: 'pg-health-copy-status', role: 'status' }, msg('已复制到剪贴板', 'Copied to clipboard')) : null,
-      showFallback ? h('code', { className: 'pg-health-copy-fallback', role: 'status' }, copyState.value) : null);
-  };
+  return { copyState, copyInstallCommand };
+}
 
-  return h('ul', { className: 'pg-health-list', 'data-layout': layout, 'aria-label': msg('环境体检项', 'Environment health checks') },
+export function HealthCheckCopyFeedback({ item, copyState } = {}) {
+  if (!item || (item.actionKind !== 'install_cli' && item.actionKind !== 'install_cli_recheck')) {
+    return null;
+  }
+  if (copyState?.status === 'copied') {
+    return h('span', { className: 'pg-health-copy-status', role: 'status' },
+      msg('已复制到剪贴板', 'Copied to clipboard'));
+  }
+  if (copyState?.status === 'fallback') {
+    return h('code', { className: 'pg-health-copy-fallback', role: 'status' }, copyState.value);
+  }
+  return null;
+}
+
+export function HealthCheckTransportNotice({ summary } = {}) {
+  if (!summary?.checkFailed) return null;
+  const notice = summary.hasPreservedDiagnostics
+    ? msg('环境体检通信失败，未能连接 DSH 宿主；已保留此前已核实的结果，请稍后重新体检。',
+      'Diagnostics request failed to reach the DSH host. Previously verified results are preserved; re-check later.')
+    : msg('环境体检通信失败，未能从 DSH 宿主获取最新状态，请稍后重试。',
+      'Diagnostics request failed to reach the DSH host. Try again later.');
+  return h('p', { className: 'pg-health-transport-error', role: 'status', 'data-health-error': 'transport' }, notice);
+}
+
+export function HealthCheckRunButton({
+  checking = false,
+  hasResult = false,
+  onRunCheck,
+  className = 'pg-button',
+  idleLabel = msg('一键体检', 'Run check'),
+  checkingLabel = msg('正在体检…', 'Checking…'),
+  recheckLabel = msg('重新体检', 'Re-check'),
+} = {}) {
+  if (typeof onRunCheck !== 'function') return null;
+  return h('button', {
+    type: 'button',
+    className,
+    disabled: checking,
+    onClick: onRunCheck,
+  }, checking ? checkingLabel : hasResult ? recheckLabel : idleLabel);
+}
+
+export function HealthCheckActions({
+  item,
+  variant = 'list',
+  installCopy,
+  copyState,
+  onCopyInstall,
+  checking = false,
+  onOpenAccount,
+  onOpenUpdates,
+  onSelectWorkspace,
+  onRecheckSubagent,
+  onRunCheck,
+  onCheckCli,
+  includeGuide = variant === 'list',
+  includeFeedback = variant === 'list',
+} = {}) {
+  if (!item) return null;
+  const { actionKind } = item;
+  const triggerCliCheck = onRunCheck || onCheckCli;
+
+  if (variant === 'blocker') {
+    if (actionKind === 'account' && onOpenAccount) {
+      return h('button', { type: 'button', className: 'pg-button pg-primary', onClick: onOpenAccount },
+        msg('前往账号设置', 'Account settings'));
+    }
+    if (actionKind === 'updates' && onOpenUpdates) {
+      return h('button', { type: 'button', className: 'pg-button pg-primary', onClick: onOpenUpdates },
+        msg('查看版本', 'View version'));
+    }
+    if (actionKind === 'install_cli_recheck' && triggerCliCheck) {
+      return h('button', { type: 'button', className: 'pg-button', disabled: checking, onClick: triggerCliCheck },
+        msg('重新检测', 'Re-check'));
+    }
+    return null;
+  }
+
+  const buttonClass = variant === 'list' ? 'pg-button pg-health-action' : 'pg-button';
+  const controls = [];
+
+  if ((actionKind === 'updates' || (variant === 'readiness' && item.id === 'host')) && onOpenUpdates) {
+    controls.push(h('button', { key: 'updates', type: 'button', className: buttonClass, onClick: onOpenUpdates },
+      msg('查看版本', 'View version')));
+  }
+  if (actionKind === 'workspace' && onSelectWorkspace) {
+    controls.push(h('button', { key: 'workspace', type: 'button', className: buttonClass, onClick: onSelectWorkspace },
+      msg('选择工作区', 'Choose workspace')));
+  }
+  if ((actionKind === 'recheck_subagent' || (variant === 'readiness' && item.id === 'subagent' && actionKind !== 'workspace'))
+    && (onRecheckSubagent || onRunCheck)) {
+    controls.push(h('button', {
+      key: 'recheck-subagent',
+      type: 'button',
+      className: buttonClass,
+      onClick: onRecheckSubagent || onRunCheck,
+    }, variant === 'readiness' ? msg('检查子智能体', 'Check subagents') : msg('重新检查', 'Re-check')));
+  }
+  if (actionKind === 'check_cli' && triggerCliCheck) {
+    controls.push(h('button', { key: 'check-cli', type: 'button', className: buttonClass, disabled: checking, onClick: triggerCliCheck },
+      msg('检测 CLI', 'Check CLI')));
+    if (includeGuide) {
+      controls.push(h('a', { key: 'guide', className: buttonClass, href: CLI_GUIDE_URL, target: '_blank', rel: 'noopener noreferrer' },
+        msg('安装指南', 'Install guide')));
+    }
+  }
+  if (actionKind === 'install_cli' || actionKind === 'install_cli_recheck') {
+    if (actionKind === 'install_cli_recheck' && triggerCliCheck) {
+      controls.push(h('button', { key: 'recheck-cli', type: 'button', className: buttonClass, disabled: checking, onClick: triggerCliCheck },
+        msg('重新检测', 'Re-check')));
+    }
+    if (onCopyInstall && installCopy) {
+      controls.push(h('button', { key: 'copy-cli', type: 'button', className: buttonClass, onClick: onCopyInstall },
+        copyState?.status === 'copied' ? msg('已复制', 'Copied') : installCopy.buttonLabel));
+    }
+    if (includeGuide) {
+      controls.push(h('a', { key: 'guide', className: buttonClass, href: CLI_GUIDE_URL, target: '_blank', rel: 'noopener noreferrer' },
+        msg('安装指南', 'Install guide')));
+    }
+  }
+  if (actionKind === 'cli_guide') {
+    controls.push(h('a', { key: 'guide', className: buttonClass, href: CLI_GUIDE_URL, target: '_blank', rel: 'noopener noreferrer' },
+      msg('更新指南', 'Update guide')));
+  }
+  if ((actionKind === 'account' || actionKind === 'account_signin' || (variant === 'readiness' && item.id === 'account')) && onOpenAccount) {
+    const accountLabel = actionKind === 'account'
+      ? msg('前往账号设置', 'Account settings')
+      : actionKind === 'account_signin'
+        ? (variant === 'readiness' ? msg('用 API 令牌登录', 'Sign in with an API token') : msg('去登录', 'Sign in'))
+        : item.status === 'pass'
+          ? msg('查看账号', 'View account')
+          : msg('用 API 令牌登录', 'Sign in with an API token');
+    controls.push(h('button', { key: 'account', type: 'button', className: buttonClass, onClick: onOpenAccount }, accountLabel));
+  }
+
+  if (!controls.length) return null;
+  if (variant === 'readiness') {
+    return controls.length === 1
+      ? controls[0]
+      : h('span', { className: 'pg-home-readiness-actions' }, controls);
+  }
+  return h('div', { className: 'pg-health-item-actions' },
+    controls,
+    includeFeedback ? HealthCheckCopyFeedback({ item, copyState }) : null);
+}
+
+export function EnvironmentHealthList({
+  summary,
+  layout = 'stack',
+  onOpenAccount,
+  onOpenUpdates,
+  onSelectWorkspace,
+  onRecheckSubagent,
+  onRunCheck,
+  onCheckCli,
+  checking = false,
+}) {
+  usePluginLanguage();
+  const { copyState, copyInstallCommand } = useCliInstallCopy(summary.installCopy);
+
+  const list = h('ul', { className: 'pg-health-list', 'data-layout': layout, 'aria-label': msg('环境体检项', 'Environment health checks') },
     summary.items.map((item) => h('li', { key: item.id, className: 'pg-health-item', 'data-check': item.id, 'data-status': item.status },
       h('span', { className: 'pg-health-mark', 'aria-hidden': true }, statusGlyph(item.status)),
       h('div', { className: 'pg-health-body' },
@@ -697,18 +837,38 @@ export function EnvironmentHealthList({
           h('strong', { className: 'pg-health-title' }, item.title),
           h('span', { className: 'pg-health-pill', 'data-status': item.status }, item.statusLabel)),
         h('p', { className: 'pg-health-detail' }, item.detail),
-        renderActions(item)))));
+        HealthCheckActions({
+          item,
+          variant: 'list',
+          installCopy: summary.installCopy,
+          copyState,
+          onCopyInstall: copyInstallCommand,
+          checking,
+          onOpenAccount,
+          onOpenUpdates,
+          onSelectWorkspace,
+          onRecheckSubagent,
+          onRunCheck,
+          onCheckCli,
+        })))));
+
+  return summary.checkFailed
+    ? h(React.Fragment, null, HealthCheckTransportNotice({ summary }), list)
+    : list;
 }
 
 export function healthSummaryHeadline(summary) {
-  if (summary.allPassed) {
-    return msg(`环境就绪 · ${summary.passCount}/${summary.total}`, `Environment ready · ${summary.passCount}/${summary.total}`);
-  }
   if (summary.isChecking) {
     return msg('环境体检 · 检测中…', 'Environment check · Checking…');
   }
+  if (summary.allPassed) {
+    return msg(`环境就绪 · ${summary.passCount}/${summary.total}`, `Environment ready · ${summary.passCount}/${summary.total}`);
+  }
   if (summary.hasBlocking) {
     return msg(`环境体检 · ${summary.passCount}/${summary.total}（需处理）`, `Environment check · ${summary.passCount}/${summary.total} (action needed)`);
+  }
+  if (summary.checkFailed) {
+    return msg(`环境体检 · ${summary.passCount}/${summary.total}（检测失败）`, `Environment check · ${summary.passCount}/${summary.total} (check failed)`);
   }
   if (summary.hasAdvisory) {
     return msg(`环境体检 · ${summary.passCount}/${summary.total}（有提示）`, `Environment check · ${summary.passCount}/${summary.total} (advisory)`);
@@ -729,7 +889,8 @@ export function MyWorkHealth({
   const [dismissed, setDismissed] = React.useState(() => readHealthDismissed());
   const [expanded, setExpanded] = React.useState(false);
 
-  const canDismiss = !summary.allPassed && !summary.hasBlocking && (summary.hasOptional || summary.hasAdvisory) && !dismissed;
+  const canDismiss = !summary.allPassed && !summary.hasBlocking && !summary.checkFailed
+    && (summary.hasOptional || summary.hasAdvisory) && !dismissed;
   const primaryBlocker = summary.hasBlocking ? summary.items.find((item) => item.blocking) : null;
 
   const dismiss = () => {
@@ -738,33 +899,20 @@ export function MyWorkHealth({
     setExpanded(false);
   };
 
-  const renderBlockerAction = () => {
-    if (!primaryBlocker) return null;
-    if (primaryBlocker.actionKind === 'account' && actions?.settings) {
-      return h('button', { type: 'button', className: 'pg-button pg-primary', onClick: actions.settings },
-        msg('前往账号设置', 'Account settings'));
-    }
-    if (primaryBlocker.actionKind === 'updates' && actions?.versions) {
-      return h('button', { type: 'button', className: 'pg-button pg-primary', onClick: actions.versions },
-        msg('查看版本', 'View version'));
-    }
-    if (primaryBlocker.actionKind === 'install_cli_recheck' && canCheck) {
-      return h('button', { type: 'button', className: 'pg-button', disabled: checking, onClick: onRunCheck || checkCli },
-        msg('重新检测', 'Re-check'));
-    }
-    return null;
-  };
-
   const headline = healthSummaryHeadline(summary);
   const inlineNote = primaryBlocker
     ? primaryBlocker.statusLabel
-    : null;
+    : summary.checkFailed
+      ? (summary.hasPreservedDiagnostics
+        ? msg('体检通信失败，已保留上次结果', 'Check failed; previous results kept')
+        : msg('体检通信失败', 'Check failed'))
+      : null;
 
   return h('div', {
     className: 'pg-home-work-health',
     'data-tone': summary.overallTone,
     'data-blocking': summary.hasBlocking ? 'true' : 'false',
-    'data-dismissed': dismissed && !summary.hasBlocking ? 'true' : 'false',
+    'data-dismissed': dismissed && !summary.hasBlocking && !summary.checkFailed ? 'true' : 'false',
     'data-expanded': expanded ? 'true' : 'false',
     'aria-label': msg('环境体检', 'Environment health check'),
   },
@@ -774,10 +922,21 @@ export function MyWorkHealth({
         h('strong', { className: 'pg-home-work-health-title' }, headline),
         inlineNote ? h('span', { className: 'pg-home-work-health-note' }, inlineNote) : null),
       h('div', { className: 'pg-home-work-health-controls' },
-        renderBlockerAction(),
+        HealthCheckActions({
+          item: primaryBlocker,
+          variant: 'blocker',
+          checking,
+          onOpenAccount: actions?.settings,
+          onOpenUpdates: actions?.versions,
+          onRunCheck: canCheck ? (onRunCheck || checkCli) : undefined,
+          onCheckCli: canCheck ? checkCli : undefined,
+        }),
         canCheck && primaryBlocker?.actionKind !== 'install_cli_recheck'
-          ? h('button', { type: 'button', className: 'pg-button', disabled: checking, onClick: onRunCheck },
-            checking ? msg('正在体检…', 'Checking…') : diagnostics ? msg('重新体检', 'Re-check') : msg('一键体检', 'Run check'))
+          ? HealthCheckRunButton({
+            checking,
+            hasResult: Boolean(diagnostics),
+            onRunCheck,
+          })
           : null,
         canDismiss
           ? h('button', { type: 'button', className: 'pg-button pg-health-dismiss', onClick: dismiss },
