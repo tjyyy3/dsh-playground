@@ -993,7 +993,20 @@ export function StarfieldView({
     [sotaRetryState, authScope],
   );
   React.useEffect(() => {
-    setSotaRetryState({ authScope, retries: new Map() });
+    setSotaRetryState((previous) => {
+      if (previous.authScope !== authScope) {
+        return { authScope, retries: new Map() };
+      }
+      if (!previous.retries.size) return previous;
+      const targetSet = new Set(sotaTargets);
+      let pruned = false;
+      const nextMap = new Map();
+      for (const [key, retryAt] of previous.retries) {
+        if (targetSet.has(key)) nextMap.set(key, retryAt);
+        else pruned = true;
+      }
+      return pruned ? { authScope, retries: nextMap } : previous;
+    });
   }, [authScope, sotaSig]);
   React.useEffect(() => {
     if (!active || !query || !sotaTargets.length) return undefined;

@@ -2804,3 +2804,156 @@ test('[B04-backoff] unrelated challenge TTL expiry does not bypass a failed chal
   mounted.update();
   assert.deepEqual(counts, { chA: 2, chB: 1 }, 'chA retries right after its 5-minute backoff elapses');
 });
+
+test('[B04-chC-1] adding a new challenge chC after partial failure preserves the retained failed challenge 5-minute retry', async (t) => {
+  const startMs = Date.UTC(2026, 11, 24, 10, 0, 0);
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: startMs });
+  const counts = { chA: 0, chB: 0, chC: 0 };
+  let failA = true;
+  let extraTasks = [];
+  const f = await submitFixture(t, {
+    account: 'acct-b04-chc-preserve',
+    platformBase: railBase,
+    sessions: [],
+    query: async (input) => {
+      if (input.action === 'atlas_schedules') return { ok: true, memberships: {} };
+      if (input.action === 'my_attempts') {
+        const items = [
+          { id: 1, challengeId: 'chA', challengeTitle: 'A', baseUrl: railBase, score: 70, scoringState: { scoreIsFinal: true } },
+          { id: 2, challengeId: 'chB', challengeTitle: 'B', baseUrl: railBase, score: 75, scoringState: { scoreIsFinal: true } },
+        ];
+        return { ok: true, baseUrl: railBase, items, attemptEvidence: items };
+      }
+      if (input.action === 'challenge_leaderboard') {
+        if (input.challengeId in counts) counts[input.challengeId] += 1;
+        if (input.challengeId === 'chA' && failA) return { ok: false };
+        return { ok: true, sota: { score: 90 } };
+      }
+      return { ok: true };
+    },
+  });
+  const mounted = renderWithEffects(
+    f,
+    f.page,
+    (node, extra) => f.expand(
+      f.render(node.type, { ...node.props, active: true, workspaceTasks: extraTasks, ...extra }),
+      ['SubmitPage', 'StarfieldView', 'StarfieldInspectorRail', 'OfficialProgressChart'],
+      'starfield-b04-chc-preserve',
+    ),
+  );
+  t.after(() => mounted.unmount());
+
+  let tree = mounted.update();
+  f.find(tree, (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+  mounted.update();
+  await settle();
+  mounted.update();
+  await settle();
+  mounted.update();
+  assert.deepEqual(counts, { chA: 1, chB: 1, chC: 0 }, 'initial batch queries chA (fails) and chB (succeeds)');
+
+  // T+1m: add new challenge chC via workspaceTasks (changes sotaSig while authScope stays identical).
+  failA = false;
+  t.mock.timers.tick(1 * 60 * 1000);
+  extraTasks = [{ childId: 'w-c', state: 'ended', challenge: { id: 'chC', title: 'C', baseUrl: railBase } }];
+  mounted.update();
+  await settle();
+  mounted.update();
+  assert.deepEqual(counts, { chA: 1, chB: 1, chC: 1 }, 'adding chC fetches only chC without retrying chA early');
+
+  // T+5m (4m later): chA retries right on its original 5-minute deadline instead of missing retry!
+  t.mock.timers.tick(4 * 60 * 1000 + 1);
+  mounted.update();
+  await settle();
+  mounted.update();
+  assert.deepEqual(counts, { chA: 2, chB: 1, chC: 1 }, 'retained failed chA still retries at its 5-minute deadline after chC was added');
+});
+
+test('[B04-chC-2] adding chC does not clear retained backoff or trigger early retry at 2 minutes on unrelated TTL expiry', async (t) => {
+  const startMs = Date.UTC(2026, 11, 24, 12, 0, 0);
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: startMs });
+  const counts = { chA: 0, chB: 0, chC: 0 };
+  let failA = true;
+  let extraTasks = [];
+  const authScope = JSON.stringify([railBase, 'acct-b04-chc-backoff']);
+  const storage = new Map([
+    // Staggered cache: chA expires at T+1m, chB expires at T+3m.
+    ['playground.starfield.sota.v1', JSON.stringify({
+      authScope,
+      savedAt: startMs,
+      entries: [
+        [JSON.stringify([railBase, 'chA']), 80, startMs - 59 * 60 * 1000],
+        [JSON.stringify([railBase, 'chB']), 90, startMs - 57 * 60 * 1000],
+      ],
+    })],
+  ]);
+  const f = await submitFixture(t, {
+    account: 'acct-b04-chc-backoff',
+    platformBase: railBase,
+    sessions: [],
+    browser: { localStorage: { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)) } },
+    query: async (input) => {
+      if (input.action === 'atlas_schedules') return { ok: true, memberships: {} };
+      if (input.action === 'my_attempts') {
+        const items = [
+          { id: 1, challengeId: 'chA', challengeTitle: 'A', baseUrl: railBase, score: 70, scoringState: { scoreIsFinal: true } },
+          { id: 2, challengeId: 'chB', challengeTitle: 'B', baseUrl: railBase, score: 75, scoringState: { scoreIsFinal: true } },
+        ];
+        return { ok: true, baseUrl: railBase, items, attemptEvidence: items };
+      }
+      if (input.action === 'challenge_leaderboard') {
+        if (input.challengeId in counts) counts[input.challengeId] += 1;
+        if (input.challengeId === 'chA' && failA) return { ok: false };
+        return { ok: true, sota: { score: 92 } };
+      }
+      return { ok: true };
+    },
+  });
+  const mounted = renderWithEffects(
+    f,
+    f.page,
+    (node, extra) => f.expand(
+      f.render(node.type, { ...node.props, active: true, workspaceTasks: extraTasks, ...extra }),
+      ['SubmitPage', 'StarfieldView', 'StarfieldInspectorRail', 'OfficialProgressChart'],
+      'starfield-b04-chc-backoff',
+    ),
+  );
+  t.after(() => mounted.unmount());
+
+  let tree = mounted.update();
+  f.find(tree, (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+  mounted.update();
+  await settle();
+  mounted.update();
+  assert.deepEqual(counts, { chA: 0, chB: 0, chC: 0 });
+
+  // T+1m: chA expires and fails -> enters 5-minute backoff until T+6m.
+  t.mock.timers.tick(1 * 60 * 1000 + 1);
+  mounted.update();
+  await settle();
+  mounted.update();
+  assert.deepEqual(counts, { chA: 1, chB: 0, chC: 0 });
+
+  // T+2m: add new challenge chC (changes sotaSig) -> fetches chC only and keeps chA backoff intact.
+  failA = false;
+  t.mock.timers.tick(1 * 60 * 1000);
+  extraTasks = [{ childId: 'w-c2', state: 'ended', challenge: { id: 'chC', title: 'C', baseUrl: railBase } }];
+  mounted.update();
+  await settle();
+  mounted.update();
+  assert.deepEqual(counts, { chA: 1, chB: 0, chC: 1 }, 'adding chC does not clear chA backoff or retry chA');
+
+  // T+3m (only 2m after chA failed): chB TTL expires -> ONLY chB refreshes; chA stays in backoff!
+  t.mock.timers.tick(1 * 60 * 1000 + 1);
+  mounted.update();
+  await settle();
+  mounted.update();
+  assert.deepEqual(counts, { chA: 1, chB: 1, chC: 1 }, 'unrelated chB TTL expiry at 2m does not retry chA early after chC was added');
+
+  // T+6m (5m after chA failed): chA retries right on schedule and succeeds.
+  t.mock.timers.tick(3 * 60 * 1000 + 1);
+  mounted.update();
+  await settle();
+  mounted.update();
+  assert.deepEqual(counts, { chA: 2, chB: 1, chC: 1 }, 'chA retries at T+6m once its 5-minute backoff completes');
+});
