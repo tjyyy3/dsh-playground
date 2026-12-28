@@ -3,11 +3,13 @@ import { createServer } from 'node:http';
 import test from 'node:test';
 
 import {
+  buildUserAgent,
   challengeLifecycleState,
   createPlaygroundClient,
   normalizeApiBase,
   normalizeAttempt,
   PlaygroundApiError,
+  readManifestVersion,
 } from '../lib/api.js';
 import {
   formatAttempt,
@@ -1636,4 +1638,84 @@ test('[081] listChallenges and getChallenge preserve valid startsAt, endsAt, and
   assert.equal(detail.startsAt, '2026-01-01T00:00:00Z');
   assert.equal(detail.endsAt, '2026-06-01T12:00:00+08:00');
   assert.equal(detail.deadline, '2026-06-01 04:00:00');
+});
+
+test('[G0] buildUserAgent formats RFC 9110 plugin User-Agent and createPlaygroundClient sends it on API and schedule reads', async () => {
+  assert.equal(
+    buildUserAgent('0.9.0-beta.3'),
+    'dsh-playground/0.9.0-beta.3 (+https://github.com/tjyyy3/dsh-playground)',
+  );
+  assert.equal(
+    buildUserAgent('1.2.3'),
+    'dsh-playground/1.2.3 (+https://github.com/tjyyy3/dsh-playground)',
+  );
+  for (const bad of [null, undefined, '', 'not-semver', '1.0.0\r\nX-Evil: 1', 'alice@hostname', '1.0.0 (unclosed']) {
+    assert.equal(
+      buildUserAgent(bad),
+      'dsh-playground/unknown (+https://github.com/tjyyy3/dsh-playground)',
+    );
+  }
+
+  const manifestVersion = readManifestVersion();
+  assert.ok(manifestVersion, 'package.json exposes a valid SemVer version');
+  const expectedDefaultUa = buildUserAgent(manifestVersion);
+
+  const seen = [];
+  const client = createPlaygroundClient({
+    baseUrl: 'https://example.test',
+    fetchImpl: async (url, init) => {
+      const headers = new Headers(init?.headers);
+      seen.push({
+        url: String(url),
+        userAgent: headers.get('user-agent'),
+        customHeaders: [...headers.keys()].filter((name) => name.startsWith('x-')),
+      });
+      const href = String(url);
+      if (href.includes('/api/challenges')) {
+        return jsonResponse({ total: 0, items: [] });
+      }
+      if (href.endsWith('/assets/index-test.js')) {
+        return new Response('export const schedule = {};', { status: 200, headers: { 'content-type': 'application/javascript' } });
+      }
+      return new Response('<!doctype html><script type="module" src="/assets/index-test.js"></script>', {
+        status: 200,
+        headers: { 'content-type': 'text/html' },
+      });
+    },
+  });
+
+  await client.listChallenges();
+  await client.getCompetitionSchedules({ force: true }).catch(() => {});
+
+  assert.ok(seen.some((entry) => entry.url.includes('/api/challenges')), 'captured REST API request');
+  assert.ok(seen.some((entry) => !entry.url.includes('/api/') && !entry.url.endsWith('.js')), 'captured public schedule HTML request');
+  assert.ok(seen.some((entry) => entry.url.endsWith('/assets/index-test.js')), 'captured public schedule JS bundle request');
+  for (const entry of seen) {
+    assert.equal(entry.userAgent, expectedDefaultUa, `expected User-Agent on ${entry.url}`);
+    assert.deepEqual(entry.customHeaders, [], `no custom X-* headers on ${entry.url}`);
+  }
+
+  let versionedUa;
+  const versionedClient = createPlaygroundClient({
+    baseUrl: 'https://example.test',
+    readVersion: () => '9.9.9-beta.1',
+    fetchImpl: async (_url, init) => {
+      versionedUa = new Headers(init?.headers).get('user-agent');
+      return jsonResponse({ total: 0, items: [] });
+    },
+  });
+  await versionedClient.listChallenges();
+  assert.equal(versionedUa, 'dsh-playground/9.9.9-beta.1 (+https://github.com/tjyyy3/dsh-playground)');
+
+  let fallbackUa;
+  const fallbackClient = createPlaygroundClient({
+    baseUrl: 'https://example.test',
+    readVersion: () => 'invalid/user@host',
+    fetchImpl: async (_url, init) => {
+      fallbackUa = new Headers(init?.headers).get('user-agent');
+      return jsonResponse({ total: 0, items: [] });
+    },
+  });
+  await fallbackClient.listChallenges();
+  assert.equal(fallbackUa, 'dsh-playground/unknown (+https://github.com/tjyyy3/dsh-playground)');
 });

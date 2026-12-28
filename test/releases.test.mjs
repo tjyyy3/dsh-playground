@@ -924,8 +924,59 @@ test('importing the release module never reads the package version or fails on a
   await writeFile(join(directory, 'package.json'), '{"type":"module","version":"broken"}');
   for (const file of ['releases.js', 'release-versions.js', 'api.js', 'redaction.js', 'timestamp.js', 'task/evidence.js']) await copyFile(new URL(`../lib/${file}`, import.meta.url), join(directory, 'lib', file));
   const imported = await import(pathToFileURL(join(directory, 'lib/releases.js')).href);
+  const importedApi = await import(pathToFileURL(join(directory, 'lib/api.js')).href);
   await writeFile(join(directory, 'package.json'), '{"type":"module","version":"1.0.0"}');
   assert.equal((await imported.queryReleases({ check: false })).currentVersion, '1.0.0');
+  assert.equal(importedApi.readManifestVersion(), '1.0.0');
   await writeFile(join(directory, 'package.json'), 'not json');
   assert.equal((await imported.queryReleases({ check: false })).error, 'version_unavailable');
+  assert.equal(importedApi.readManifestVersion(), null);
+});
+
+test('[G0] release checks send RFC 9110 User-Agent on npm dist-tags, metadata, tarball HEAD, and GitHub Releases', async () => {
+  const npmSeen = [];
+  const npmCheck = createReleaseQuery({
+    channel: 'stable',
+    readVersion: () => '0.8.0',
+    pluginManager: () => ({ listBundles: async () => [{ name: 'dsh-playground', version: '0.8.0', update: 'registry' }] }),
+    fetchImpl: async (url, init) => {
+      const headers = new Headers(init?.headers);
+      npmSeen.push({ url, method: init?.method, userAgent: headers.get('user-agent') });
+      if (url.endsWith('/dist-tags')) return Response.json({ latest: '0.9.0' });
+      if (url.endsWith('/0.9.0')) {
+        return Response.json({
+          name: 'dsh-playground',
+          version: '0.9.0',
+          dist: { tarball: 'https://registry.npmjs.org/dsh-playground/-/dsh-playground-0.9.0.tgz' },
+        });
+      }
+      return new Response(null, { status: 200 });
+    },
+  });
+  const npmResult = await npmCheck({ check: true });
+  assert.equal(npmResult.status, 'ready');
+  assert.equal(npmSeen.length, 3);
+  for (const entry of npmSeen) {
+    assert.equal(entry.userAgent, 'dsh-playground/0.8.0 (+https://github.com/tjyyy3/dsh-playground)', entry.url);
+  }
+
+  const githubSeen = [];
+  const githubCheck = createReleaseQuery({
+    channel: 'beta',
+    readVersion: () => '0.9.0-beta.3',
+    pluginManager: () => ({ listBundles: async () => [{ name: 'dsh-playground', version: '0.9.0-beta.3', update: 'git' }] }),
+    fetchImpl: async (url, init) => {
+      githubSeen.push({ url, userAgent: new Headers(init?.headers).get('user-agent') });
+      return Response.json([{
+        draft: false,
+        prerelease: true,
+        tag_name: 'v0.9.0-beta.4',
+        body: `Commit: ${sha}`,
+      }]);
+    },
+  });
+  const githubResult = await githubCheck({ check: true });
+  assert.equal(githubResult.status, 'ready');
+  assert.equal(githubSeen.length, 1);
+  assert.equal(githubSeen[0].userAgent, 'dsh-playground/0.9.0-beta.3 (+https://github.com/tjyyy3/dsh-playground)');
 });
