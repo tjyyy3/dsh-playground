@@ -1,5 +1,11 @@
 import * as React from 'react';
-import { attemptScore, compareAttemptRevisions, parsePlatformTime, scoreDimensions } from '../../../lib/task/evidence.js';
+import {
+  attemptScore,
+  compareAttemptRevisions,
+  keepsWorkerProgress,
+  scoreDimensions,
+  supersedesTransientLateZero,
+} from '../../../lib/task/evidence.js';
 import { h } from '../shared/react.js';
 import { msg, usePluginLanguage } from '../shared/preferences.js';
 import { useBookmarks } from '../shared/bookmarks.js';
@@ -117,6 +123,7 @@ async function mapWithConcurrency(items, limit, mapper) {
 const SOTA_STORAGE_KEY = 'playground.starfield.sota.v1';
 const ACCOUNT_EVIDENCE_STORAGE_KEY = 'playground.starfield.accountEvidence.v1';
 const SOTA_TTL_MS = 60 * 60 * 1000;
+const SOTA_RETRY_MS = 5 * 60 * 1000;
 const ACCOUNT_EVIDENCE_TTL_MS = 4 * 60 * 60 * 1000;
 const ACCOUNT_EVIDENCE_STALE_MAX_MS = 7 * 24 * 60 * 60 * 1000;
 const ACCOUNT_EVIDENCE_RETRY_DELAY_MS = 2000;
@@ -130,6 +137,32 @@ const NON_TRANSIENT_AUTH_ERRORS = new Set([
   'platform_changed',
 ]);
 const isNonTransientAuthError = (code) => NON_TRANSIENT_AUTH_ERRORS.has(code);
+
+function isOlderAttemptDetail(previous, incoming) {
+  const order = compareAttemptRevisions(previous, incoming);
+  if (order) return order < 0;
+  if (supersedesTransientLateZero(previous, incoming)) return false;
+  const before = attemptScore(previous);
+  const after = attemptScore(incoming);
+  if (before.scoreIsFinal || before.failed || previous.bundleNotReceived === true) {
+    return !(after.scoreIsFinal || after.failed || incoming.bundleNotReceived === true);
+  }
+  return !after.scoreIsFinal && !after.failed && incoming.bundleNotReceived !== true && !keepsWorkerProgress(previous, incoming);
+}
+
+function mergeFresherAttempt(base, incoming) {
+  if (!incoming || isOlderAttemptDetail(base, incoming)) return base;
+  return {
+    ...base,
+    ...incoming,
+    challengeId: incoming.challengeId || base.challengeId,
+    challengeTitle: incoming.challengeTitle || base.challengeTitle,
+    challengeTitleZh: incoming.challengeTitleZh || base.challengeTitleZh,
+    baseUrl: incoming.baseUrl || base.baseUrl,
+    ...(base.competitionName && !incoming.competitionName ? { competitionName: base.competitionName } : {}),
+    createdAt: incoming.createdAt ?? base.createdAt,
+  };
+}
 
 function readAccountEvidenceEntry(entry, { allowStale = false, bounded = true } = {}) {
   if (!entry || !Array.isArray(entry.items)) return null;
@@ -954,21 +987,27 @@ export function StarfieldView({
   );
   const sotaSig = sotaTargets.join('|');
   const [sotaTick, setSotaTick] = React.useState(0);
-  const [sotaRetryAt, setSotaRetryAt] = React.useState(0);
+  const [sotaRetryState, setSotaRetryState] = React.useState(() => ({ authScope: '', retries: new Map() }));
+  const sotaRetryByKey = React.useMemo(
+    () => (sotaRetryState.authScope === authScope ? sotaRetryState.retries : new Map()),
+    [sotaRetryState, authScope],
+  );
   React.useEffect(() => {
-    setSotaRetryAt(0);
+    setSotaRetryState({ authScope, retries: new Map() });
   }, [authScope, sotaSig]);
   React.useEffect(() => {
     if (!active || !query || !sotaTargets.length) return undefined;
     const now = Date.now();
     const pending = sotaTargets.filter((key) => {
+      const retryAt = sotaRetryByKey.get(key);
+      if (Number.isFinite(retryAt) && now < retryAt) return false;
       const entry = sotaByKey.get(key);
       return !entry || !Number.isFinite(entry.fetchedAt) || now - entry.fetchedAt >= SOTA_TTL_MS;
     });
     if (!pending.length) return undefined;
     const abort = new AbortController();
     const scores = new Map();
-    let hadFailure = false;
+    const failedKeys = [];
     const run = async () => {
       await mapWithConcurrency(pending, SOTA_CONCURRENCY, async (key) => {
         let base;
@@ -982,18 +1021,33 @@ export function StarfieldView({
           const result = await query({ action: 'challenge_leaderboard', challengeId: id, ...(base ? { baseUrl: base } : {}) }, abort.signal);
           if (abort.signal.aborted) return;
           if (!result?.ok) {
-            hadFailure = true;
+            failedKeys.push(key);
             return;
           }
           const score = Number.isFinite(result.sota?.score) ? result.sota.score : null;
           scores.set(key, { score, fetchedAt: Date.now() });
         } catch {
-          if (!abort.signal.aborted) hadFailure = true;
+          if (!abort.signal.aborted) failedKeys.push(key);
           // One failed leaderboard read must not blank the rest of the atlas.
         }
       });
       if (abort.signal.aborted) return;
-      setSotaRetryAt(hadFailure ? Date.now() + 5 * 60 * 1000 : 0);
+      setSotaRetryState((previous) => {
+        const prevMap = previous.authScope === authScope ? previous.retries : new Map();
+        let changed = previous.authScope !== authScope;
+        const nextMap = new Map(prevMap);
+        for (const key of scores.keys()) {
+          if (nextMap.delete(key)) changed = true;
+        }
+        if (failedKeys.length) {
+          const retryAt = Date.now() + SOTA_RETRY_MS;
+          for (const key of failedKeys) {
+            nextMap.set(key, retryAt);
+            changed = true;
+          }
+        }
+        return changed ? { authScope, retries: nextMap } : previous;
+      });
       if (!scores.size) return;
       setSotaState((previous) => {
         const baseScores = previous.authScope === authScope ? previous.scores : (loadSotaCache(authScope) ?? new Map());
@@ -1014,13 +1068,14 @@ export function StarfieldView({
     const now = Date.now();
     let nextWakeAt = Infinity;
     for (const key of sotaTargets) {
+      const retryAt = sotaRetryByKey.get(key);
+      if (Number.isFinite(retryAt) && retryAt > now && retryAt < nextWakeAt) {
+        nextWakeAt = retryAt;
+      }
       const entry = sotaByKey.get(key);
       if (!entry || !Number.isFinite(entry.fetchedAt)) continue;
       const expiresAt = entry.fetchedAt + SOTA_TTL_MS;
       if (expiresAt > now && expiresAt < nextWakeAt) nextWakeAt = expiresAt;
-    }
-    if (Number.isFinite(sotaRetryAt) && sotaRetryAt > now && sotaRetryAt < nextWakeAt) {
-      nextWakeAt = sotaRetryAt;
     }
     if (!Number.isFinite(nextWakeAt)) return undefined;
     let dueWhileHidden = false;
@@ -1043,7 +1098,7 @@ export function StarfieldView({
       clearTimeout(timer);
       if (typeof document !== 'undefined') document.removeEventListener?.('visibilitychange', onVisibility);
     };
-  }, [active, query, authScope, sotaSig, sotaByKey, sotaRetryAt]);
+  }, [active, query, authScope, sotaSig, sotaByKey, sotaRetryByKey]);
 
   // Submission count feeds only nebula pill widths in the layout pass, so it is
   // kept independent of `sotaByKey`: leaderboard responses must not re-run the
@@ -1946,47 +2001,20 @@ export function StarfieldView({
       const liveMatch = targetAttempt?.id != null
         ? liveAttempts.find((item) => item?.id != null && String(item.id) === String(targetAttempt.id))
         : undefined;
-      const useLiveMatch = Boolean(
-        liveMatch
-        && !(compareAttemptRevisions(targetAttempt, liveMatch) < 0 && Number.isFinite(parsePlatformTime(liveMatch.updatedAt))),
-      );
-      const baseAttempt = useLiveMatch
-        ? {
-            ...targetAttempt,
-            ...liveMatch,
-            challengeId: liveMatch.challengeId || targetAttempt.challengeId,
-            challengeTitle: liveMatch.challengeTitle || targetAttempt.challengeTitle,
-            challengeTitleZh: liveMatch.challengeTitleZh || targetAttempt.challengeTitleZh,
-            baseUrl: liveMatch.baseUrl || targetAttempt.baseUrl,
-            ...(targetAttempt.competitionName && !liveMatch.competitionName ? { competitionName: targetAttempt.competitionName } : {}),
-            createdAt: liveMatch.createdAt ?? targetAttempt.createdAt,
-          }
-        : targetAttempt;
+      const baseAttempt = mergeFresherAttempt(targetAttempt, liveMatch);
       const enriched = shareDetail.key === targetKey ? shareDetail.attempt : undefined;
-      const useEnriched = Boolean(
-        enriched
-        && !(compareAttemptRevisions(baseAttempt, enriched) < 0 && Number.isFinite(parsePlatformTime(enriched.updatedAt))),
-      );
-      const mergedAttempt = useEnriched
-        ? {
-            ...baseAttempt,
-            ...enriched,
-            challengeId: enriched.challengeId || baseAttempt.challengeId,
-            challengeTitle: enriched.challengeTitle || baseAttempt.challengeTitle,
-            challengeTitleZh: enriched.challengeTitleZh || baseAttempt.challengeTitleZh,
-            baseUrl: enriched.baseUrl || baseAttempt.baseUrl,
-            ...(baseAttempt.competitionName && !enriched.competitionName ? { competitionName: baseAttempt.competitionName } : {}),
-            createdAt: enriched.createdAt ?? baseAttempt.createdAt,
-          }
-        : baseAttempt;
+      const mergedAttempt = mergeFresherAttempt(baseAttempt, enriched);
       const shareDims = scoreDimensions(mergedAttempt);
       const liveSota = shareTarget.starKey ? sotaByKey.get(shareTarget.starKey)?.score : undefined;
       const shareTopScore = Number.isFinite(liveSota) ? liveSota : shareTarget.topScore;
       const loadingDetail = Boolean(shareDetail.key === targetKey && shareDetail.busy && !enriched);
       const hasUnloadedAttempts = Number.isFinite(shareTarget.submissionCount) && shareTarget.submissionCount > liveAttempts.length;
       const shareHistoryPartial = Boolean(accountEvidencePartial || hasUnloadedAttempts);
-      const shareHistorySource = liveAttempts.length ? liveAttempts : (shareTarget.scoreHistory ?? []);
-      const shareScoreHistory = buildScoreHistoryFromAttempts(shareHistorySource, mergedAttempt, { partial: shareHistoryPartial });
+      const shareScoreHistory = liveAttempts.length
+        ? buildScoreHistoryFromAttempts(liveAttempts, mergedAttempt, { partial: shareHistoryPartial })
+        : (Array.isArray(shareTarget.scoreHistory) && shareTarget.scoreHistory.length
+          ? shareTarget.scoreHistory
+          : buildScoreHistoryFromAttempts([], mergedAttempt, { partial: shareHistoryPartial }));
       const mergedScore = attemptScore(mergedAttempt).finalScore;
       const shareKey = JSON.stringify([
         targetKey,

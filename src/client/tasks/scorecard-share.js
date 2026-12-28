@@ -302,7 +302,7 @@ export function buildScorecardShareModel({
     scoreHistory,
     attempt,
     score,
-    { partial: isHistoryPartial },
+    { partial: !isHistoryComplete },
   );
   const deltaText = improvement ? formatSignedDelta(improvement) : '';
 
@@ -352,14 +352,14 @@ export function buildScorecardShareModel({
 
   let trajectoryValue;
   if (totalRounds > 1) {
-    if (isHistoryPartial) {
-      trajectoryValue = deltaText
-        ? msg(`已加载 ${totalRounds} 轮 · ${deltaText}`, `${totalRounds} loaded · ${deltaText}`)
-        : msg(`已加载 ${totalRounds} 轮`, `${totalRounds} loaded`);
-    } else {
+    if (isHistoryComplete) {
       trajectoryValue = deltaText
         ? msg(`${totalRounds} 轮迭代 · ${deltaText}`, `${totalRounds} rounds · ${deltaText}`)
         : msg(`${totalRounds} 轮迭代`, `${totalRounds} rounds`);
+    } else {
+      trajectoryValue = deltaText
+        ? msg(`已加载 ${totalRounds} 轮迭代 · ${deltaText}`, `${totalRounds} loaded · ${deltaText}`)
+        : msg(`已加载 ${totalRounds} 轮迭代`, `${totalRounds} loaded`);
     }
   } else if (isFinal) {
     if (isHistoryComplete) {
@@ -370,7 +370,7 @@ export function buildScorecardShareModel({
       trajectoryValue = msg('已验证得分', 'Verified score');
     }
   } else {
-    trajectoryValue = isHistoryPartial
+    trajectoryValue = !isHistoryComplete
       ? msg('已加载评测记录', 'Loaded evaluation record')
       : msg('评测记录', 'Evaluation record');
   }

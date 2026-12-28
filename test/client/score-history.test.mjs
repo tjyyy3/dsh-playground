@@ -969,17 +969,25 @@ test('[R05][B05][B06] shared buildScoreHistoryFromAttempts merges fresher scores
     ],
   );
 
-  // Lightweight pre-formatted history points preserve chronological order when updated by currentAttempt.
-  const lightweight = [
-    { id: 101, score: 50, date: '12.20' },
-    { id: 102, score: 60, date: '12.22' },
-  ];
-  const updatedLightweight = buildScoreHistoryFromAttempts(lightweight, {
-    ...makeAttempt(102, 'F05', 84, '2026-12-22T08:00:00Z', 100),
-  });
+  // [P2] Reference-only raw attempts lacking status and scoringState must never be plotted as verified points.
+  const rawReferenceOnly = {
+    id: 105,
+    challengeId: 'F05',
+    score: 91.5,
+    createdAt: '2026-12-24T08:00:00Z',
+  };
+  const rawBareScore = { id: 106, score: 99 };
+  const withRawUnverified = buildScoreHistoryFromAttempts([...attempts, rawReferenceOnly, rawBareScore], refreshed);
   assert.deepEqual(
-    updatedLightweight.map((pt) => [pt.id, pt.score, pt.date]),
-    [[101, 50, '12.20'], [102, 84, '12.22']],
+    withRawUnverified.map((pt) => [pt.id, pt.score]),
+    [[101, 50], [102, 88.5]],
+    'raw attempts with numeric score lacking status and scoringState are excluded',
+  );
+  const currentReferenceOnly = buildScoreHistoryFromAttempts(attempts, rawReferenceOnly);
+  assert.deepEqual(
+    currentReferenceOnly.map((pt) => [pt.id, pt.score]),
+    [[101, 50], [102, 65]],
+    'reference-only currentAttempt lacking status and scoringState is never plotted as a verified point',
   );
 
   // Completeness resolver: explicit partial/incomplete wins, explicit complete enables complete wording, omitted defaults to unknown.

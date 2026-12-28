@@ -515,6 +515,7 @@ test('renderScorecardShareCanvas renders V3 Option 1 Frontier Journal with multi
         // Even if raw internal dimensions are passed, they must never leak onto the V3 poster.
         dimensions: [['harbor_replay_executed', 1], ['harbor_reward', 0.6067], ['harbor_score', 60.67]],
         scoreHistory,
+        historyComplete: true,
       },
       { theme, dpr: 2, documentRef: env.documentRef, windowRef: env.windowRef },
     );
@@ -781,10 +782,11 @@ test('[B06][B07] share poster distinguishes complete, partial, and unknown histo
     { id: 185214, label: 'R2', score: 68.48, date: '12.28' },
   ];
 
-  // 1. Unknown completeness (default when omitted) must NOT falsely claim "首轮验证出分" / "First verified score".
-  for (const [lang, expected, forbidden] of [
-    ['zh', /已验证得分/, /首轮验证出分/],
-    ['en', /Verified score/, /First verified score/],
+  // 1. Unknown completeness (default when omitted) must NOT falsely claim "首轮验证出分" / "First verified score"
+  // or absolute round indices (R1 / rounds).
+  for (const [lang, expectedSingle, forbiddenSingle, expectedMulti, forbiddenMulti] of [
+    ['zh', /已验证得分/, /首轮验证出分/, /已加载 2 轮迭代 · \+10/, /\bR1\b/],
+    ['en', /Verified score/, /First verified score/, /2 loaded · \+10/, /\b(?:R1|rounds)\b/],
   ]) {
     prefs.setPreference('language', lang);
     const env = createMockCanvasEnv();
@@ -795,14 +797,24 @@ test('[B06][B07] share poster distinguishes complete, partial, and unknown histo
     const joined = out.canvas.ctx.texts.map((item) => item.text).join('\n');
     assert.equal(out.model.historyComplete, false);
     assert.equal(out.model.scoreHistoryPartial, true);
-    assert.match(joined, expected);
-    assert.doesNotMatch(joined, forbidden);
-    if (lang === 'en') assert.doesNotMatch(joined, /[\u4e00-\u9fff]/, 'English unknown-history poster has zero CJK leaks');
+    assert.match(joined, expectedSingle);
+    assert.doesNotMatch(joined, forbiddenSingle);
+    if (lang === 'en') assert.doesNotMatch(joined, /[\u4e00-\u9fff]/, 'English unknown-history single poster has zero CJK leaks');
+
+    const unknownMultiEnv = createMockCanvasEnv();
+    const unknownMultiOut = scorecard.renderScorecardShareCanvas(
+      { attempt: singleAttempt, topScore: 74.1, scoreHistory: multiHistory },
+      { theme: 'dark', dpr: 2, documentRef: unknownMultiEnv.documentRef, windowRef: unknownMultiEnv.windowRef },
+    );
+    const unknownMultiJoined = unknownMultiOut.canvas.ctx.texts.map((item) => item.text).join('\n');
+    assert.match(unknownMultiJoined, expectedMulti);
+    assert.doesNotMatch(unknownMultiJoined, forbiddenMulti, 'unknown multi-point history must not claim absolute R1 or total rounds');
+    if (lang === 'en') assert.doesNotMatch(unknownMultiJoined, /[\u4e00-\u9fff]/, 'English unknown-history multi poster has zero CJK leaks');
   }
 
   // 2. Explicit partial history (scoreHistoryPartial: true or historyComplete: false) uses accurate wording for single & multi-point.
   for (const [lang, singleExpected, multiExpected, forbidden] of [
-    ['zh', /已加载最早得分/, /已加载 2 轮 · \+10/, /首轮验证出分/],
+    ['zh', /已加载最早得分/, /已加载 2 轮迭代 · \+10/, /首轮验证出分/],
     ['en', /Earliest loaded score/, /2 loaded · \+10/, /First verified score/],
   ]) {
     prefs.setPreference('language', lang);
@@ -832,13 +844,16 @@ test('[B06][B07] share poster distinguishes complete, partial, and unknown histo
     assert.match(multiJoined, multiExpected);
     assert.doesNotMatch(multiJoined, /\bR1\b/, 'partial multi-point curve must not fabricate R1 round label');
     assert.match(multiJoined, /12\.26/, 'partial multi-point curve preserves date tick');
-    if (lang === 'en') assert.doesNotMatch(multiJoined, /[\u4e00-\u9fff]/, 'English partial multi-point poster has zero CJK leaks');
+    if (lang === 'en') {
+      assert.doesNotMatch(multiJoined, /\brounds\b/, 'English partial multi-point poster avoids absolute rounds wording');
+      assert.doesNotMatch(multiJoined, /[\u4e00-\u9fff]/, 'English partial multi-point poster has zero CJK leaks');
+    }
   }
 
-  // 3. Explicit complete history (scoreHistoryPartial: false / historyComplete: true) retains "首轮验证出分" / "First verified score".
-  for (const [lang, expected] of [
-    ['zh', /首轮验证出分/],
-    ['en', /First verified score/],
+  // 3. Explicit complete history (scoreHistoryPartial: false / historyComplete: true) retains "首轮验证出分" / "First verified score" and R1..Rn.
+  for (const [lang, expectedSingle, expectedMulti] of [
+    ['zh', /首轮验证出分/, /2 轮迭代 · \+10/],
+    ['en', /First verified score/, /2 rounds · \+10/],
   ]) {
     prefs.setPreference('language', lang);
     const env = createMockCanvasEnv();
@@ -849,7 +864,17 @@ test('[B06][B07] share poster distinguishes complete, partial, and unknown histo
     const joined = out.canvas.ctx.texts.map((item) => item.text).join('\n');
     assert.equal(out.model.historyComplete, true);
     assert.equal(out.model.scoreHistoryPartial, false);
-    assert.match(joined, expected);
+    assert.match(joined, expectedSingle);
     if (lang === 'en') assert.doesNotMatch(joined, /[\u4e00-\u9fff]/, 'English complete poster has zero CJK leaks');
+
+    const completeMultiEnv = createMockCanvasEnv();
+    const completeMultiOut = scorecard.renderScorecardShareCanvas(
+      { attempt: singleAttempt, topScore: 74.1, scoreHistory: multiHistory, historyComplete: true },
+      { theme: 'dark', dpr: 2, documentRef: completeMultiEnv.documentRef, windowRef: completeMultiEnv.windowRef },
+    );
+    const completeMultiJoined = completeMultiOut.canvas.ctx.texts.map((item) => item.text).join('\n');
+    assert.match(completeMultiJoined, expectedMulti);
+    assert.match(completeMultiJoined, /R1 · 12\.26/);
+    if (lang === 'en') assert.doesNotMatch(completeMultiJoined, /[\u4e00-\u9fff]/, 'English complete multi poster has zero CJK leaks');
   }
 });

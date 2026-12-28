@@ -47,25 +47,8 @@ function normalizeHistoryShortDate(item) {
   return formatBeijingShortDate(item?.createdAt ?? item?.submittedAt ?? item?.updatedAt);
 }
 
-function extractHistoryScore(item, { allowReference = false, now = Date.now() } = {}) {
-  if (!item || typeof item !== 'object') return undefined;
-  const parsed = attemptScore(item, { now });
-  if (Number.isFinite(parsed.finalScore)) return parsed.finalScore;
-  if (allowReference && Number.isFinite(parsed.referenceScore)) return parsed.referenceScore;
-  if (
-    item.scoringState === undefined
-    && item.status === undefined
-    && item.bundleStatus === undefined
-    && item.execStatus === undefined
-    && Number.isFinite(item.score)
-  ) {
-    return item.score;
-  }
-  return undefined;
-}
-
 /**
- * Derive chronological scored history points (oldest -> newest) for one challenge
+ * Derive chronological verified-score history points (oldest -> newest) for one challenge
  * from loaded submission history items, always merging the freshest current attempt
  * so headline score, curve endpoints, and improvement delta stay consistent.
  */
@@ -81,9 +64,10 @@ export function buildScoreHistoryFromAttempts(attempts = [], currentAttempt = nu
     if (currentAttempt?.challengeId && item.challengeId && String(item.challengeId) !== String(currentAttempt.challengeId)) return;
     const id = item.id ?? null;
     const idKey = id != null ? String(id) : null;
-    const score = extractHistoryScore(item, { allowReference: priority, now });
+    const parsed = attemptScore(item, { now });
+    const score = parsed.finalScore;
     if (!Number.isFinite(score)) {
-      if (priority && idKey != null && attemptScore(item, { now }).failed) {
+      if (priority && idKey != null && parsed.failed) {
         byId.delete(idKey);
       }
       return;

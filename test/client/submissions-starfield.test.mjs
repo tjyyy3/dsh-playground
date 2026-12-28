@@ -2663,4 +2663,144 @@ test('[B05][R05][B06][B07] Starfield Share reactively updates curve & delta on r
     assert.match(joined, expectedZh, `${label}: renders accurate history completeness copy`);
     assert.doesNotMatch(joined, forbiddenZh, `${label}: avoids misleading copy`);
   }
+
+  // 3. [P2] Undated or older-revision attempt detail never downgrades a newer timestamped score in Starfield Share.
+  for (const [caseName, staleDetail] of [
+    ['undated-detail', {
+      id: 402,
+      challengeId: 'rev-guard-ch',
+      score: 62,
+      scoringState: { state: 'final', scoreIsFinal: true, displayScore: 62, scoreMax: 100 },
+    }],
+    ['older-timestamped-detail', {
+      id: 402,
+      challengeId: 'rev-guard-ch',
+      score: 62,
+      updatedAt: '2026-12-22T08:00:00Z',
+      scoringState: { state: 'final', scoreIsFinal: true, displayScore: 62, scoreMax: 100 },
+    }],
+  ]) {
+    const attempts = [
+      { id: 401, challengeId: 'rev-guard-ch', challengeTitle: 'Revision Guard', challengeTitleZh: '版本保护赛题', baseUrl: railBase, score: 50, createdAt: '2026-12-20T08:00:00Z', updatedAt: '2026-12-20T08:00:00Z', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 50, scoreMax: 100 } },
+      { id: 402, challengeId: 'rev-guard-ch', challengeTitle: 'Revision Guard', challengeTitleZh: '版本保护赛题', baseUrl: railBase, score: 88.5, createdAt: '2026-12-22T08:00:00Z', updatedAt: '2026-12-23T08:00:00Z', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 88.5, scoreMax: 100 } },
+    ];
+    const f = await submitFixture(t, {
+      account: `acct-${caseName}`,
+      platformBase: railBase,
+      sessions: [],
+      query: async (input) => {
+        if (input.action === 'atlas_schedules') return { ok: true, memberships: {} };
+        if (input.action === 'my_attempts') return { ok: true, baseUrl: railBase, items: attempts, attemptEvidence: attempts };
+        if (input.action === 'challenge_leaderboard') return { ok: true, sota: { score: 95 } };
+        if (input.action === 'attempt') return staleDetail;
+        return { ok: true };
+      },
+    });
+    f.find(f.renderElement(f.page), (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+    const view = f.component(f.renderElement(f.page), 'StarfieldView');
+    const mounted = renderWithEffects(f, view, (node) => f.expand(f.renderElement(node, { workspaceTasks: [] }),
+      ['StarfieldQuickSearch', 'StarfieldInspectorRail', 'OfficialProgressChart'], `starfield-${caseName}`));
+    t.after(() => mounted.unmount());
+    mounted.update();
+    await settle();
+    mounted.update();
+    await settle();
+    let tree = mounted.update();
+
+    f.find(tree, (n) => n.props?.['data-challenge-id'] === 'rev-guard-ch' && n.props?.className === 'pg-star-group').props.onClick();
+    tree = mounted.update();
+    f.find(tree, (n) => n.props?.['data-action'] === 'share-challenge').props.onClick();
+    mounted.update();
+    await settle();
+    tree = mounted.update();
+
+    const modalEl = f.component(tree, 'ShareCardModal');
+    assert.ok(modalEl, `${caseName}: ShareCardModal renders`);
+    drawnTexts = [];
+    const canvasOut = modalEl.props.renderCanvas({ theme: 'dark' });
+    assert.equal(canvasOut.model.score, 88.5, `${caseName}: newer timestamped score is preserved`);
+    assert.deepEqual(canvasOut.model.scoreHistory.map((pt) => pt.score), [50, 88.5], `${caseName}: curve keeps 88.5`);
+    assert.equal(canvasOut.model.improvement, 38.5, `${caseName}: improvement delta keeps +38.5`);
+    assert.doesNotMatch(drawnTexts.join('\n'), /\b62\b/, `${caseName}: stale detail score never overwrites newer timestamped score`);
+  }
+});
+
+test('[B04-backoff] unrelated challenge TTL expiry does not bypass a failed challenge 5-minute SOTA retry backoff', async (t) => {
+  const startMs = Date.UTC(2026, 11, 23, 10, 0, 0);
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: startMs });
+  const counts = { chA: 0, chB: 0 };
+  let failA = true;
+  const authScope = JSON.stringify([railBase, 'acct-b04-backoff']);
+  const storage = new Map([
+    // Pre-seed staggered cache timestamps: chA expires at T+1m, chB expires at T+3m.
+    ['playground.starfield.sota.v1', JSON.stringify({
+      authScope,
+      savedAt: startMs,
+      entries: [
+        [JSON.stringify([railBase, 'chA']), 80, startMs - 59 * 60 * 1000],
+        [JSON.stringify([railBase, 'chB']), 90, startMs - 57 * 60 * 1000],
+      ],
+    })],
+  ]);
+  const f = await submitFixture(t, {
+    account: 'acct-b04-backoff',
+    platformBase: railBase,
+    sessions: [],
+    browser: { localStorage: { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)) } },
+    query: async (input) => {
+      if (input.action === 'atlas_schedules') return { ok: true, memberships: {} };
+      if (input.action === 'my_attempts') {
+        const items = [
+          { id: 1, challengeId: 'chA', challengeTitle: 'A', baseUrl: railBase, score: 70, scoringState: { scoreIsFinal: true } },
+          { id: 2, challengeId: 'chB', challengeTitle: 'B', baseUrl: railBase, score: 75, scoringState: { scoreIsFinal: true } },
+        ];
+        return { ok: true, baseUrl: railBase, items, attemptEvidence: items };
+      }
+      if (input.action === 'challenge_leaderboard') {
+        if (input.challengeId in counts) counts[input.challengeId] += 1;
+        if (input.challengeId === 'chA' && failA) return { ok: false };
+        return { ok: true, sota: { score: input.challengeId === 'chA' ? 85 : 92 } };
+      }
+      return { ok: true };
+    },
+  });
+  const mounted = renderWithEffects(
+    f,
+    f.page,
+    (node, extra) => f.expand(
+      f.render(node.type, { ...node.props, active: true, ...extra }),
+      ['SubmitPage', 'StarfieldView', 'StarfieldInspectorRail', 'OfficialProgressChart'],
+      'starfield-b04-backoff',
+    ),
+  );
+  t.after(() => mounted.unmount());
+
+  let tree = mounted.update();
+  f.find(tree, (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+  mounted.update();
+  await settle();
+  mounted.update();
+  assert.deepEqual(counts, { chA: 0, chB: 0 }, 'both entries start fresh from staggered cache');
+
+  // T+1m: chA expires and fails -> chA backoff holds until T+6m.
+  t.mock.timers.tick(1 * 60 * 1000 + 1);
+  mounted.update();
+  await settle();
+  mounted.update();
+  assert.deepEqual(counts, { chA: 1, chB: 0 }, 'chA attempts refresh at T+1m and enters 5m backoff');
+
+  // T+3m (only 2m after chA failed): chB expires and succeeds -> chA must NOT retry early!
+  failA = false;
+  t.mock.timers.tick(2 * 60 * 1000 + 1);
+  mounted.update();
+  await settle();
+  mounted.update();
+  assert.deepEqual(counts, { chA: 1, chB: 1 }, 'chB TTL expiry does not bypass chA 5-minute retry backoff');
+
+  // T+6m (5m after chA failed): chA retries on schedule and recovers; chB stays cached.
+  t.mock.timers.tick(3 * 60 * 1000 + 1);
+  mounted.update();
+  await settle();
+  mounted.update();
+  assert.deepEqual(counts, { chA: 2, chB: 1 }, 'chA retries right after its 5-minute backoff elapses');
 });

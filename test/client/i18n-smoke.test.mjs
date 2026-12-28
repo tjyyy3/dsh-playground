@@ -1278,4 +1278,81 @@ test('Starfield ShareCardModal renders cleanly in English with zero CJK leaks', 
   assert.match(partialCanvasCopy, /Earliest loaded score/);
   assert.doesNotMatch(partialCanvasCopy, /First verified score/);
   assert.doesNotMatch(partialCanvasCopy, CJK_LEAK_RE, 'partial English Starfield poster has zero CJK leaks');
+
+  // Also verify multi-point partial Starfield history in English avoids absolute R1 / rounds wording and has zero CJK leaks.
+  const partialMultiAttempts = [
+    {
+      id: 79,
+      challengeId: 'lit-partial-multi',
+      challengeTitle: 'Spectra Multi Partial',
+      challengeTitleZh: '光谱多轮分页',
+      baseUrl: railBase,
+      score: 78,
+      createdAt: '2026-12-23T00:00:00Z',
+      scoringState: { state: 'final', scoreIsFinal: true, displayScore: 78, scoreMax: 100 },
+    },
+    {
+      id: 80,
+      challengeId: 'lit-partial-multi',
+      challengeTitle: 'Spectra Multi Partial',
+      challengeTitleZh: '光谱多轮分页',
+      baseUrl: railBase,
+      score: 88,
+      createdAt: '2026-12-25T00:00:00Z',
+      scoringState: { state: 'final', scoreIsFinal: true, displayScore: 88, scoreMax: 100 },
+    },
+  ];
+  const partialMultiFixture = await submitFixture(t, {
+    account: 'acct-i18n-partial-multi',
+    platformBase: railBase,
+    browser: englishBrowser('en'),
+    sessions: [],
+    query: async (input) => {
+      if (input.action === 'atlas_schedules') {
+        return {
+          ok: true,
+          memberships: {
+            'bohr-product': { periods: [{ slug: '2026-12', labelZh: '2026-12期', challengeIds: ['lit-partial-multi'] }] },
+          },
+        };
+      }
+      if (input.action === 'my_attempts') {
+        return {
+          ok: true,
+          baseUrl: railBase,
+          items: partialMultiAttempts,
+          attemptEvidence: partialMultiAttempts,
+          partial: { reasons: ['history_incomplete'] },
+        };
+      }
+      if (input.action === 'challenge_leaderboard') return { ok: true, sota: { score: 95 } };
+      if (input.action === 'attempt') return partialMultiAttempts[1];
+      return { ok: true };
+    },
+  });
+  partialMultiFixture.find(partialMultiFixture.renderElement(partialMultiFixture.page), (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+  const partialMultiView = partialMultiFixture.component(partialMultiFixture.renderElement(partialMultiFixture.page), 'StarfieldView');
+  const partialMultiMounted = renderWithEffects(partialMultiFixture, partialMultiView, (node) => partialMultiFixture.expand(
+    partialMultiFixture.renderElement(node, { workspaceTasks: [] }),
+    ['StarfieldQuickSearch', 'StarfieldInspectorRail', 'OfficialProgressChart'],
+    'i18n-partial-multi-starfield',
+  ));
+  t.after(() => partialMultiMounted.unmount());
+  partialMultiMounted.update();
+  await settle();
+  partialMultiMounted.update();
+  await settle();
+  let pmTree = partialMultiMounted.update();
+  partialMultiFixture.find(pmTree, (n) => n.props?.['data-challenge-id'] === 'lit-partial-multi' && n.props?.className === 'pg-star-group').props.onClick();
+  pmTree = partialMultiMounted.update();
+  partialMultiFixture.find(pmTree, (n) => n.props?.['data-action'] === 'share-challenge').props.onClick();
+  pmTree = partialMultiMounted.update();
+  const partialMultiModalEl = partialMultiFixture.component(pmTree, 'ShareCardModal');
+  assert.ok(partialMultiModalEl);
+  drawnTexts = [];
+  partialMultiModalEl.props.renderCanvas({ theme: 'dark' });
+  const partialMultiCopy = drawnTexts.join('\n');
+  assert.match(partialMultiCopy, /2 loaded · \+10/);
+  assert.doesNotMatch(partialMultiCopy, /\b(?:R1|rounds)\b/);
+  assert.doesNotMatch(partialMultiCopy, CJK_LEAK_RE, 'partial multi-point English Starfield poster has zero CJK leaks');
 });
