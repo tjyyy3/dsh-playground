@@ -83,8 +83,8 @@ export function resolveScorecardCompetitionName(attempt = {}, { competitionName,
 }
 
 export function buildResultSummaryText(attempt = {}, topScore) {
-  const summaryText = (value) => stripMarkdownSyntax(cleanDetail(value, { preserveLayout: true }));
-  const title = cleanDetail(summaryText(msg(attempt?.challengeTitleZh || attempt?.challengeTitle, attempt?.challengeTitle || attempt?.challengeTitleZh)))
+  const summaryText = (value) => sanitizeShareText(stripMarkdownSyntax(value), { maxChars: 240 });
+  const title = summaryText(msg(attempt?.challengeTitleZh || attempt?.challengeTitle, attempt?.challengeTitle || attempt?.challengeTitleZh))
     || msg('Playground 赛题', 'Playground challenge');
   const { finalScore, scoring } = attemptScore(attempt);
   const benchmark = Number.isFinite(topScore) && Number.isFinite(finalScore)
@@ -93,10 +93,16 @@ export function buildResultSummaryText(attempt = {}, topScore) {
         ` (${formatAttemptScore(Number((topScore - finalScore).toPrecision(12)))} behind the top public score)`)
     : '';
   const localPath = /^(?:[\\/~]|\.{1,2}[\\/]|[a-z]:)/i;
-  // Reject unwrapped paths before redaction can reduce them to a filename.
+  // Reject unwrapped paths before redaction can reduce them to a filename,
+  // and sanitize embedded relative paths or secrets consistently with image exports.
   const tags = [attempt.modelTag, attempt.harness].filter((tag) => typeof tag === 'string' && tag.trim()
-    && !localPath.test(tag.trim()) && cleanDetail(tag) === tag.trim()).map(summaryText)
-    .filter((tag) => tag && !localPath.test(tag)).map((tag) => cleanDetail(tag));
+    && !localPath.test(tag.trim()) && cleanDetail(tag) === tag.trim())
+    .map((tag) => {
+      const stripped = stripMarkdownSyntax(tag);
+      if (!stripped || localPath.test(stripped)) return '';
+      return sanitizeShareText(stripped, { maxChars: 120 });
+    })
+    .filter(Boolean);
   // Share the public origin only; exclude credentials, query strings and local paths.
   let webBase = 'https://play.bohrium.com';
   try {

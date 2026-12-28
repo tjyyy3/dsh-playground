@@ -2331,3 +2331,87 @@ test('[starfield] single-challenge detail panel exposes Share result alongside V
   tree = f.renderStarfield();
   assert.equal(f.component(tree, 'ShareCardModal'), undefined);
 });
+
+test('[B02][B03] Starfield purges persisted cache and keeps rejection across remount, and keeps >200 authoritative live attempts', async (t) => {
+  const storageMap = new Map();
+  const storage = {
+    getItem: (key) => (storageMap.has(key) ? storageMap.get(key) : null),
+    setItem: (key, value) => { storageMap.set(key, String(value)); },
+    removeItem: (key) => { storageMap.delete(key); },
+  };
+  const authScope = JSON.stringify(['https://play.bohrium.com', 'acct-b02']);
+  storage.setItem('playground.starfield.accountEvidence.v1', JSON.stringify({
+    authScope,
+    savedAt: Date.now(),
+    items: [{ id: 101, challengeId: 'disk-stale-star', challengeTitle: 'Disk Stale', score: 88, scoringState: { scoreIsFinal: true } }],
+  }));
+
+  const workspaceTasks = [{
+    childId: 'ws-safe-b02',
+    state: 'ended',
+    challenge: { id: 'local-safe-b02', title: 'Local Safe B02', baseUrl: 'https://play.bohrium.com/api' },
+  }];
+  const historyFallback = [
+    { id: 102, challengeId: 'history-stale-star', challengeTitle: 'History Stale', score: 77, scoringState: { scoreIsFinal: true } },
+  ];
+
+  let mode = 'reject';
+  const bigAuthoritative = Array.from({ length: 205 }, (_, i) => ({
+    id: 5000 - i,
+    challengeId: i === 204 ? 'star-205-oldest' : `star-batch-${i % 12}`,
+    challengeTitle: i === 204 ? 'Oldest 205th Star' : `Batch ${i % 12}`,
+    score: 60 + (i % 20),
+    scoringState: { scoreIsFinal: true },
+  }));
+
+  const f = await submitFixture(t, {
+    account: 'acct-b02',
+    platformBase: 'https://play.bohrium.com/api',
+    browser: { localStorage: storage },
+    query: async (input) => {
+      if (input.action === 'my_attempts') {
+        if (mode === 'reject') return { ok: false, error: { code: 'account_changed' } };
+        if (mode === 'hang') return new Promise(() => {});
+        return { ok: true, baseUrl: 'https://play.bohrium.com/api', attemptEvidence: bigAuthoritative };
+      }
+      return { ok: true, challenges: { items: [] } };
+    },
+  });
+
+  f.find(f.renderElement(f.page), (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+  const mountOnce = (key) => {
+    const view = f.component(f.renderElement(f.page), 'StarfieldView');
+    return renderWithEffects(f, view, (node, extra) => f.expand(
+      f.renderElement(node, { workspaceTasks, historyItems: historyFallback, ...extra }),
+      ['StarfieldQuickSearch', 'StarfieldInspectorRail', 'OfficialProgressChart'],
+      key,
+    ));
+  };
+
+  // 1. First mount hits account_changed -> purges localStorage and suppresses stale caches.
+  const first = mountOnce('b02-mount-1');
+  first.update({ authRevision: 1 });
+  await settle();
+  const firstTree = first.update({ authRevision: 1 });
+  assert.equal(storage.getItem('playground.starfield.accountEvidence.v1'), null, 'account_changed removes matching localStorage snapshot');
+  assert.equal(f.find(firstTree, (n) => n.props?.['data-challenge-id'] === 'disk-stale-star' && n.props?.['data-star']), undefined);
+  assert.equal(f.find(firstTree, (n) => n.props?.['data-challenge-id'] === 'history-stale-star' && n.props?.['data-star']), undefined);
+  first.unmount();
+
+  // 2. Remount with same authRevision while my_attempts hangs -> rejection persists across remount, no resurrection!
+  mode = 'hang';
+  const second = mountOnce('b02-mount-2');
+  t.after(() => second.unmount());
+  const remountTree = second.update({ authRevision: 1 });
+  assert.equal(f.find(remountTree, (n) => n.props?.['data-challenge-id'] === 'disk-stale-star' && n.props?.['data-star']), undefined, 'remount does not resurrect disk star');
+  assert.equal(f.find(remountTree, (n) => n.props?.['data-challenge-id'] === 'history-stale-star' && n.props?.['data-star']), undefined, 'remount does not resurrect historyItems fallback');
+  assert.ok(f.find(remountTree, (n) => n.props?.['data-account-evidence-notice'] === 'true'), 'remount preserves rejection notice');
+
+  // 3. Re-verified authRevision with 205 authoritative attempts -> clears rejection and retains 205th unique star (B03)!
+  mode = 'big';
+  second.update({ authRevision: 2 });
+  await settle();
+  const liveTree = second.update({ authRevision: 2 });
+  assert.equal(f.find(liveTree, (n) => n.props?.['data-account-evidence-notice'] === 'true'), undefined);
+  assert.ok(f.find(liveTree, (n) => n.props?.['data-challenge-id'] === 'star-205-oldest' && n.props?.['data-star']), 'keeps 205th authoritative attempt without 200-item truncation');
+});
