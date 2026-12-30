@@ -55,4 +55,7 @@ export const healthCheckCss = `
   .pg-health-dismiss.pg-button:hover:not(:disabled) { color:var(--pg-text); background:var(--pg-hover); }
   .pg-health-copy-status { color:var(--pg-success); font-size:11.5px; font-weight:500; }
   .pg-health-copy-fallback { display:block; width:100%; margin-top:4px; padding:6px 8px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r4); background:var(--pg-inset); color:var(--pg-text); font:11.5px/1.45 var(--pg-font-mono); white-space:pre-wrap; overflow-wrap:anywhere; user-select:all; }
+  .pg-health-transport-error { margin:0 0 8px; padding:7px 10px; border:1px solid var(--pg-warning-line); border-radius:var(--pg-r6,6px); background:var(--pg-warning-soft); color:var(--pg-warning-text); font-size:12px; line-height:1.45; }
+  .pg-home-work-health-panel .pg-health-transport-error { margin:8px 0 0; padding:6px 8px; font-size:11px; }
+  .pg-home-readiness-head + .pg-health-transport-error { margin:6px 0 0; padding:6px 8px; font-size:11px; }
 `;
