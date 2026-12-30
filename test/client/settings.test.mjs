@@ -94,7 +94,13 @@ async function preferenceMenuFixture(t, kind, sharedFixture) {
     f.effects.length = 0;
     tree = f.render(element.type, element.props, kind);
     tree.props.ref.current = root;
-    for (const node of [trigger(), ...rows()]) node.focus = () => { focused = node; root.ownerDocument.activeElement = node; };
+    for (const node of [trigger(), ...rows()]) {
+      node.focus = () => { focused = node; root.ownerDocument.activeElement = node; };
+      node.blur = () => {
+        if (focused === node) focused = null;
+        if (root.ownerDocument.activeElement === node) root.ownerDocument.activeElement = null;
+      };
+    }
     const open = trigger().props['aria-expanded'];
     if (open !== lastOpen) {
       dismissCleanup?.();
@@ -149,8 +155,10 @@ for (const kind of ['language', 'theme']) {
     assert.equal(menu.focused().props['aria-checked'], true, 'keyboard navigation can enter a hover-open menu');
     tree.props.onPointerLeave({ pointerType: 'mouse' });
     t.mock.timers.tick(150);
-    assert.equal(menu.focused(), menu.trigger(), 'closing a focused dropdown restores its trigger');
-    menu.render();
+    assert.equal(menu.focused(), null, 'pointer-leave timer dismisses without parking focus on the trigger');
+    tree = menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], false);
+    assert.equal(tree.props['data-tip-suppressed'], 'true');
     menu.trigger().props.onPointerEnter({ pointerType: 'pen' });
     tree = menu.render();
     tree.props.onPointerLeave({ pointerType: 'pen' });
@@ -250,11 +258,95 @@ test('hover switching restores focus before the focused menu is removed', async 
   const trigger = language.trigger();
   theme.trigger().props.onPointerEnter({ pointerType: 'mouse' });
   assert.equal(language.focused(), trigger, 'focus returns before the option is unmounted');
-  language.render();
+  const dismissedLanguage = language.render();
+  assert.equal(dismissedLanguage.props['data-tip-suppressed'], 'true', 'peer dismissal suppresses the previous tooltip');
   theme.render();
   assert.equal(language.trigger().props['aria-expanded'], false);
   assert.equal(theme.trigger().props['aria-expanded'], true);
   assert.equal(theme.focused(), undefined, 'hover does not steal focus into the other menu');
+});
+
+test('pointer selection in preference menu closes without focusing the trigger or sticking the tooltip while keyboard close restores focus', async (t) => {
+  const menu = await preferenceMenuFixture(t, 'language');
+  // Pointer click on trigger opens the menu without forcing async option focus.
+  menu.trigger().props.onClick({ detail: 1 });
+  let tree = menu.render();
+  assert.equal(menu.trigger().props['aria-expanded'], true);
+  assert.equal(menu.focused(), undefined);
+
+  // Pointer click on an option blurs the clicked menuitem, does not focus the trigger, and suppresses the tooltip.
+  const englishOption = menu.rows()[2];
+  englishOption.focus();
+  let triggerFocusCount = 0;
+  const originalFocus = menu.trigger().focus;
+  menu.trigger().focus = () => { triggerFocusCount += 1; originalFocus(); };
+  englishOption.props.onClick({ detail: 1 });
+  tree = menu.render();
+  assert.equal(menu.trigger().props['aria-expanded'], false);
+  assert.equal(triggerFocusCount, 0, 'pointer selection must not programmatically focus the trigger');
+  assert.equal(menu.focused(), null, 'active menu option is blurred on pointer close');
+  assert.equal(tree.props['data-tip-suppressed'], 'true', 'tooltip stays suppressed after pointer selection');
+
+  // Leaving or genuinely hovering/focusing again clears tooltip suppression.
+  tree.props.onPointerLeave({ pointerType: 'mouse' });
+  tree = menu.render();
+  assert.equal(tree.props['data-tip-suppressed'], undefined);
+
+  // Pointer toggle-close on the trigger also suppresses the tooltip and blurs the trigger.
+  menu.trigger().props.onPointerEnter({ pointerType: 'mouse' });
+  tree = menu.render();
+  assert.equal(menu.trigger().props['aria-expanded'], true);
+  menu.trigger().focus();
+  menu.trigger().props.onClick({ detail: 1 });
+  tree = menu.render();
+  assert.equal(menu.trigger().props['aria-expanded'], false);
+  assert.equal(menu.focused(), null);
+  assert.equal(tree.props['data-tip-suppressed'], 'true');
+
+  // Keyboard focus clears suppression, and keyboard selection (detail === 0) restores focus to the trigger.
+  menu.trigger().props.onFocus();
+  tree = menu.render();
+  assert.equal(tree.props['data-tip-suppressed'], undefined);
+  menu.trigger().props.onClick({ detail: 0 });
+  tree = menu.render();
+  assert.equal(menu.trigger().props['aria-expanded'], true);
+  assert.equal(menu.focused().props['aria-checked'], true);
+  const triggerBeforeSelect = menu.trigger();
+  menu.rows()[0].props.onClick({ detail: 0 });
+  assert.equal(menu.focused(), triggerBeforeSelect, 'keyboard option activation restores focus to the trigger');
+  tree = menu.render();
+  assert.equal(menu.trigger().props['aria-expanded'], false);
+  assert.equal(tree.props['data-tip-suppressed'], undefined);
+
+  // Escape while open restores focus to the trigger; Escape while closed dismisses the tooltip.
+  menu.trigger().props.onKeyDown({ key: 'ArrowDown', preventDefault() {} });
+  tree = menu.render();
+  const triggerBeforeEscape = menu.trigger();
+  tree.props.onKeyDown({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+  assert.equal(menu.focused(), triggerBeforeEscape, 'Escape restores focus to the trigger');
+  tree = menu.render();
+  assert.equal(menu.trigger().props['aria-expanded'], false);
+  tree.props.onKeyDown({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+  tree = menu.render();
+  assert.equal(tree.props['data-tip-suppressed'], 'true', 'Escape while closed suppresses the tooltip');
+});
+
+test('topbar Help button shares the elevated control styling with neighboring toolbar controls', async (t) => {
+  const f = await clientFixture(t, {}, { matchMedia: () => ({ matches: false }) });
+  const Main = f.registrations.get('main').Component;
+  const tree = f.render(Main, { controllerSelection: {}, useControllerTarget: (select) => select(null),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [] }),
+    useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null });
+  const help = buttonLabeled(f, tree, '帮助');
+  assert.ok(help, 'wide topbar renders the Help button');
+  assert.match(help.props.className, /\bpg-controller-help\b/);
+  assert.equal(help.props['aria-expanded'], undefined);
+  assert.equal(help.props['aria-pressed'], undefined);
+  const styles = findAll(tree, (node) => node.type === 'style').flatMap((node) => node.props.children).join('\n');
+  assert.match(styles, /\.pg-controller-account :is\(\.pg-controller-icon,\.pg-controller-help,\.pg-controller-connection,\.pg-release-indicator\)\s*\{[^}]*background:\s*var\(--pg-control\)/);
+  assert.match(styles, /\.pg-controller-account :is\(\.pg-controller-icon,\.pg-controller-help,\.pg-controller-connection,\.pg-release-indicator\):hover\s*\{/);
+  assert.match(styles, /\.pg-controller-help:focus-visible/);
+  assert.match(styles, /\.pg-preference:not\(\[data-tip-suppressed=true\]\):hover \.pg-preference-tip,\.pg-preference:not\(\[data-tip-suppressed=true\]\) button:focus-visible\s*\+\s*\.pg-preference-tip/);
 });
 
 for (const kind of ['help', 'language', 'theme']) {

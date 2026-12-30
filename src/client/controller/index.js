@@ -1717,7 +1717,7 @@ function ControllerPanel(props) {
           h('button', { type: 'button', className: 'pg-controller-icon', 'aria-labelledby': homeRefreshLabelId,
             'aria-disabled': homeRefreshDisabled, 'aria-busy': refreshingHome, onClick: refreshHome }, refreshIcon(18)),
           h('span', { id: homeRefreshLabelId, className: 'pg-preference-tip', role: 'tooltip' }, msg('刷新平台概览', 'Refresh overview'))) : null,
-        compactTopbar ? null : h('button', { type: 'button', className: 'pg-button', 'aria-haspopup': 'dialog', 'data-overflow-control': 'help',
+        compactTopbar ? null : h('button', { type: 'button', className: 'pg-button pg-controller-help', 'aria-haspopup': 'dialog', 'data-overflow-control': 'help',
           onClick: () => setHelpOpen(true) }, msg('帮助', 'Help')),
         h(ReleaseIndicator, { checks: props.releaseChecks, active: workbenchActive && view === 'controller', open: showVersion }),
         compactTopbar ? h(PreferenceMenu, { key: 'appearance', kind: 'appearance', onHelp: () => setHelpOpen(true), onSettings: openSettings })
