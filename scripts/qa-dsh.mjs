@@ -421,6 +421,9 @@ export async function runQaCli(argv = process.argv.slice(2), {
   exists = existsSync,
   stdout = process.stdout,
   stderr = process.stderr,
+  createProxyServer = createQaProxyServer,
+  prepareProfile = prepareQaProfile,
+  spawnImpl = spawn,
 } = {}) {
   const plan = parseQaArgs(argv, { env, repoRoot, platform, homedir, exists });
   if (plan.help) {
@@ -489,7 +492,7 @@ export async function runQaCli(argv = process.argv.slice(2), {
 
   if (plan.setupOnly) {
     const placeholderUrl = `http://127.0.0.1:${plan.proxyPort || 0}`;
-    const prepared = prepareQaProfile({
+    const prepared = prepareProfile({
       stageDir: plan.stageDir,
       qaHome: plan.qaHome,
       proxyUrl: placeholderUrl,
@@ -501,76 +504,130 @@ export async function runQaCli(argv = process.argv.slice(2), {
     return 0;
   }
 
-  const { server: proxyServer } = createQaProxyServer({
+  const { server: proxyServer } = createProxyServer({
     upstream: plan.upstream,
     allowWrites: plan.allowWrites,
   });
 
   await new Promise((resolveListen, rejectListen) => {
-    proxyServer.once('error', rejectListen);
-    proxyServer.listen(plan.proxyPort, '127.0.0.1', resolveListen);
+    const onListenError = (err) => rejectListen(err);
+    proxyServer.once('error', onListenError);
+    proxyServer.listen(plan.proxyPort, '127.0.0.1', () => {
+      proxyServer.off('error', onListenError);
+      resolveListen();
+    });
   });
 
-  const address = proxyServer.address();
-  const actualProxyPort = typeof address === 'object' && address ? address.port : plan.proxyPort;
-  const proxyUrl = `http://127.0.0.1:${actualProxyPort}`;
-  const prepared = prepareQaProfile({
-    stageDir: plan.stageDir,
-    qaHome: plan.qaHome,
-    proxyUrl,
-    platform,
+  const closeProxy = () => new Promise((resolveClose) => {
+    proxyServer.closeAllConnections?.();
+    if (!proxyServer.listening) {
+      resolveClose();
+      return;
+    }
+    proxyServer.close(() => resolveClose());
   });
 
-  stdout.write(`[qa-dsh] Profile ready: ${prepared.profileDir}\n`);
-  stdout.write(`[qa-dsh] Linked plugin: ${prepared.pluginLink} -> ${plan.stageDir}\n`);
-  stdout.write(`[qa-proxy] Listening on ${proxyUrl} (writeMode=${plan.allowWrites ? 'allow' : 'block'})\n`);
-  stdout.write(`[qa-proxy] Status endpoint: ${proxyUrl}/__qa/\n`);
+  let proxyUrl;
+  let prepared;
+  let host;
+  try {
+    const address = proxyServer.address();
+    const actualProxyPort = typeof address === 'object' && address ? address.port : plan.proxyPort;
+    proxyUrl = `http://127.0.0.1:${actualProxyPort}`;
+    prepared = prepareProfile({
+      stageDir: plan.stageDir,
+      qaHome: plan.qaHome,
+      proxyUrl,
+      platform,
+    });
 
-  const host = spawn(plan.runtime.executablePath, [
-    '--expose-internals',
-    plan.runtime.cliPath,
-    '--profile', 'web',
-    '--patch', prepared.patchPath,
-    '--no-open',
-    '--host', '127.0.0.1',
-    '--port', String(plan.port),
-  ], {
-    cwd: prepared.profileDir,
-    env: { ...hostEnv, PLAYGROUND_API_BASE: proxyUrl },
-    stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: true,
-  });
+    stdout.write(`[qa-dsh] Profile ready: ${prepared.profileDir}\n`);
+    stdout.write(`[qa-dsh] Linked plugin: ${prepared.pluginLink} -> ${plan.stageDir}\n`);
+    stdout.write(`[qa-proxy] Listening on ${proxyUrl} (writeMode=${plan.allowWrites ? 'allow' : 'block'})\n`);
+    stdout.write(`[qa-proxy] Status endpoint: ${proxyUrl}/__qa/\n`);
+
+    host = spawnImpl(plan.runtime.executablePath, [
+      '--expose-internals',
+      plan.runtime.cliPath,
+      '--profile', 'web',
+      '--patch', prepared.patchPath,
+      '--no-open',
+      '--host', '127.0.0.1',
+      '--port', String(plan.port),
+    ], {
+      cwd: prepared.profileDir,
+      env: { ...hostEnv, PLAYGROUND_API_BASE: proxyUrl },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+  } catch (err) {
+    await closeProxy();
+    throw err;
+  }
 
   const urlPattern = /http:\/\/127\.0\.0\.1:\d+\/\?token=[^\s\x1b]+/;
   let announced = false;
-  host.stdout.on('data', (chunk) => {
-    const text = chunk.toString('utf8').replace(/\x1b\[[0-9;]*m/g, '');
-    if (!announced) {
-      const match = text.match(urlPattern);
-      if (match) {
-        announced = true;
-        stdout.write('\n============================================================\n');
-        stdout.write(`[qa-dsh] QA DSH Ready : ${match[0]}\n`);
-        stdout.write(`[qa-dsh] Proxy Status : ${proxyUrl}/__qa/\n`);
-        stdout.write(`[qa-dsh] Write Mode   : ${plan.allowWrites ? 'ALLOW (--allow-writes)' : 'BLOCK (HTTP 403 on mutations)'}\n`);
-        stdout.write('============================================================\n');
-        stdout.write('Press Ctrl+C to stop both QA DSH and the local QA proxy.\n');
+  let stdoutBuffer = '';
+  const checkReadyLine = (rawLine) => {
+    if (announced) return;
+    const line = rawLine.replace(/\x1b\[[0-9;]*m/g, '');
+    const match = line.match(urlPattern);
+    if (match) {
+      announced = true;
+      stdout.write('\n============================================================\n');
+      stdout.write(`[qa-dsh] QA DSH Ready : ${match[0]}\n`);
+      stdout.write(`[qa-dsh] Proxy Status : ${proxyUrl}/__qa/\n`);
+      stdout.write(`[qa-dsh] Write Mode   : ${plan.allowWrites ? 'ALLOW (--allow-writes)' : 'BLOCK (HTTP 403 on mutations)'}\n`);
+      stdout.write('============================================================\n');
+      stdout.write('Press Ctrl+C to stop both QA DSH and the local QA proxy.\n');
+    }
+  };
+  host.stdout?.on('data', (chunk) => {
+    if (announced) return;
+    stdoutBuffer += chunk.toString('utf8');
+    let newlineIndex = stdoutBuffer.indexOf('\n');
+    while (newlineIndex !== -1) {
+      const line = stdoutBuffer.slice(0, newlineIndex);
+      stdoutBuffer = stdoutBuffer.slice(newlineIndex + 1);
+      checkReadyLine(line);
+      if (announced) {
+        stdoutBuffer = '';
+        return;
       }
+      newlineIndex = stdoutBuffer.indexOf('\n');
     }
   });
-  host.stderr.on('data', (chunk) => stderr.write(chunk));
+  host.stdout?.on('end', () => {
+    if (!announced && stdoutBuffer) {
+      checkReadyLine(stdoutBuffer);
+      stdoutBuffer = '';
+    }
+  });
+  host.stderr?.on('data', (chunk) => stderr.write(chunk));
 
   return await new Promise((resolveExit) => {
     let closed = false;
+    const onSigint = () => shutdown(0);
+    const onSigterm = () => shutdown(0);
     const shutdown = (code = 0) => {
       if (closed) return;
       closed = true;
-      proxyServer.close();
-      if (host.exitCode === null) host.kill();
-      resolveExit(code);
+      process.off('SIGINT', onSigint);
+      process.off('SIGTERM', onSigterm);
+      if (host.exitCode === null && host.signalCode == null) host.kill?.();
+      proxyServer.closeAllConnections?.();
+      if (proxyServer.listening) {
+        proxyServer.close(() => resolveExit(code));
+      } else {
+        resolveExit(code);
+      }
     };
-    process.once('SIGINT', () => shutdown(0));
-    process.once('SIGTERM', () => shutdown(0));
+    process.once('SIGINT', onSigint);
+    process.once('SIGTERM', onSigterm);
+    host.once('error', (err) => {
+      stderr.write(`[qa-dsh] Failed to start DSH host: ${err.message}\n`);
+      shutdown(1);
+    });
     host.once('exit', (code) => shutdown(code ?? 0));
   });
 }

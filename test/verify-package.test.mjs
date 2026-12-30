@@ -34,8 +34,13 @@ test('repository package.json, README.md, README.en.md, and AGENTS.md are versio
   });
 
   assert.equal(summary.version, manifest.version);
-  assert.equal(summary.stable, '0.9.0');
-  assert.equal(summary.beta, '0.9.0-beta.3');
+  if (summary.channel === 'stable') {
+    assert.equal(summary.stable, manifest.version);
+  } else {
+    assert.equal(summary.channel, 'beta');
+    assert.equal(summary.beta, manifest.version);
+    assert.equal(Boolean(summary.stable), true);
+  }
 });
 
 test('stable release passes when README.md, README.en.md, and AGENTS.md match package.json', () => {

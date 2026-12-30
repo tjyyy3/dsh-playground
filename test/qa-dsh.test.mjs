@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
@@ -394,4 +396,226 @@ test('prepareQaProfile links plugin, registers bundle in manifest, writes proxy 
 
   // Re-running with the same stageDir is idempotent
   assert.doesNotThrow(() => prepareQaProfile({ stageDir, qaHome, proxyUrl: 'http://127.0.0.1:45555' }));
+});
+
+function createTrackedProxyFactory() {
+  const state = {
+    server: null,
+    closeAllConnectionsCalls: 0,
+    closeEventFired: false,
+  };
+  const createProxyServer = (options) => {
+    const result = createQaProxyServer(options);
+    const { server } = result;
+    const origCloseAll = server.closeAllConnections?.bind(server);
+    server.closeAllConnections = () => {
+      state.closeAllConnectionsCalls += 1;
+      return origCloseAll?.();
+    };
+    server.once('close', () => {
+      state.closeEventFired = true;
+    });
+    state.server = server;
+    return result;
+  };
+  return { createProxyServer, state };
+}
+
+function createFakeHost() {
+  const host = new EventEmitter();
+  host.stdout = new PassThrough();
+  host.stderr = new PassThrough();
+  host.exitCode = null;
+  host.signalCode = null;
+  host.killed = false;
+  host.kill = () => {
+    host.killed = true;
+    return true;
+  };
+  return host;
+}
+
+test('runQaCli closes proxyServer cleanly when prepareQaProfile throws', async (t) => {
+  const tmp = makeTempDir(t, 'qa-dsh-prepare-throw-');
+  const runtimeDir = createFakeRuntime(tmp);
+  const stageDir = createFakeStage(tmp, { withClient: true });
+  const qaHome = join(tmp, 'qa-home');
+  const profileDir = join(qaHome, 'profiles', 'web');
+  mkdirSync(join(profileDir, 'node_modules', 'dsh-playground'), { recursive: true });
+  writeFileSync(join(profileDir, 'package.json'), JSON.stringify({ name: 'dsh-web-profile' }, null, 2));
+
+  const { createProxyServer, state } = createTrackedProxyFactory();
+  let spawnCalled = false;
+
+  await assert.rejects(
+    () => runQaCli([
+      '--dsh-runtime', runtimeDir,
+      '--stage-dir', stageDir,
+      '--qa-home', qaHome,
+    ], {
+      env: {},
+      stdout: { write() {} },
+      stderr: { write() {} },
+      createProxyServer,
+      spawnImpl: () => {
+        spawnCalled = true;
+        return createFakeHost();
+      },
+    }),
+    /Refusing to replace existing non-link plugin path/,
+  );
+
+  assert.equal(spawnCalled, false);
+  assert.ok(state.server, 'proxyServer should have been created');
+  assert.equal(state.server.listening, false, 'proxyServer must be closed when prepareQaProfile throws');
+  assert.equal(state.closeEventFired, true);
+  assert.ok(state.closeAllConnectionsCalls >= 1);
+});
+
+test('runQaCli closes proxyServer cleanly when spawn throws synchronously', async (t) => {
+  const tmp = makeTempDir(t, 'qa-dsh-spawn-throw-');
+  const runtimeDir = createFakeRuntime(tmp);
+  const stageDir = createFakeStage(tmp, { withClient: true });
+  const qaHome = join(tmp, 'qa-home');
+  const profileDir = join(qaHome, 'profiles', 'web');
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(join(profileDir, 'package.json'), JSON.stringify({ name: 'dsh-web-profile' }, null, 2));
+
+  const { createProxyServer, state } = createTrackedProxyFactory();
+  const sigintBefore = process.listenerCount('SIGINT');
+  const sigtermBefore = process.listenerCount('SIGTERM');
+
+  await assert.rejects(
+    () => runQaCli([
+      '--dsh-runtime', runtimeDir,
+      '--stage-dir', stageDir,
+      '--qa-home', qaHome,
+    ], {
+      env: {},
+      stdout: { write() {} },
+      stderr: { write() {} },
+      createProxyServer,
+      prepareProfile: () => ({
+        profileDir,
+        pluginLink: join(profileDir, 'node_modules', 'dsh-playground'),
+        manifestPath: join(profileDir, 'package.json'),
+        patchPath: join(qaHome, 'qa-proxy.patch.json'),
+      }),
+      spawnImpl: () => {
+        throw new Error('simulated spawn failure');
+      },
+    }),
+    /simulated spawn failure/,
+  );
+
+  assert.ok(state.server);
+  assert.equal(state.server.listening, false, 'proxyServer must be closed when spawn throws');
+  assert.equal(state.closeEventFired, true);
+  assert.ok(state.closeAllConnectionsCalls >= 1);
+  assert.equal(process.listenerCount('SIGINT'), sigintBefore);
+  assert.equal(process.listenerCount('SIGTERM'), sigtermBefore);
+});
+
+test('runQaCli handles host error event, removes signal listeners, and closes proxyServer', async (t) => {
+  const tmp = makeTempDir(t, 'qa-dsh-host-error-');
+  const runtimeDir = createFakeRuntime(tmp);
+  const stageDir = createFakeStage(tmp, { withClient: true });
+  const qaHome = join(tmp, 'qa-home');
+  const profileDir = join(qaHome, 'profiles', 'web');
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(join(profileDir, 'package.json'), JSON.stringify({ name: 'dsh-web-profile' }, null, 2));
+
+  const { createProxyServer, state } = createTrackedProxyFactory();
+  const fakeHost = createFakeHost();
+  const sigintBefore = process.listenerCount('SIGINT');
+  const sigtermBefore = process.listenerCount('SIGTERM');
+  let errOut = '';
+
+  const exitCode = await runQaCli([
+    '--dsh-runtime', runtimeDir,
+    '--stage-dir', stageDir,
+    '--qa-home', qaHome,
+  ], {
+    env: {},
+    stdout: { write() {} },
+    stderr: { write(chunk) { errOut += chunk; } },
+    createProxyServer,
+    prepareProfile: () => ({
+      profileDir,
+      pluginLink: join(profileDir, 'node_modules', 'dsh-playground'),
+      manifestPath: join(profileDir, 'package.json'),
+      patchPath: join(qaHome, 'qa-proxy.patch.json'),
+    }),
+    spawnImpl: () => {
+      setImmediate(() => {
+        fakeHost.emit('error', Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' }));
+      });
+      return fakeHost;
+    },
+  });
+
+  assert.equal(exitCode, 1);
+  assert.match(errOut, /\[qa-dsh\] Failed to start DSH host: spawn ENOENT/);
+  assert.ok(state.server);
+  assert.equal(state.server.listening, false, 'proxyServer must be closed when host emits error');
+  assert.equal(state.closeEventFired, true);
+  assert.ok(state.closeAllConnectionsCalls >= 1);
+  assert.equal(process.listenerCount('SIGINT'), sigintBefore);
+  assert.equal(process.listenerCount('SIGTERM'), sigtermBefore);
+});
+
+test('runQaCli buffers host stdout by newline before matching the ready URL', async (t) => {
+  const tmp = makeTempDir(t, 'qa-dsh-stdout-buffer-');
+  const runtimeDir = createFakeRuntime(tmp);
+  const stageDir = createFakeStage(tmp, { withClient: true });
+  const qaHome = join(tmp, 'qa-home');
+  const profileDir = join(qaHome, 'profiles', 'web');
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(join(profileDir, 'package.json'), JSON.stringify({ name: 'dsh-web-profile' }, null, 2));
+
+  const { createProxyServer, state } = createTrackedProxyFactory();
+  const fakeHost = createFakeHost();
+  const sigintBefore = process.listenerCount('SIGINT');
+  const sigtermBefore = process.listenerCount('SIGTERM');
+  let out = '';
+
+  const exitCode = await runQaCli([
+    '--dsh-runtime', runtimeDir,
+    '--stage-dir', stageDir,
+    '--qa-home', qaHome,
+  ], {
+    env: {},
+    stdout: { write(chunk) { out += chunk; } },
+    stderr: { write() {} },
+    createProxyServer,
+    prepareProfile: () => ({
+      profileDir,
+      pluginLink: join(profileDir, 'node_modules', 'dsh-playground'),
+      manifestPath: join(profileDir, 'package.json'),
+      patchPath: join(qaHome, 'qa-proxy.patch.json'),
+    }),
+    spawnImpl: () => {
+      setImmediate(() => {
+        fakeHost.stdout.write('\x1b[32mListening at http://127.0.0.1:41234/?token=abc');
+        assert.equal(out.includes('QA DSH Ready'), false, 'partial chunk without newline must not emit a truncated URL');
+        setImmediate(() => {
+          fakeHost.stdout.write('def_full_token\x1b[0m\r\n');
+          fakeHost.stdout.end();
+          fakeHost.exitCode = 0;
+          fakeHost.emit('exit', 0);
+        });
+      });
+      return fakeHost;
+    },
+  });
+
+  assert.equal(exitCode, 0);
+  assert.ok(
+    out.includes('[qa-dsh] QA DSH Ready : http://127.0.0.1:41234/?token=abcdef_full_token\n'),
+    `Expected full token in ready banner, got:\n${out}`,
+  );
+  assert.equal(state.server.listening, false);
+  assert.equal(state.closeEventFired, true);
+  assert.equal(process.listenerCount('SIGINT'), sigintBefore);
+  assert.equal(process.listenerCount('SIGTERM'), sigtermBefore);
 });
