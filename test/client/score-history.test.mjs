@@ -997,6 +997,33 @@ test('[R05][B05][B06] shared buildScoreHistoryFromAttempts merges fresher scores
   assert.equal(resolveScoreHistoryCompleteness({ scoreHistoryPartial: false, historyComplete: false }), 'partial');
   assert.equal(resolveScoreHistoryCompleteness({ scoreHistoryPartial: false }), 'complete');
   assert.equal(resolveScoreHistoryCompleteness({ historyComplete: true }), 'complete');
+
+  // [dual-share] upToCurrent truncates chronologically at currentAttempt (by timestamp, then numeric id) and preserves slot for undated refresh.
+  const fourRounds = [
+    makeAttempt(183249, 'F02', 56.76, '2026-12-26T04:00:00Z', 100),
+    makeAttempt(185520, 'F02', 60.67, '2026-12-27T04:00:00Z', 100),
+    makeAttempt(185535, 'F02', 59.84, '2026-12-27T04:00:00Z', 100),
+    makeAttempt(185540, 'F02', 60.46, '2026-12-28T04:00:00Z', 100),
+  ];
+  assert.deepEqual(
+    buildScoreHistoryFromAttempts(fourRounds, fourRounds[0], { upToCurrent: true }).map((pt) => [pt.id, pt.score]),
+    [[183249, 56.76]],
+    'Round 1 with upToCurrent excludes future rounds 2-4',
+  );
+  assert.deepEqual(
+    buildScoreHistoryFromAttempts(fourRounds, fourRounds[1], { upToCurrent: true }).map((pt) => [pt.id, pt.score]),
+    [[183249, 56.76], [185520, 60.67]],
+    'same-timestamp tie-breaker stops at numeric attempt id 185520 before 185535',
+  );
+  const undatedRefreshR1 = {
+    ...makeAttempt(183249, 'F02', 57.25, undefined, 100),
+    updatedAt: '2026-12-29T01:00:00Z',
+  };
+  assert.deepEqual(
+    buildScoreHistoryFromAttempts(fourRounds, undatedRefreshR1, { upToCurrent: true }).map((pt) => [pt.id, pt.score, pt.date]),
+    [[183249, 57.25, '12.26']],
+    'undated refreshed Round 1 retains its original chronological slot and truncates future rounds',
+  );
 });
 
 test('[S1] paginated scoringTotals.attention decrements in place when a newer queued row refreshes to scored and supersedes an earlier missing row', async (t) => {
@@ -1483,4 +1510,160 @@ test('[S1] filtered and search empty states render centered hierarchy in By-subm
   assert.match(submitCss, /\.pg-history-empty \{[^}]*margin:auto;[^}]*align-items:center;[^}]*text-align:center;[^}]*padding:36px 20px;/);
   assert.match(submitCss, /\.pg-history \.pg-submit-scoring-grid\[data-score-dismissed=true\] \.pg-history-empty \{[^}]*padding:48px 24px;/);
   assert.match(submitCss, /\.pg-history \.pg-submit-scoring-grid\[data-score-dismissed=true\] \.pg-history-list \{ border-inline-end:0; \}/);
+});
+
+test('[dual-share] SubmitPage supports challenge-level best share, per-submission upToCurrent truncation, and complete scoreHistoryPartial propagation', async (t) => {
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  let drawnTexts = [];
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      activeElement: null,
+      documentElement: { lang: 'zh-CN', className: '', hasAttribute: () => false, getAttribute: () => null, style: {} },
+      body: { hasAttribute: () => false, getAttribute: () => null, appendChild() {}, removeChild() {} },
+      addEventListener() {},
+      removeEventListener() {},
+      createElement(tag) {
+        if (tag === 'canvas') {
+          const ctx = {
+            font: '12px sans-serif', fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt',
+            textAlign: 'left', textBaseline: 'top',
+            save() {}, restore() {}, translate() {}, setTransform() {}, scale() {}, clip() {}, setLineDash() {},
+            createRadialGradient() { return { addColorStop() {} }; },
+            createLinearGradient() { return { addColorStop() {} }; },
+            beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, bezierCurveTo() {}, quadraticCurveTo() {},
+            strokeRect() {}, fillRect() {}, fill() {}, stroke() {},
+            fillText(v) { drawnTexts.push(String(v)); },
+            measureText(v) { return { width: Array.from(String(v)).length * 8 }; },
+          };
+          return {
+            width: 0, height: 0, style: {},
+            getContext: (kind) => (kind === '2d' ? ctx : null),
+            toBlob: (cb, type) => cb(new Blob(['png'], { type: type || 'image/png' })),
+            toDataURL: () => 'data:image/png;base64,AAAA',
+          };
+        }
+        throw new Error(`Unexpected tag ${tag}`);
+      },
+    },
+  });
+  t.after(() => {
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc);
+    else delete globalThis.document;
+  });
+
+  // Newest-first complete 4-round history (no nextCursor -> partial: false).
+  const rounds = [
+    makeAttempt(185540, 'F02', 60.46, '2026-12-28T04:00:00Z', 100),
+    makeAttempt(185535, 'F02', 59.84, '2026-12-27T12:00:00Z', 100),
+    makeAttempt(185520, 'F02', 60.67, '2026-12-27T04:00:00Z', 100),
+    makeAttempt(183249, 'F02', 56.76, '2026-12-26T04:00:00Z', 100),
+  ];
+  const f = await submitFixture(t, {
+    query: async (input) => {
+      if (input.action === 'my_attempts') return { ok: true, items: rounds, nextCursor: null };
+      if (input.action === 'challenge_leaderboard') return { ok: true, challengeId: input.challengeId, topScore: 66.43, sampleCount: 12 };
+      if (input.action === 'attempt') return rounds.find((item) => item.id === input.attemptId) || rounds[0];
+      return { ok: true };
+    },
+  });
+  const page = renderWithEffects(f, f.page);
+  t.after(() => page.unmount());
+  f.btn(page.update(), '提交记录与评分').props.onClick();
+  page.update();
+  await settle();
+
+  const paneView = renderWithEffects(f, f.component(page.update(), 'ScoringPane'));
+  t.after(() => paneView.unmount());
+  paneView.update();
+  await settle();
+  let paneTree = paneView.update();
+
+  // 1. Challenge-level share button in By-challenge header shares peak #185520 (60.67) with full 4-round trajectory and complete wording.
+  const challengeShareBtn = f.find(paneTree, (n) => n.props?.['data-action'] === 'challenge-share');
+  assert.ok(challengeShareBtn, 'By-challenge panel head renders challenge-level share button');
+  challengeShareBtn.props.onClick();
+  paneTree = paneView.update();
+  let modal = f.component(paneTree, 'ShareCardModal');
+  assert.ok(modal);
+  assert.match(modal.props.subtitle, /#185520/, 'challenge-level share targets best verified attempt #185520');
+  drawnTexts = [];
+  const challengeOut = modal.props.renderCanvas({ theme: 'light' });
+  assert.equal(challengeOut.model.score, 60.67);
+  assert.equal(challengeOut.model.isChallengeBest, true);
+  assert.equal(challengeOut.model.scoreHistoryPartial, false);
+  assert.equal(challengeOut.model.scoreHistory.length, 4);
+  const challengeCopy = drawnTexts.join('\n');
+  assert.match(challengeCopy, /历史最佳验证分/);
+  assert.match(challengeCopy, /迭代提分轨迹 · 对标公开 SOTA/);
+  assert.match(challengeCopy, /4 轮迭代 · \+3\.91/);
+  assert.doesNotMatch(challengeCopy, /已加载/, 'complete SubmitPage history must not render 已加载');
+  modal.props.onClose();
+  paneTree = paneView.update();
+
+  // 2. Per-row Share on Round 1 (#183249, 56.76) truncates future rounds 2-4 and shows 本次验证得分 + SOTA gauge.
+  const r1ShareBtn = f.find(paneTree, (n) => n.props?.['data-action'] === 'row-share' && n.props?.['aria-label'] === '分享提交 #183249');
+  assert.ok(r1ShareBtn);
+  r1ShareBtn.props.onClick({ stopPropagation() {} });
+  paneTree = paneView.update();
+  modal = f.component(paneTree, 'ShareCardModal');
+  assert.ok(modal);
+  drawnTexts = [];
+  const r1Out = modal.props.renderCanvas({ theme: 'dark' });
+  assert.equal(r1Out.model.score, 56.76);
+  assert.equal(r1Out.model.isChallengeBest, false);
+  assert.equal(r1Out.model.visualMode, 'gauge');
+  assert.deepEqual(r1Out.model.scoreHistory.map((pt) => pt.id), [183249]);
+  const r1Copy = drawnTexts.join('\n');
+  assert.match(r1Copy, /本次验证得分/);
+  assert.match(r1Copy, /SOTA 差距仪表盘/);
+  assert.match(r1Copy, /首轮验证出分/);
+  assert.doesNotMatch(r1Copy, /历史最佳验证分|60\.67|\+3\.9/, 'Round-1 share never claims best score or leaks future rounds');
+  modal.props.onClose();
+  paneTree = paneView.update();
+
+  // 3. Per-row Share on Round 4 (#185540, 60.46 < peak 60.67) shows all 4 rounds up to Round 4 with 本次验证得分 (not 历史最佳验证分).
+  const r4ShareBtn = f.find(paneTree, (n) => n.props?.['data-action'] === 'row-share' && n.props?.['aria-label'] === '分享提交 #185540');
+  assert.ok(r4ShareBtn);
+  r4ShareBtn.props.onClick({ stopPropagation() {} });
+  paneTree = paneView.update();
+  modal = f.component(paneTree, 'ShareCardModal');
+  drawnTexts = [];
+  const r4Out = modal.props.renderCanvas({ theme: 'light' });
+  assert.equal(r4Out.model.score, 60.46);
+  assert.equal(r4Out.model.isChallengeBest, false);
+  assert.equal(r4Out.model.scoreHistory.length, 4);
+  const r4Copy = drawnTexts.join('\n');
+  assert.match(r4Copy, /本次验证得分/);
+  assert.doesNotMatch(r4Copy, /历史最佳验证分/);
+  assert.match(r4Copy, /4 轮迭代 · \+3\.91/);
+  modal.props.onClose();
+  paneTree = paneView.update();
+
+  // 4. Standalone Scorecard fallback (without onShare) also receives scoreHistoryPartial: false and applies upToCurrent + isChallengeBest.
+  const scorecardProto = f.component(paneView.update({ ...f.component(page.update(), 'ScoringPane').props }), 'Scorecard')
+    || (() => {
+      f.btn(paneTree, '按提交').props.onClick();
+      return f.component(paneView.update(), 'Scorecard');
+    })();
+  assert.equal(scorecardProto.props.scoreHistoryPartial, false, 'ScoringPane forwards complete scoreHistoryPartial=false to Scorecard');
+  const standaloneCard = renderWithEffects(f, {
+    ...scorecardProto,
+    props: { ...scorecardProto.props, onShare: undefined, row: { ...scorecardProto.props.row, attempt: rounds[3] } },
+  });
+  t.after(() => standaloneCard.unmount());
+  standaloneCard.update();
+  await settle();
+  const cardTree = standaloneCard.update();
+  f.find(cardTree, (n) => n.props?.['data-action'] === 'share-result').props.onClick();
+  const standaloneModal = f.component(standaloneCard.update(), 'ShareCardModal');
+  assert.ok(standaloneModal);
+  drawnTexts = [];
+  const standaloneOut = standaloneModal.props.renderCanvas({ theme: 'dark' });
+  assert.equal(standaloneOut.model.score, 56.76);
+  assert.equal(standaloneOut.model.isChallengeBest, false);
+  assert.equal(standaloneOut.model.scoreHistoryPartial, false);
+  assert.equal(standaloneOut.model.visualMode, 'gauge');
+  assert.deepEqual(standaloneOut.model.scoreHistory.map((pt) => pt.id), [183249]);
+  assert.match(drawnTexts.join('\n'), /本次验证得分/);
 });

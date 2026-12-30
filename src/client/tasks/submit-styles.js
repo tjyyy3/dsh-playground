@@ -342,9 +342,11 @@ export const submitCss = `
   .pg-history-sub-bar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 12px; padding:8px 12px; border:1px solid var(--pg-line); border-radius:8px; background:var(--pg-inset); font-size:12px; color:var(--pg-muted); }
   .pg-history-sub-trail-link.pg-button { border:0; background:transparent; padding:0; min-height:0; color:var(--pg-accent); font-size:12px; font-weight:500; }
   .pg-history-sub-trail-link.pg-button:hover { text-decoration:underline; background:transparent; }
-  .pg-history-panel-head { display:grid; gap:3px; }
-  .pg-history-panel-head > h2 { font-size:18px; line-height:1.35; margin:0; overflow-wrap:anywhere; }
-  .pg-history-panel-head > small { color:var(--pg-muted); font-size:12px; }
+  .pg-history-panel-head { display:flex; align-items:flex-start; justify-content:space-between; gap:10px 14px; flex-wrap:wrap; }
+  .pg-history-panel-title { display:grid; gap:3px; flex:1 1 200px; min-width:0; }
+  .pg-history-panel-title > h2 { font-size:18px; line-height:1.35; margin:0; overflow-wrap:anywhere; }
+  .pg-history-panel-title > small { color:var(--pg-muted); font-size:12px; }
+  .pg-history-challenge-share.pg-button { flex:none; display:inline-flex; align-items:center; gap:6px; min-height:30px; padding:4px 11px; font-size:12px; }
   .pg-history-attempts-col { min-width:0; display:grid; gap:8px; }
   .pg-history-row-actions { width:72px; white-space:nowrap; text-align:end; }
   .pg-history-row-action-btns { display:inline-flex; align-items:center; justify-content:flex-end; gap:4px; }

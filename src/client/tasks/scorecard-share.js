@@ -231,6 +231,7 @@ export function buildScorecardShareModel({
   scoreHistory = [],
   scoreHistoryPartial,
   historyComplete,
+  isChallengeBest,
   now,
 } = {}) {
   const { finalScore, referenceScore, scoreIsFinal, scoring } = attemptScore(attempt);
@@ -385,6 +386,11 @@ export function buildScorecardShareModel({
     ? 'climb'
     : ((hasSota && topScore > 0) || (Number.isFinite(scoreMax) && scoreMax > 0)) ? 'gauge' : 'specimen';
 
+  const maxHistoryScore = historyPoints.reduce((best, pt) => (pt.score > best ? pt.score : best), -Infinity);
+  const resolvedChallengeBest = typeof isChallengeBest === 'boolean'
+    ? isChallengeBest
+    : !(Number.isFinite(score) && Number.isFinite(maxHistoryScore) && maxHistoryScore > score);
+
   return {
     competition,
     mastheadLeft,
@@ -393,6 +399,7 @@ export function buildScorecardShareModel({
     dateText,
     title,
     isFinal,
+    isChallengeBest: resolvedChallengeBest,
     score,
     scoreText,
     scoreMax,
@@ -723,12 +730,16 @@ export function renderScorecardShareCanvas(data, { theme, dpr = 2, documentRef =
   // Left Column: Monumental Score Specimen
   ctx.save();
   ctx.fillStyle = palette.inkMuted;
-  ctx.font = `600 11.5px ${SHARE_FONT_MONO}`;
+  const scoreEyebrow = model.isNewSota
+    ? msg('新标杆验证分', 'NEW BENCHMARK SCORE')
+    : !model.isFinal
+      ? msg('暂定得分', 'PROVISIONAL SCORE')
+      : model.isChallengeBest
+        ? msg('历史最佳验证分', 'BEST VERIFIED SCORE')
+        : msg('本次验证得分', 'VERIFIED SCORE');
+  ctx.font = msg(`600 12px ${SHARE_FONT_SANS}`, `600 11.5px ${SHARE_FONT_MONO}`);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  const scoreEyebrow = model.isNewSota
-    ? 'NEW BENCHMARK SCORE'
-    : (model.isFinal ? 'BEST VERIFIED SCORE' : 'PROVISIONAL SCORE');
   ctx.fillText(scoreEyebrow, PAD_X, midTop);
 
   // Monumental tabular score numeral — auto-fit gracefully for long decimals (e.g. 0.00425)
@@ -798,14 +809,18 @@ export function renderScorecardShareCanvas(data, { theme, dpr = 2, documentRef =
 
   ctx.save();
   ctx.fillStyle = palette.inkMuted;
-  ctx.font = `600 11.5px ${SHARE_FONT_MONO}`;
+  ctx.font = msg(`600 12px ${SHARE_FONT_SANS}`, `600 11.5px ${SHARE_FONT_MONO}`);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   const rightEyebrow = model.visualMode === 'climb'
-    ? (model.hasSota ? 'ITERATION TRAJECTORY VS SOTA HORIZON' : 'ITERATION SCORE TRAJECTORY')
+    ? (model.hasSota
+      ? msg('迭代提分轨迹 · 对标公开 SOTA', 'ITERATION TRAJECTORY VS SOTA HORIZON')
+      : msg('迭代提分轨迹', 'ITERATION SCORE TRAJECTORY'))
     : model.visualMode === 'gauge'
-      ? (model.hasSota ? 'SOTA FRONTIER GAUGE' : 'SCORE BENCHMARK GAUGE')
-      : 'VERIFIED EVALUATION SPECIMEN';
+      ? (model.hasSota
+        ? msg('SOTA 差距仪表盘', 'SOTA FRONTIER GAUGE')
+        : msg('得分基准仪表盘', 'SCORE BENCHMARK GAUGE'))
+      : msg('已验证评测快照', 'VERIFIED EVALUATION SPECIMEN');
   ctx.fillText(rightEyebrow, chartX, midTop);
   ctx.restore();
 
@@ -832,6 +847,7 @@ export function buildScorecardShareModalProps({
   scoreHistory,
   scoreHistoryPartial,
   historyComplete,
+  isChallengeBest,
   subtitle,
   loading = false,
   renderKey,
@@ -853,6 +869,7 @@ export function buildScorecardShareModalProps({
       scoreHistory,
       ...(scoreHistoryPartial !== undefined ? { scoreHistoryPartial } : {}),
       ...(historyComplete !== undefined ? { historyComplete } : {}),
+      ...(isChallengeBest !== undefined ? { isChallengeBest } : {}),
     }, { theme }),
   };
 }

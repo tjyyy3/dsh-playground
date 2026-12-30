@@ -1450,3 +1450,107 @@ test('[S1] ScoringPane active attention, superseded badges, tooltip, and By-Subm
     assert.ok(attentionEmptyCopy.includes(phrase), `missing attention empty English phrase: ${phrase}`);
   }
 });
+
+test('[dual-share] SubmitPage challenge-best and Round-1 per-submission posters render cleanly in English with zero CJK leaks', async (t) => {
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  let drawnTexts = [];
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      activeElement: null,
+      documentElement: { lang: 'en-US', className: '', hasAttribute: () => false, getAttribute: () => null, style: {} },
+      body: { hasAttribute: () => false, getAttribute: () => null, appendChild() {}, removeChild() {} },
+      addEventListener() {},
+      removeEventListener() {},
+      createElement(tag) {
+        if (tag === 'canvas') {
+          const ctx = {
+            font: '12px sans-serif', fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt',
+            textAlign: 'left', textBaseline: 'top',
+            save() {}, restore() {}, translate() {}, setTransform() {}, scale() {}, clip() {}, setLineDash() {},
+            createRadialGradient() { return { addColorStop() {} }; },
+            createLinearGradient() { return { addColorStop() {} }; },
+            beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, bezierCurveTo() {}, quadraticCurveTo() {},
+            strokeRect() {}, fillRect() {}, fill() {}, stroke() {},
+            fillText(v) { drawnTexts.push(String(v)); },
+            measureText(v) { return { width: Array.from(String(v)).length * 8 }; },
+          };
+          return {
+            width: 0, height: 0, style: {},
+            getContext: (kind) => (kind === '2d' ? ctx : null),
+            toBlob: (cb, type) => cb(new Blob(['png'], { type: type || 'image/png' })),
+            toDataURL: () => 'data:image/png;base64,AAAA',
+          };
+        }
+        throw new Error(`Unexpected tag ${tag}`);
+      },
+    },
+  });
+  t.after(() => {
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc);
+    else delete globalThis.document;
+  });
+
+  const rounds = [
+    { id: 185540, challengeId: 'quantum-array', challengeTitle: 'Quantum Array Delivery', challengeTitleZh: '为量子运算备齐原子', createdAt: '2026-12-28T04:00:00Z', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 60.46, scoreMax: 100 } },
+    { id: 185535, challengeId: 'quantum-array', challengeTitle: 'Quantum Array Delivery', challengeTitleZh: '为量子运算备齐原子', createdAt: '2026-12-27T12:00:00Z', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 59.84, scoreMax: 100 } },
+    { id: 185520, challengeId: 'quantum-array', challengeTitle: 'Quantum Array Delivery', challengeTitleZh: '为量子运算备齐原子', createdAt: '2026-12-27T04:00:00Z', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 60.67, scoreMax: 100 } },
+    { id: 183249, challengeId: 'quantum-array', challengeTitle: 'Quantum Array Delivery', challengeTitleZh: '为量子运算备齐原子', createdAt: '2026-12-26T04:00:00Z', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 56.76, scoreMax: 100 } },
+  ];
+  const f = await submitFixture(t, {
+    browser: englishBrowser('en'),
+    query: async (input) => {
+      if (input.action === 'my_attempts') return { ok: true, items: rounds, nextCursor: null };
+      if (input.action === 'challenge_leaderboard') return { ok: true, challengeId: input.challengeId, topScore: 66.43, sampleCount: 12 };
+      if (input.action === 'attempt') return rounds.find((item) => item.id === input.attemptId) || rounds[0];
+      return { ok: true };
+    },
+  });
+  const page = renderWithEffects(f, f.page);
+  t.after(() => page.unmount());
+  f.btn(page.update(), 'Submissions and scores').props.onClick();
+  page.update();
+  await settle();
+
+  const paneView = renderWithEffects(f, f.component(page.update(), 'ScoringPane'));
+  t.after(() => paneView.unmount());
+  paneView.update();
+  await settle();
+  let paneTree = paneView.update();
+
+  // 1. Challenge-level share button renders in English and produces zero-CJK complete poster.
+  const challengeShareBtn = f.find(paneTree, (n) => n.props?.['data-action'] === 'challenge-share');
+  assert.ok(challengeShareBtn);
+  assert.equal(text(challengeShareBtn).trim(), 'Share best result');
+  challengeShareBtn.props.onClick();
+  paneTree = paneView.update();
+  let modal = f.component(paneTree, 'ShareCardModal');
+  assert.ok(modal);
+  drawnTexts = [];
+  modal.props.renderCanvas({ theme: 'light' });
+  const bestCopy = drawnTexts.join('\n');
+  assert.match(bestCopy, /BEST VERIFIED SCORE/);
+  assert.match(bestCopy, /ITERATION TRAJECTORY VS SOTA HORIZON/);
+  assert.match(bestCopy, /4 rounds · \+3\.91/);
+  assert.doesNotMatch(bestCopy, /loaded/, 'complete English poster says 4 rounds rather than 4 loaded');
+  assert.doesNotMatch(bestCopy, CJK_LEAK_RE, 'English challenge-best poster has zero CJK leaks');
+  modal.props.onClose();
+  paneTree = paneView.update();
+
+  // 2. Round-1 per-submission share renders VERIFIED SCORE + SOTA FRONTIER GAUGE with zero CJK leaks.
+  const r1Btn = f.find(paneTree, (n) => n.props?.['data-action'] === 'row-share' && n.props?.['aria-label'] === 'Share submission #183249');
+  assert.ok(r1Btn);
+  r1Btn.props.onClick({ stopPropagation() {} });
+  paneTree = paneView.update();
+  modal = f.component(paneTree, 'ShareCardModal');
+  assert.ok(modal);
+  drawnTexts = [];
+  modal.props.renderCanvas({ theme: 'dark' });
+  const r1Copy = drawnTexts.join('\n');
+  assert.match(r1Copy, /\bVERIFIED SCORE\b/);
+  assert.doesNotMatch(r1Copy, /BEST VERIFIED SCORE/);
+  assert.match(r1Copy, /SOTA FRONTIER GAUGE/);
+  assert.match(r1Copy, /First verified score/);
+  assert.doesNotMatch(r1Copy, /60\.67|\+3\.9/, 'Round-1 English poster omits future rounds');
+  assert.doesNotMatch(r1Copy, CJK_LEAK_RE, 'English Round-1 poster has zero CJK leaks');
+});

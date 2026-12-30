@@ -52,7 +52,7 @@ function normalizeHistoryShortDate(item) {
  * from loaded submission history items, always merging the freshest current attempt
  * so headline score, curve endpoints, and improvement delta stay consistent.
  */
-export function buildScoreHistoryFromAttempts(attempts = [], currentAttempt = null, { partial = false, now = Date.now() } = {}) {
+export function buildScoreHistoryFromAttempts(attempts = [], currentAttempt = null, { partial = false, upToCurrent = false, now = Date.now() } = {}) {
   const list = Array.isArray(attempts) ? attempts : [];
   const attemptsHaveTs = list.some((item) => Number.isFinite(parsePlatformTime(item?.createdAt ?? item?.submittedAt ?? item?.updatedAt)));
   const byId = new Map();
@@ -102,6 +102,7 @@ export function buildScoreHistoryFromAttempts(attempts = [], currentAttempt = nu
           rawLabel: rawLabel || previous.rawLabel,
           order: previous.order,
           row: item,
+          isCurrent: Boolean(priority || previous.isCurrent),
         });
         return;
       }
@@ -113,6 +114,7 @@ export function buildScoreHistoryFromAttempts(attempts = [], currentAttempt = nu
         rawLabel,
         order: order++,
         row: item,
+        isCurrent: Boolean(priority),
       });
     } else {
       anonymous.push({
@@ -123,6 +125,7 @@ export function buildScoreHistoryFromAttempts(attempts = [], currentAttempt = nu
         rawLabel,
         order: order++,
         row: item,
+        isCurrent: Boolean(priority),
       });
     }
   };
@@ -143,7 +146,27 @@ export function buildScoreHistoryFromAttempts(attempts = [], currentAttempt = nu
     return a.order - b.order;
   });
 
-  return combined.map((pt, idx) => ({
+  let output = combined;
+  if (upToCurrent && currentAttempt && typeof currentAttempt === 'object') {
+    const currentIndex = combined.findIndex((pt) => pt.isCurrent);
+    if (currentIndex >= 0) {
+      output = combined.slice(0, currentIndex + 1);
+    } else {
+      const cutoffTs = parsePlatformTime(currentAttempt.createdAt ?? currentAttempt.submittedAt ?? currentAttempt.updatedAt);
+      const hasCutoffTs = Number.isFinite(cutoffTs);
+      const cutoffId = Number(currentAttempt.id);
+      const hasCutoffId = currentAttempt.id != null && Number.isFinite(cutoffId);
+      if (hasCutoffTs || hasCutoffId) {
+        output = combined.filter((pt) => {
+          if (hasCutoffTs && pt.ts != null && pt.ts !== cutoffTs) return pt.ts < cutoffTs;
+          if (hasCutoffId && pt.id != null && Number.isFinite(Number(pt.id))) return Number(pt.id) <= cutoffId;
+          return !hasCutoffTs || pt.ts != null;
+        });
+      }
+    }
+  }
+
+  return output.map((pt, idx) => ({
     id: pt.id,
     n: idx + 1,
     label: partial ? '' : (pt.rawLabel || `R${idx + 1}`),
