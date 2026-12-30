@@ -1667,3 +1667,187 @@ test('[dual-share] SubmitPage supports challenge-level best share, per-submissio
   assert.deepEqual(standaloneOut.model.scoreHistory.map((pt) => pt.id), [183249]);
   assert.match(drawnTexts.join('\n'), /本次验证得分/);
 });
+
+test('[dual-share][P2-1][P2-2] LinkedTaskPane passes scoreHistoryPartial and ScoringPane guards unloaded history before my_attempts settles', async (t) => {
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  let drawnTexts = [];
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      activeElement: null,
+      documentElement: { lang: 'zh-CN', className: '', hasAttribute: () => false, getAttribute: () => null, style: {} },
+      body: { hasAttribute: () => false, getAttribute: () => null, appendChild() {}, removeChild() {} },
+      addEventListener() {},
+      removeEventListener() {},
+      createElement(tag) {
+        if (tag === 'canvas') {
+          const ctx = {
+            font: '12px sans-serif', fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt',
+            textAlign: 'left', textBaseline: 'top',
+            save() {}, restore() {}, translate() {}, setTransform() {}, scale() {}, clip() {}, setLineDash() {},
+            createRadialGradient() { return { addColorStop() {} }; },
+            createLinearGradient() { return { addColorStop() {} }; },
+            beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, bezierCurveTo() {}, quadraticCurveTo() {},
+            strokeRect() {}, fillRect() {}, fill() {}, stroke() {},
+            fillText(v) { drawnTexts.push(String(v)); },
+            measureText(v) { return { width: Array.from(String(v)).length * 8 }; },
+          };
+          return {
+            width: 0, height: 0, style: {},
+            getContext: (kind) => (kind === '2d' ? ctx : null),
+            toBlob: (cb, type) => cb(new Blob(['png'], { type: type || 'image/png' })),
+            toDataURL: () => 'data:image/png;base64,AAAA',
+          };
+        }
+        throw new Error(`Unexpected tag ${tag}`);
+      },
+    },
+  });
+  t.after(() => {
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc);
+    else delete globalThis.document;
+  });
+
+  const rounds = [
+    makeAttempt(185540, 'F02', 60.46, '2026-12-28T04:00:00Z', 100),
+    makeAttempt(185535, 'F02', 59.84, '2026-12-27T12:00:00Z', 100),
+    makeAttempt(185520, 'F02', 60.67, '2026-12-27T04:00:00Z', 100),
+    makeAttempt(183249, 'F02', 56.76, '2026-12-26T04:00:00Z', 100),
+  ];
+
+  // P2-1: LinkedTaskPane passes scoreHistoryPartial=false on complete history (4 rounds) and true on paginated history (4 loaded).
+  for (const [label, nextCursor, expectedPartial, expectedCopy, forbiddenCopy] of [
+    ['complete', null, false, /4 轮迭代 · \+3\.91/, /已加载/],
+    ['paginated', 'cursor-2', true, /已加载 4 轮迭代 · \+3\.91/, null],
+  ]) {
+    const linkedSession = { id: `linked-${label}`, parentId: 'ctrl-1', displayTitle: `Linked ${label}` };
+    const f = await submitFixture(t, {
+      sessions: [],
+      query: async (input) => {
+        if (input.action === 'my_attempts') return { ok: true, items: rounds, nextCursor };
+        if (input.action === 'challenge_leaderboard') return { ok: true, challengeId: input.challengeId, topScore: 66.43, sampleCount: 12 };
+        if (input.action === 'attempt') return rounds.find((item) => item.id === input.attemptId) || rounds[0];
+        return { ok: true };
+      },
+    });
+    const linkedProps = {
+      ...f.page.props,
+      selected: linkedSession.id,
+      byId: { [linkedSession.id]: linkedSession },
+      resolution: {
+        kind: 'linked',
+        link: {
+          parentSessionId: 'ctrl-1',
+          challenge: { id: 'F02', title: 'F02', titleZh: 'F02', baseUrl: f.page.props.platformBase },
+        },
+      },
+    };
+    const pageTree = f.renderElement({ ...f.page, props: linkedProps });
+    const linkedPaneEl = f.component(pageTree, 'LinkedTaskPane');
+    assert.ok(linkedPaneEl, `${label}: LinkedTaskPane renders`);
+    const linkedView = renderWithEffects(f, linkedPaneEl);
+    t.after(() => linkedView.unmount());
+    linkedView.update();
+    await settle();
+    let linkedTree = linkedView.update();
+
+    const taskHistoryEl = f.component(linkedTree, 'TaskHistory');
+    assert.ok(taskHistoryEl);
+    taskHistoryEl.props.openScore(rounds[0]);
+    linkedTree = linkedView.update();
+
+    const cardEl = f.component(linkedTree, 'Scorecard');
+    assert.ok(cardEl, `${label}: LinkedTaskPane mounts standalone Scorecard`);
+    assert.equal(cardEl.props.scoreHistoryPartial, expectedPartial, `${label}: LinkedTaskPane passes scoreHistoryPartial=${expectedPartial}`);
+
+    const cardView = renderWithEffects(f, cardEl);
+    t.after(() => cardView.unmount());
+    cardView.update();
+    await settle();
+    const cardTree = cardView.update();
+    f.find(cardTree, (n) => n.props?.['data-action'] === 'share-result').props.onClick();
+    const modal = f.component(cardView.update(), 'ShareCardModal');
+    assert.ok(modal, `${label}: standalone Scorecard opens ShareCardModal`);
+    drawnTexts = [];
+    const rendered = modal.props.renderCanvas({ theme: 'light' });
+    assert.equal(rendered.model.scoreHistoryPartial, expectedPartial);
+    const joined = drawnTexts.join('\n');
+    assert.match(joined, expectedCopy, `${label}: poster uses expected completeness wording`);
+    if (forbiddenCopy) assert.doesNotMatch(joined, forbiddenCopy, `${label}: complete LinkedTaskPane poster avoids 已加载`);
+    cardView.unmount();
+    linkedView.unmount();
+  }
+
+  // P2-2: ScoringPane with pre-selected picked attempt while initial my_attempts is still in flight
+  // (history.items === undefined, history.busy === true) must keep loading=true, scoreHistoryPartial=true,
+  // and isChallengeBest=false until history settles, never falsely claiming 首轮验证出分 or 历史最佳验证分.
+  {
+    const historyGate = deferred();
+    const f = await submitFixture(t, {
+      query: async (input) => {
+        if (input.action === 'my_attempts') return historyGate.promise;
+        if (input.action === 'challenge_leaderboard') return { ok: true, challengeId: input.challengeId, topScore: 66.43, sampleCount: 12 };
+        if (input.action === 'attempt') return rounds[3];
+        return { ok: true };
+      },
+    });
+    const destProps = {
+      ...f.page.props,
+      destination: { challengeId: 'F02', attempt: rounds[3] },
+      resolution: { kind: 'bound' },
+    };
+    const page = renderWithEffects(f, { ...f.page, props: destProps });
+    t.after(() => page.unmount());
+    page.update(destProps);
+    await settle();
+
+    const paneEl = f.component(page.update(destProps), 'ScoringPane');
+    assert.equal(paneEl.props.history.items, undefined, 'initial my_attempts has not settled yet');
+    assert.equal(paneEl.props.history.busy, true, 'initial my_attempts is in flight');
+
+    const paneView = renderWithEffects(f, paneEl);
+    t.after(() => paneView.unmount());
+    paneView.update(paneEl.props);
+    await settle();
+    let paneTree = paneView.update(paneEl.props);
+
+    // Scorecard receives scoreHistoryPartial: true while history.items is undefined.
+    assert.equal(f.component(paneTree, 'Scorecard').props.scoreHistoryPartial, true);
+
+    // Clicking challenge-share before my_attempts settles must NOT claim 历史最佳验证分 or 首轮验证出分,
+    // and must keep ShareCardModal loading: true while history is in flight.
+    const challengeShareBtn = f.find(paneTree, (n) => n.props?.['data-action'] === 'challenge-share');
+    assert.ok(challengeShareBtn);
+    challengeShareBtn.props.onClick();
+    paneTree = paneView.update(paneEl.props);
+
+    let modal = f.component(paneTree, 'ShareCardModal');
+    assert.ok(modal, 'ShareCardModal opens while history is loading');
+    assert.equal(modal.props.loading, true, 'rowShareLoading reflects in-flight initial history load');
+    const unloadedKey = modal.props.renderKey;
+    drawnTexts = [];
+    const unloadedOut = modal.props.renderCanvas({ theme: 'dark' });
+    assert.equal(unloadedOut.model.scoreHistoryPartial, true);
+    assert.equal(unloadedOut.model.isChallengeBest, false);
+    const unloadedCopy = drawnTexts.join('\n');
+    assert.match(unloadedCopy, /本次验证得分/);
+    assert.match(unloadedCopy, /已加载最早得分/);
+    assert.doesNotMatch(unloadedCopy, /历史最佳验证分|首轮验证出分/, 'never claims best or first score before history settles');
+
+    // Once my_attempts resolves with complete 4-round history, loading clears and renderKey updates cleanly.
+    historyGate.resolve({ ok: true, items: rounds, nextCursor: null });
+    await settle();
+    const settledPaneProps = f.component(page.update(destProps), 'ScoringPane').props;
+    paneTree = paneView.update(settledPaneProps);
+    modal = f.component(paneTree, 'ShareCardModal');
+    assert.ok(modal);
+    assert.equal(modal.props.loading, false, 'loading clears once history settles');
+    assert.notEqual(modal.props.renderKey, unloadedKey, 'renderKey updates once history settles');
+    drawnTexts = [];
+    const settledOut = modal.props.renderCanvas({ theme: 'dark' });
+    assert.equal(settledOut.model.scoreHistoryPartial, false);
+    assert.match(drawnTexts.join('\n'), /4 轮迭代 · \+3\.91/);
+    paneView.unmount();
+    page.unmount();
+  }
+});
