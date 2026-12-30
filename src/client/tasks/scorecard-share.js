@@ -1,7 +1,8 @@
+import { COMPETITIONS } from '../../../lib/competitions.js';
 import { publicChallengeUrl } from '../../../lib/links.js';
 import { cleanDetail } from '../../../lib/redaction.js';
 import { attemptScore, formatAttemptScore, parsePlatformTime } from '../../../lib/task/evidence.js';
-import { msg } from '../shared/preferences.js';
+import { currentLanguage, msg } from '../shared/preferences.js';
 import {
   buildScoreHistoryFromAttempts,
   formatBeijingShortDate,
@@ -61,21 +62,71 @@ export function scorecardShareFilename(attempt) {
   return sanitizeDownloadFilename(`playground-${safeChallenge}-${id}.png`, 'playground-scorecard.png');
 }
 
+const KNOWN_COMPETITION_SERIES = new Map();
+const registerKnownCompetition = (keys, descriptor) => {
+  for (const key of keys) {
+    const normalized = typeof key === 'string' ? key.trim().toLowerCase() : '';
+    if (normalized && !KNOWN_COMPETITION_SERIES.has(normalized)) {
+      KNOWN_COMPETITION_SERIES.set(normalized, descriptor);
+    }
+  }
+};
+for (const comp of COMPETITIONS) {
+  const descriptor = { id: comp.id, nameZh: comp.nameZh, nameEn: comp.nameEn || comp.nameZh };
+  registerKnownCompetition([comp.id, comp.nameZh, comp.nameEn], descriptor);
+}
+registerKnownCompetition(
+  ['paper2arm', 'Paper2Arm 黑客松', 'Paper2Arm Hackathon'],
+  { id: 'paper2arm', labelPair: ['Paper2Arm 黑客松', 'Paper2Arm Hackathon'] },
+);
+
+function seriesNameInLanguage(item, lang) {
+  if (!item) return '';
+  if (item.labelPair) return lang === 'en' ? item.labelPair[1] : item.labelPair[0];
+  return (lang === 'en' ? (item.nameEn || item.nameZh) : (item.nameZh || item.nameEn)) || item.id || '';
+}
+
+function localizeKnownCompetitionName(raw) {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed) return null;
+  const exact = KNOWN_COMPETITION_SERIES.get(trimmed.toLowerCase());
+  if (exact) return nebulaDisplayName(exact);
+  const parts = trimmed.split(/\s*·\s*/).filter(Boolean);
+  if (parts.length > 1) {
+    const mapped = parts.map((part) => KNOWN_COMPETITION_SERIES.get(part.toLowerCase()));
+    if (mapped.every(Boolean)) {
+      return mapped.map(nebulaDisplayName).filter(Boolean).join(' · ');
+    }
+  }
+  return null;
+}
+
 export function resolveScorecardCompetitionName(attempt = {}, { competitionName, liveMemberships } = {}) {
-  const direct = competitionName || attempt.competitionName || '';
-  if (typeof direct === 'string' && direct.trim()) return direct.trim();
+  const rawDirect = competitionName || attempt.competitionName || '';
+  const direct = typeof rawDirect === 'string' ? rawDirect.trim() : '';
+  const localizedDirect = localizeKnownCompetitionName(direct);
+  if (localizedDirect) return localizedDirect;
   const cid = attempt.challengeId || attempt.id;
-  if (!cid && !attempt.competitions && !attempt.series && !attempt.season && !attempt.tags) return '';
-  const seriesList = resolveChallengeSeries({
-    id: attempt.challengeId ? String(attempt.challengeId) : '',
-    competitions: attempt.competitions,
-    series: attempt.series,
-    season: attempt.season,
-    tags: attempt.tags,
-  }, liveMemberships);
-  const named = seriesList.filter((item) => item && !item.isOther);
-  if (!named.length) return '';
-  return named.map(nebulaDisplayName).filter(Boolean).join(' · ');
+  const hasSeriesHints = Boolean(cid || attempt.competitions || attempt.series || attempt.season || attempt.tags);
+  if (hasSeriesHints) {
+    const seriesList = resolveChallengeSeries({
+      id: attempt.challengeId ? String(attempt.challengeId) : '',
+      competitions: attempt.competitions,
+      series: attempt.series,
+      season: attempt.season,
+      tags: attempt.tags,
+    }, liveMemberships);
+    const named = seriesList.filter((item) => item && !item.isOther);
+    if (named.length) {
+      if (!direct) return named.map(nebulaDisplayName).filter(Boolean).join(' · ');
+      const zhJoin = named.map((item) => seriesNameInLanguage(item, 'zh')).filter(Boolean).join(' · ');
+      const enJoin = named.map((item) => seriesNameInLanguage(item, 'en')).filter(Boolean).join(' · ');
+      if (direct.toLowerCase() === zhJoin.toLowerCase() || direct.toLowerCase() === enJoin.toLowerCase()) {
+        return named.map(nebulaDisplayName).filter(Boolean).join(' · ');
+      }
+    }
+  }
+  return direct;
 }
 
 export function buildResultSummaryText(attempt = {}, topScore) {
@@ -853,13 +904,16 @@ export function buildScorecardShareModalProps({
   renderKey,
   onClose,
 }) {
+  const language = currentLanguage();
+  const resolvedRenderKey = renderKey != null ? `${renderKey}|lang:${language}` : `lang:${language}`;
   return {
     onClose,
     loading: Boolean(loading),
-    renderKey,
+    renderKey: resolvedRenderKey,
     subtitle,
     filename: scorecardShareFilename(attempt),
     summaryText: buildResultSummaryText(attempt, topScore),
+    getSummaryText: () => buildResultSummaryText(attempt, topScore),
     renderCanvas: ({ theme }) => renderScorecardShareCanvas({
       attempt,
       topScore,

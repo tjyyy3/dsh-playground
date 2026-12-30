@@ -461,6 +461,7 @@ function TaskPane({ session, archive, archiveError, openConversation, openError,
 }
 
 function LinkedTaskPane({ session, link, openConversation, openError, query, account, authStatus, authRevision, active, nav, onSelectSubmission, handoff, onAnalyzeScore }) {
+  usePluginLanguage();
   const [picked, setPicked] = React.useState(null);
   const { id: challengeId, baseUrl, title, titleZh } = link.challenge;
   const history = useHistory(query, active && authStatus === 'authenticated' && account != null,
@@ -533,6 +534,7 @@ function emptyStateIconSvg(attentionEmpty) {
 }
 
 function Scorecard({ externalBoard, onShare, onDetailState, hasHistoryScore = false, row, comparison, query, account, active, openTask, onRefresh, onClose, headingRef, validationFlow, openValidationController, onAnalyzeScore, handoff, openEarlier, renderFactorySlot, invalidateReader, liveMemberships, challengeHistory, scoreHistoryPartial }) {
+  const language = usePluginLanguage();
   const attempt = row.attempt;
   const scope = useRequestScope([rowKey(attempt), row.observation, active, query, row.session?.id, account, validationFlow?.scope]);
   const [detail, setDetail] = React.useState({});
@@ -637,7 +639,7 @@ function Scorecard({ externalBoard, onShare, onDetailState, hasHistoryScore = fa
     const maxScore = fullChallengeHistory.reduce((best, pt) => (pt.score > best ? pt.score : best), -Infinity);
     return !(Number.isFinite(finalScore) && Number.isFinite(maxScore) && maxScore > finalScore);
   }, [scoreHistoryPartial, challengeHistory, fullChallengeHistory, finalScore]);
-  const shareRenderKey = JSON.stringify([rowKey(value), finalScore, scoreMax, topScore, competitionName, scoreHistory, scoreHistoryPartial, isChallengeBest, Boolean(current.busy)]);
+  const shareRenderKey = JSON.stringify([rowKey(value), finalScore, scoreMax, topScore, competitionName, scoreHistory, scoreHistoryPartial, isChallengeBest, Boolean(current.busy), language]);
   const source = submissionStatus(value, row.bundleMissing);
   const missing = value.bundleNotReceived === true;
   const received = platformReceivedBundle(value);
@@ -922,6 +924,7 @@ function useLateZeroGraceTick(rows, active) {
 }
 
 function ScoringPane({ history, direct = false, account, challenge, status, onResetFilters, query, attempts, tasks, owners, openTask, active, picked, pickedOpenDrawer = false, pickedFilter, setPicked, compare, setCompare, headingRef, validationFlow, openValidationController, onAnalyzeScore, handoff, onSelectSubmission, renderFactorySlot, liveMemberships }) {
+  const language = usePluginLanguage();
   const scope = useRequestScope([account, query, active, history.accountInvalid]);
   const [updates, setUpdates] = React.useState({});
   const focusScore = React.useRef(null);
@@ -1635,6 +1638,7 @@ function ScoringPane({ history, direct = false, account, challenge, status, onRe
         shareHistoryPartial,
         rowShareIsChallengeBest,
         rowShareLoading,
+        language,
       ]),
       onClose: () => setRowShare({}),
     })) : null);

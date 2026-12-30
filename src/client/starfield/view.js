@@ -2029,22 +2029,26 @@ export function StarfieldView({
           ? shareTarget.scoreHistory
           : buildScoreHistoryFromAttempts([], mergedAttempt, { partial: shareHistoryPartial }));
       const mergedScore = attemptScore(mergedAttempt).finalScore;
+      const shareCompetition = Array.isArray(shareTarget.series) && shareTarget.series.length
+        ? shareTarget.series.map(nebulaDisplayName).filter(Boolean).join(' · ')
+        : shareTarget.competitionName;
       const shareKey = JSON.stringify([
         targetKey,
         mergedScore,
         mergedAttempt.scoringState?.scoreMax,
         shareTopScore,
         shareDims,
-        shareTarget.competitionName,
+        shareCompetition,
         shareScoreHistory,
         shareHistoryPartial,
         loadingDetail,
+        language,
       ]);
       return h(ShareCardModal, buildScorecardShareModalProps({
         attempt: mergedAttempt,
         topScore: shareTopScore,
         dimensions: shareDims,
-        competitionName: shareTarget.competitionName,
+        competitionName: shareCompetition,
         liveMemberships,
         scoreHistory: shareScoreHistory,
         scoreHistoryPartial: shareHistoryPartial,

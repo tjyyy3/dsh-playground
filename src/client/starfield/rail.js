@@ -220,7 +220,6 @@ export function StarfieldInspectorRail({
             'data-action': 'share-challenge',
             onClick: () => {
               const namedSeries = series.filter((nb) => !nb.isOther);
-              const competitionName = namedSeries.length ? namedSeries.map(nebulaName).filter(Boolean).join(' · ') : '';
               onShareChallenge({
                 starKey: focusedStar.key,
                 challenge: ch,
@@ -230,9 +229,8 @@ export function StarfieldInspectorRail({
                   challengeTitle: bestScoredAttempt.challengeTitle || ch.title,
                   challengeTitleZh: bestScoredAttempt.challengeTitleZh || ch.titleZh,
                   baseUrl: bestScoredAttempt.baseUrl || ch.baseUrl,
-                  ...(competitionName ? { competitionName } : {}),
                 },
-                competitionName,
+                series: namedSeries,
                 topScore: metrics.sota,
                 scoreMax: metrics.scoreMax,
                 submissionCount: metrics.submissionCount,

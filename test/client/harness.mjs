@@ -958,8 +958,8 @@ const submitOlder = { ...submitFinal, id: 20, createdAt: '2026-11-26T15:59:59Z',
 
 const submitTaskState = { task: { challengeId: 'fixture', title: 'Test challenge', cwd: '/workspace' } };
 
-async function submitFixture(t, { state = submitTaskState, query, submission, account = state.submission?.expectedAccount?.id ?? 'submit-account', platformBase, workspaceId, refreshProjections = async () => {}, browser } = {}) {
-  const f = await clientFixture(t, {}, browser);
+async function submitFixture(t, { state = submitTaskState, query, submission, account = state.submission?.expectedAccount?.id ?? 'submit-account', platformBase, workspaceId, refreshProjections = async () => {}, browser, locale } = {}) {
+  const f = await clientFixture(t, locale ? { locale } : {}, browser);
   const main = f.registrations.get('playground.library');
   const session = { ...submitSession(state), workspaceId };
   const projection = { state: 'ready', values: session.projectionValues };
@@ -982,9 +982,9 @@ async function submitFixture(t, { state = submitTaskState, query, submission, ac
   return { ...f, renderElement: render, component, btn, page, task, workflow, openScores, session };
 }
 
-async function starfieldFixture(t, { attempts = [], workspaceTasks = [], periods = [], catalog = [], sota = {}, browser }) {
+async function starfieldFixture(t, { attempts = [], workspaceTasks = [], periods = [], catalog = [], sota = {}, browser, locale }) {
   const f = await submitFixture(t, {
-    account: railAccount, platformBase: railBase, browser,
+    account: railAccount, platformBase: railBase, browser, locale,
     query: async ({ action, challengeId }) => {
       if (action === 'atlas_schedules') return { ok: true, memberships: { 'bohr-product': { periods } } };
       if (action === 'my_attempts') return { ok: true, baseUrl: railBase, attemptEvidence: attempts };

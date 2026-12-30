@@ -993,3 +993,90 @@ test('[dual-share] Round-1 per-submission share truncates future rounds, disting
     }
   }
 });
+
+test('[share-lang] resolveScorecardCompetitionName translates stored Chinese competition names in en mode and buildScorecardShareModalProps updates renderKey, summaryText, and canvas on zh->en->zh switch', async (t) => {
+  const { scorecard, prefs } = await loadShareModules(t, 'zh');
+
+  // Stored Chinese competition names (e.g. persisted on a task created in zh mode or copied from zh Starfield)
+  // must localize dynamically when switching to English, while custom unknown names stay intact.
+  const zhStoredAttempt = {
+    id: 184203,
+    challengeId: 'quantum-neutral-atom-array-joint-control-v4-15b2905b',
+    challengeTitle: 'Quantum Array Control',
+    challengeTitleZh: '为量子运算备齐原子',
+    competitionName: '未来产业专项赛',
+    createdAt: '2026-12-27T09:45:00Z',
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 60.67, scoreMax: 100 },
+  };
+  assert.equal(scorecard.resolveScorecardCompetitionName(zhStoredAttempt), '未来产业专项赛');
+  assert.equal(scorecard.resolveScorecardCompetitionName({ id: 1 }, { competitionName: '科学骑士大师赛 · 北大专区' }), '科学骑士大师赛 · 北大专区');
+
+  prefs.setPreference('language', 'en');
+  assert.equal(scorecard.resolveScorecardCompetitionName(zhStoredAttempt), 'Future Industries Challenge');
+  assert.equal(scorecard.resolveScorecardCompetitionName(zhStoredAttempt, { competitionName: '未来产业专项赛' }), 'Future Industries Challenge');
+  assert.equal(scorecard.resolveScorecardCompetitionName({ id: 1 }, { competitionName: '科学骑士大师赛 · 北大专区' }), 'Science Knights Masters · PKU Zone');
+  assert.equal(
+    scorecard.resolveScorecardCompetitionName({ id: 2 }, { competitionName: '玻尔AI产品周赛 · 未来产业专项赛' }),
+    'Bohrium AI Product Weekly Contest · Future Industries Challenge',
+  );
+  assert.equal(scorecard.resolveScorecardCompetitionName({ id: 3 }, { competitionName: 'Custom Lab Challenge' }), 'Custom Lab Challenge');
+
+  // buildScorecardShareModalProps folds active language into renderKey and keeps summaryText + getSummaryText + canvas reactive.
+  prefs.setPreference('language', 'zh');
+  const zhProps = scorecard.buildScorecardShareModalProps({
+    attempt: zhStoredAttempt,
+    topScore: 66.43,
+    competitionName: '未来产业专项赛',
+    scoreHistory: [
+      { id: 183249, score: 56.76, date: '12.26' },
+      { id: 184203, score: 60.67, date: '12.27' },
+    ],
+    scoreHistoryPartial: false,
+    isChallengeBest: true,
+    renderKey: 'base-key',
+  });
+  assert.match(zhProps.renderKey, /\|lang:zh$/);
+  assert.match(zhProps.summaryText, /【Bohrium Playground 战绩】/);
+  assert.match(zhProps.getSummaryText(), /【Bohrium Playground 战绩】/);
+
+  // Switch live preference to English -> even calling existing props' renderCanvas/getSummaryText reflects English immediately,
+  // and newly built props produce a distinct renderKey ending in |lang:en with zero CJK leaks.
+  prefs.setPreference('language', 'en');
+  assert.match(zhProps.getSummaryText(), /Bohrium Playground result/);
+  assert.doesNotMatch(zhProps.getSummaryText(), /[\u4e00-\u9fff]/);
+
+  const enProps = scorecard.buildScorecardShareModalProps({
+    attempt: zhStoredAttempt,
+    topScore: 66.43,
+    competitionName: '未来产业专项赛',
+    scoreHistory: [
+      { id: 183249, score: 56.76, date: '12.26' },
+      { id: 184203, score: 60.67, date: '12.27' },
+    ],
+    scoreHistoryPartial: false,
+    isChallengeBest: true,
+    renderKey: 'base-key',
+  });
+  assert.notEqual(enProps.renderKey, zhProps.renderKey, 'renderKey changes when switching zh -> en');
+  assert.match(enProps.renderKey, /\|lang:en$/);
+  assert.match(enProps.summaryText, /Bohrium Playground result/);
+  assert.doesNotMatch(enProps.summaryText, /[\u4e00-\u9fff]/);
+
+  const enEnv = createMockCanvasEnv();
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const prevWin = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: enEnv.documentRef });
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: enEnv.windowRef });
+  t.after(() => {
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc);
+    else delete globalThis.document;
+    if (prevWin) Object.defineProperty(globalThis, 'window', prevWin);
+    else delete globalThis.window;
+  });
+  const enCanvas = enProps.renderCanvas({ theme: 'light' });
+  const enDrawn = enCanvas.canvas.ctx.texts.map((item) => item.text).join('\n');
+  assert.match(enDrawn, /Future Industries Challenge/);
+  assert.match(enDrawn, /BEST VERIFIED SCORE/);
+  assert.match(enDrawn, /ITERATION TRAJECTORY VS SOTA HORIZON/);
+  assert.doesNotMatch(enDrawn, /[\u4e00-\u9fff]/, 'switched en canvas has zero CJK UI strings even when stored competitionName was Chinese');
+});

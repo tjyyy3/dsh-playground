@@ -1665,3 +1665,92 @@ test('[dual-share] SubmitPage challenge-best and Round-1 per-submission posters 
   assert.doesNotMatch(r1Copy, /60\.67|\+3\.9/, 'Round-1 English poster omits future rounds');
   assert.doesNotMatch(r1Copy, CJK_LEAK_RE, 'English Round-1 poster has zero CJK leaks');
 });
+
+test('[share-lang] Starfield ShareCardModal dynamically switches zh -> en (including competition masthead, modal chrome, renderKey, and PNG canvas) with zero CJK leaks', async (t) => {
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  let drawnTexts = [];
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      activeElement: null,
+      documentElement: { lang: 'zh-CN', className: '', hasAttribute: () => false, getAttribute: () => null, style: {} },
+      body: { hasAttribute: () => false, getAttribute: () => null, appendChild() {}, removeChild() {} },
+      addEventListener() {},
+      removeEventListener() {},
+      createElement(tag) {
+        if (tag === 'canvas') {
+          const ctx = {
+            font: '12px sans-serif', fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt',
+            textAlign: 'left', textBaseline: 'top',
+            save() {}, restore() {}, translate() {}, setTransform() {}, scale() {}, clip() {}, setLineDash() {},
+            createRadialGradient() { return { addColorStop() {} }; },
+            createLinearGradient() { return { addColorStop() {} }; },
+            beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, bezierCurveTo() {}, quadraticCurveTo() {},
+            strokeRect() {}, fillRect() {}, fill() {}, stroke() {},
+            fillText(v) { drawnTexts.push(String(v)); },
+            measureText(v) { return { width: Array.from(String(v)).length * 8 }; },
+          };
+          return {
+            width: 0, height: 0, style: {},
+            getContext: (kind) => (kind === '2d' ? ctx : null),
+            toBlob: (cb, type) => cb(new Blob(['png'], { type: type || 'image/png' })),
+            toDataURL: () => 'data:image/png;base64,AAAA',
+          };
+        }
+        throw new Error(`Unexpected tag ${tag}`);
+      },
+    },
+  });
+  t.after(() => {
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc);
+    else delete globalThis.document;
+  });
+
+  const locale = fakeLocale('zh-CN');
+  const f = await starfieldFixture(t, {
+    locale,
+    browser: englishBrowser(null),
+    attempts: [
+      { id: 184203, challengeId: 'quantum-neutral-atom-array-joint-control-v4-15b2905b', challengeTitle: 'Quantum Array Delivery', challengeTitleZh: '为量子运算备齐原子', score: 60.67, createdAt: '2026-12-27T09:45:00Z', scoringState: { scoreIsFinal: true, displayScore: 60.67, scoreMax: 100 } },
+      { id: 183249, challengeId: 'quantum-neutral-atom-array-joint-control-v4-15b2905b', challengeTitle: 'Quantum Array Delivery', challengeTitleZh: '为量子运算备齐原子', score: 56.76, createdAt: '2026-12-26T09:45:00Z', scoringState: { scoreIsFinal: true, displayScore: 56.76, scoreMax: 100 } },
+    ],
+    sota: { 'quantum-neutral-atom-array-joint-control-v4-15b2905b': 66.43 },
+  });
+  f.installEffects();
+
+  // Open Starfield Share while UI is in Chinese (previously froze Chinese competitionName into shareTarget).
+  let tree = f.renderStarfield();
+  f.find(tree, (n) => n.props?.['data-challenge-id'] === 'quantum-neutral-atom-array-joint-control-v4-15b2905b' && n.props?.className === 'pg-star-group').props.onClick();
+  tree = f.renderStarfield();
+  const shareBtn = f.find(tree, (n) => n.props?.['data-action'] === 'share-challenge');
+  assert.equal(text(shareBtn), '分享战绩');
+  shareBtn.props.onClick();
+  tree = f.renderStarfield();
+
+  let modalEl = f.component(tree, 'ShareCardModal');
+  assert.ok(modalEl);
+  const zhKey = modalEl.props.renderKey;
+  drawnTexts = [];
+  modalEl.props.renderCanvas({ theme: 'dark' });
+  const zhDrawn = drawnTexts.join('\n');
+  assert.match(zhDrawn, /未来产业专项赛/);
+  assert.match(zhDrawn, /历史最佳验证分/);
+
+  // Switch to English while the Starfield Share modal is still open -> competition masthead,
+  // modal chrome, renderKey, summaryText, and drawn canvas all flip to English with zero CJK leaks.
+  locale.set('en-US');
+  tree = f.renderStarfield();
+  modalEl = f.component(tree, 'ShareCardModal');
+  assert.ok(modalEl);
+  assert.notEqual(modalEl.props.renderKey, zhKey, 'Starfield ShareCardModal renderKey updates on zh -> en switch');
+  assert.doesNotMatch(modalEl.props.summaryText, CJK_LEAK_RE);
+  const modalTree = expandComponents(f, f.render(modalEl.type, modalEl.props));
+  assertNoUnintendedCjk(modalTree, { label: 'Starfield ShareCardModal after zh->en switch' });
+  drawnTexts = [];
+  modalEl.props.renderCanvas({ theme: 'dark' });
+  const enDrawn = drawnTexts.join('\n');
+  assert.match(enDrawn, /Future Industries Challenge/);
+  assert.match(enDrawn, /BEST VERIFIED SCORE/);
+  assert.match(enDrawn, /ITERATION TRAJECTORY VS SOTA HORIZON/);
+  assert.doesNotMatch(enDrawn, CJK_LEAK_RE, 'Starfield poster after zh->en switch must have zero CJK leaks');
+});

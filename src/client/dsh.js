@@ -1,6 +1,6 @@
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store';
 import { PlaygroundIcon } from './shared/brand-icon.js';
-import { followHostLocale, msg } from './shared/preferences.js';
+import { followHostLocale, msg, syncPreferencesFromStorage } from './shared/preferences.js';
 import { queryFailure, safeMessage } from './shared/errors.js';
 import { createDiagnostics } from './settings/diagnostics.js';
 import { createReleaseChecks } from './settings/release-checks.js';
@@ -36,6 +36,17 @@ const plugin = {
   inject: ['slots', 'locale', 'remote', 'remote.commands', 'remote.credentials', 'connection', 'uiWorkspace', 'workspaces', 'layout', 'sessions', 'configForms'],
   apply(ctx) {
     ctx.effect(() => followHostLocale(ctx.locale));
+    ctx.effect(() => {
+      const target = globalThis.window;
+      if (typeof target?.addEventListener !== 'function') return undefined;
+      const onStorage = (event) => {
+        if (!event || event.key === null || event.key === 'dsh-playground.ui-language' || event.key === 'dsh-playground.ui-theme') {
+          syncPreferencesFromStorage();
+        }
+      };
+      target.addEventListener('storage', onStorage);
+      return () => target.removeEventListener?.('storage', onStorage);
+    });
     const taskRequest = createSnapshotStore(null);
     const panelInfo = ctx.layout?.panelInfo;
     const controllerTarget = createSnapshotStore(null);
