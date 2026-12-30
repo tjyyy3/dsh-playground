@@ -1113,13 +1113,14 @@ test('[B08] scoreDimensions and extractScoreDiagnosis preserve object dimensions
       return { ok: true, items: [{ ...mixedAttempt, baseUrl: 'https://example.test' }] };
     },
   });
-  const scoreEl = f.component(f.renderElement(f.openScores(), {
+  const extractedScoreEl = f.component(f.renderElement(f.openScores(), {
     history: { items: [{ ...mixedAttempt, baseUrl: 'https://example.test' }] },
     handoff: {
       direct: { workspaceId: 'ws-1', workspaceName: 'Lab WS', sessionId: 'ctrl-1', controllerCount: 1 },
       start: (payload, options) => dispatches.push({ payload, options }),
     },
   }), 'Scorecard');
+  const scoreEl = { ...extractedScoreEl, props: { ...extractedScoreEl.props, externalBoard: undefined } };
   const scoreView = renderWithEffects(f, scoreEl);
   t.after(() => scoreView.unmount());
   scoreView.update();
