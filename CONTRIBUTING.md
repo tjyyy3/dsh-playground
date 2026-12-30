@@ -21,7 +21,6 @@ AI coding tools are welcome in this repository. Verify that the behavior matches
 - Use Node.js 24 or newer and install dependencies with `npm ci --ignore-scripts`.
 - Edit client code only under `src/client/` and run `npm run build:client` to build `client.js` locally. Do not edit `client.js` directly or track it on `main`.
 - Run `npm test` before opening a pull request. Tests must stay offline and must not reach `play.bohrium.com`.
-- Run `npm run qa:dsh` (or `npm run qa:dsh -- --dry-run` to validate paths) to click-test UI changes in an isolated DSH `web` profile behind a write-blocking local QA proxy (returns HTTP `403` on non-`GET`/`HEAD` requests unless `--allow-writes` is explicitly passed).
 - Use inline `msg(zh, en)` and `usePluginLanguage()` for client UI text. Attach screenshots when a pull request changes the UI.
 - Write all Git commit subjects and bodies in English.
-- Never commit tokens, passwords, credentials, local paths, `docs/`, `_scratch/`, or `.qa-dsh/`.
+- Never commit tokens, passwords, credentials, local paths, `docs/`, or `_scratch/`.

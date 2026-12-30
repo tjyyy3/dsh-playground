@@ -15,8 +15,7 @@ adds Playground challenge discovery, task sessions, Agent submission requests, a
 - Run the offline test suite with `npm test`. It builds `client.js`, checks
   freshness, and loads the generated entry in behavior tests.
 - Run `npm run verify:package` to compare the dry-run and actual npm package,
-  unpack it, load its Host and Client entries, verify release version and README
-  badge consistency, and verify required resources.
+  unpack it, load its Host and Client entries, and verify required resources.
 - CI (`.github/workflows/test.yml`) runs `npm test` on Windows, macOS and Linux
   with Node 24 and 26 for pull requests and pushes to `main`. CI sets
   `PLAYGROUND_API_BASE` to an unreachable address, so tests must not depend on
@@ -24,11 +23,6 @@ adds Playground challenge discovery, task sessions, Agent submission requests, a
   and set and restore `PLAYGROUND_API_BASE` inside any test that needs it.
 - Run `node scripts/smoke.mjs` only for read-only platform checks.
 - Run `npm run demo:local` for the offline mock API demo.
-- Run `npm run qa:dsh` (or `npm run qa:dsh -- --dry-run`) to launch an isolated
-  DSH `web` profile linked to this checkout behind a write-blocking local QA
-  proxy (`GET`/`HEAD` pass through; mutations return HTTP `403` unless
-  `--allow-writes` is passed). Set `QA_DSH_RUNTIME` or `--dsh-runtime` when DSH
-  is installed outside standard OS paths.
 
 ## Structure
 
@@ -78,8 +72,8 @@ title or description uses another language.
 - Publishing the GitHub Release draft triggers `.github/workflows/publish.yml`,
   which publishes to npm through trusted publishing (`beta` dist-tag for
   `-beta.N`, `latest` otherwise). Do not add an npm token.
-- Keep `docs/`, `_scratch/`, `.qa-dsh/`, `PRODUCT.md`, `.impeccable/`, `node_modules/`, and
-  logs out of Git. `docs/`, `_scratch/`, and `.qa-dsh/` are local archive, QA, or test residue.
+- Keep `docs/`, `_scratch/`, `PRODUCT.md`, `.impeccable/`, `node_modules/`, and
+  logs out of Git. `docs/` and `_scratch/` are local archive or test residue.
 - Do not put Playground tokens, passwords, credentials, or local absolute paths
   into tracked files.
 - Keep UI-only changes in `src/client/`; `npm test` and release workflows build
