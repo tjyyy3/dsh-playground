@@ -1169,3 +1169,97 @@ test('Starfield ShareCardModal renders cleanly in English with zero CJK leaks', 
     assert.ok(copy.includes(phrase), `missing ShareCardModal English phrase: ${phrase}`);
   }
 });
+
+test('[S1] ScoringPane active attention, superseded badges, tooltip, and By-Submission view render cleanly in English with zero CJK leaks', async (t) => {
+  const f = await clientFixture(t, {}, englishBrowser('en'));
+  const lib = f.registrations.get('playground.library');
+  const baseUrl = 'https://play.bohrium.com';
+  const items = [
+    {
+      id: 404,
+      challengeId: 'ch-active',
+      challengeTitle: 'Active Optics',
+      challengeTitleZh: '活跃光学',
+      baseUrl,
+      createdAt: '2026-12-20T04:00:00Z',
+      status: 'draft',
+      submissionState: 'created',
+    },
+    {
+      id: 403,
+      challengeId: 'ch-active',
+      challengeTitle: 'Active Optics',
+      challengeTitleZh: '活跃光学',
+      baseUrl,
+      createdAt: '2026-12-20T03:00:00Z',
+      status: 'failed',
+      bundleNotReceived: true,
+    },
+    {
+      id: 402,
+      challengeId: 'ch-superseded',
+      challengeTitle: 'Resolved Spectra',
+      challengeTitleZh: '已解决光谱',
+      baseUrl,
+      createdAt: '2026-12-20T02:00:00Z',
+      status: 'final',
+      scoringState: { state: 'final', scoreIsFinal: true, displayScore: 88, scoreMax: 100 },
+    },
+    {
+      id: 401,
+      challengeId: 'ch-superseded',
+      challengeTitle: 'Resolved Spectra',
+      challengeTitleZh: '已解决光谱',
+      baseUrl,
+      createdAt: '2026-12-20T01:00:00Z',
+      status: 'failed',
+      bundleNotReceived: true,
+    },
+  ];
+  const page = f.find(f.render(lib.Component, {
+    ...lib.definition.inject(),
+    section: 'submissions',
+    active: true,
+    account: 'acct-1',
+    authStatus: 'authenticated',
+    platformBase: baseUrl,
+    useSessions: (select) => select({ ids: [], byId: {}, projectionsBySession: {} }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [], archivedSessionIds: [] }),
+    useSessionAccess: () => true,
+    refreshProjections: async () => {},
+  }), (node) => node.type?.name === 'SubmitPage');
+  const scoresEl = f.find(f.render(page.type, page.props), (node) => node.type?.name === 'ScoringPane');
+
+  // By-Challenge view focusing ch-superseded so #401 superseded row and ch-active 2 need attention badge both render.
+  const byChallenge = f.render(scoresEl.type, { ...scoresEl.props, picked: items[2], history: { items } });
+  const challengeCopy = assertNoUnintendedCjk(expandComponents(f, byChallenge), { label: 'ScoringPane S1 By-Challenge (en)' });
+  for (const phrase of ['Needs attention', '2 need attention', 'Superseded', 'Bundle missing. Submit again.']) {
+    assert.ok(challengeCopy.includes(phrase), `missing S1 By-Challenge English phrase: ${phrase}`);
+  }
+  const totals = f.find(byChallenge, (n) => n.props?.className === 'pg-submit-totals');
+  const hint = findAll(totals, (n) => n.props?.['data-hint']).at(-1)?.props['data-hint'] || '';
+  assert.match(hint, /Counts active anomalous submissions/);
+  assert.doesNotMatch(hint, /even after a later submission scores/);
+
+  // Switch to By-Submission view and verify #401 superseded badge + note in English with zero CJK leaks.
+  buttonLabeled(f, byChallenge, 'By submission').props.onClick();
+  const bySubmission = f.render(scoresEl.type, { ...scoresEl.props, picked: items[3], history: { items } });
+  const subCopy = assertNoUnintendedCjk(expandComponents(f, bySubmission), { label: 'ScoringPane S1 By-Submission (en)' });
+  for (const phrase of ['Superseded', 'Bundle missing. Submit again.', 'Created. Upload unconfirmed.']) {
+    assert.ok(subCopy.includes(phrase), `missing S1 By-Submission English phrase: ${phrase}`);
+  }
+
+  // Filtered empty states in English (both generic status filter and zero-attention status filter) have zero CJK leaks.
+  const emptyFiltered = f.render(scoresEl.type, { ...scoresEl.props, status: 'evaluating', history: { items } });
+  const filteredEmptyCopy = assertNoUnintendedCjk(expandComponents(f, emptyFiltered), { label: 'ScoringPane filtered empty state (en)' });
+  for (const phrase of ['No matching submissions', 'Reset filters']) {
+    assert.ok(filteredEmptyCopy.includes(phrase), `missing filtered empty English phrase: ${phrase}`);
+  }
+
+  const resolvedOnly = [items[2], items[3]];
+  const emptyAttention = f.render(scoresEl.type, { ...scoresEl.props, status: 'attention', history: { items: resolvedOnly } });
+  const attentionEmptyCopy = assertNoUnintendedCjk(expandComponents(f, emptyAttention), { label: 'ScoringPane attention empty state (en)' });
+  for (const phrase of ['No submissions need attention', 'Reset filters']) {
+    assert.ok(attentionEmptyCopy.includes(phrase), `missing attention empty English phrase: ${phrase}`);
+  }
+});
