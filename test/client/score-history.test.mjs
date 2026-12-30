@@ -1834,7 +1834,8 @@ test('[dual-share][P2-1][P2-2] LinkedTaskPane passes scoreHistoryPartial and Sco
     assert.match(unloadedCopy, /已加载最早得分/);
     assert.doesNotMatch(unloadedCopy, /历史最佳验证分|首轮验证出分/, 'never claims best or first score before history settles');
 
-    // Once my_attempts resolves with complete 4-round history, loading clears and renderKey updates cleanly.
+    // Once my_attempts resolves with complete 4-round history, challenge-mode Share upgrades
+    // from fallback #183249 (56.76) to the true challenge best #185520 (60.67), clears loading, and updates renderKey.
     historyGate.resolve({ ok: true, items: rounds, nextCursor: null });
     await settle();
     const settledPaneProps = f.component(page.update(destProps), 'ScoringPane').props;
@@ -1843,10 +1844,16 @@ test('[dual-share][P2-1][P2-2] LinkedTaskPane passes scoreHistoryPartial and Sco
     assert.ok(modal);
     assert.equal(modal.props.loading, false, 'loading clears once history settles');
     assert.notEqual(modal.props.renderKey, unloadedKey, 'renderKey updates once history settles');
+    assert.match(modal.props.subtitle, /#185520/, 'challenge-mode share upgrades subtitle to settled best #185520');
     drawnTexts = [];
     const settledOut = modal.props.renderCanvas({ theme: 'dark' });
+    assert.equal(settledOut.model.score, 60.67, 'challenge-mode share upgrades headline score to settled best 60.67');
+    assert.equal(settledOut.model.isChallengeBest, true);
     assert.equal(settledOut.model.scoreHistoryPartial, false);
-    assert.match(drawnTexts.join('\n'), /4 轮迭代 · \+3\.91/);
+    const settledCopy = drawnTexts.join('\n');
+    assert.match(settledCopy, /RECORD #185520/);
+    assert.match(settledCopy, /历史最佳验证分/);
+    assert.match(settledCopy, /4 轮迭代 · \+3\.91/);
     paneView.unmount();
     page.unmount();
   }

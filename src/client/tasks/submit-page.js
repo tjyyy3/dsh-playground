@@ -1216,7 +1216,7 @@ function ScoringPane({ history, direct = false, account, challenge, status, onRe
     drawerDetailRef.current = updated;
     const activeModal = rowShareRef.current;
     const shareRelevant = activeModal.scope === scope
-      && (!next || activeModal.key === next.key || previous.key === activeModal.key);
+      && (!next || activeModal.mode === 'challenge' || activeModal.key === next.key || previous.key === activeModal.key);
     const previousFinal = Boolean(previous.attempt && Number.isFinite(attemptScore(previous.attempt).finalScore));
     const nextFinal = Boolean(updated.attempt && Number.isFinite(attemptScore(updated.attempt).finalScore));
     if (shareRelevant || (!hasBaseFinalRef.current && previousFinal !== nextFinal)) {
@@ -1257,13 +1257,6 @@ function ScoringPane({ history, direct = false, account, challenge, status, onRe
   const topScore = boardState.topScore;
   const activeShare = rowShare.scope === scope && focused && groupKey(focused.attempt) === rowShare.challengeKey
     ? rowShare : undefined;
-  const matchingDrawerDetail = activeShare && latestDetail.scope === scope && latestDetail.key === activeShare.key
-    ? latestDetail : undefined;
-  const rowShareRow = activeShare
-    ? (available.get(activeShare.key)
-      || (focused && rowKey(focused.attempt) === activeShare.key ? focused : undefined)
-      || observedRow(activeShare.fallbackAttempt))
-    : undefined;
   const pickFresherAttempt = (base, candidate) => {
     if (!candidate) return base;
     if (!base) return candidate;
@@ -1292,8 +1285,21 @@ function ScoringPane({ history, direct = false, account, challenge, status, onRe
       challengeBestAttempt = candidate;
     }
   }
-  let rowShareAttempt = activeShare ? available.get(activeShare.key)?.attempt : undefined;
-  if (activeShare && focused && rowKey(focused.attempt) === activeShare.key) {
+  const rowShareIsChallenge = activeShare?.mode === 'challenge';
+  const effectiveShareKey = rowShareIsChallenge && challengeBestAttempt
+    ? rowKey(challengeBestAttempt)
+    : activeShare?.key;
+  const matchingDrawerDetail = activeShare && latestDetail.scope === scope && latestDetail.key === effectiveShareKey
+    ? latestDetail : undefined;
+  const rowShareRow = activeShare
+    ? (available.get(effectiveShareKey)
+      || (focused && rowKey(focused.attempt) === effectiveShareKey ? focused : undefined)
+      || observedRow(rowShareIsChallenge && challengeBestAttempt ? challengeBestAttempt : activeShare.fallbackAttempt))
+    : undefined;
+  let rowShareAttempt = activeShare
+    ? (rowShareIsChallenge && challengeBestAttempt ? challengeBestAttempt : available.get(effectiveShareKey)?.attempt)
+    : undefined;
+  if (activeShare && focused && rowKey(focused.attempt) === effectiveShareKey) {
     rowShareAttempt = pickFresherAttempt(rowShareAttempt, focused.attempt);
   }
   if (matchingDrawerDetail?.attempt) {
@@ -1315,7 +1321,6 @@ function ScoringPane({ history, direct = false, account, challenge, status, onRe
       : []),
     [loaded, activeShare?.challengeKey],
   );
-  const rowShareIsChallenge = activeShare?.mode === 'challenge';
   const rowShareFullHistory = React.useMemo(
     () => (showRowShare ? buildScoreHistoryFromAttempts(shareChallengeRows, rowShareAttempt, { partial: shareHistoryPartial }) : []),
     [shareChallengeRows, showRowShare, rowShareAttempt, shareHistoryPartial],
@@ -1331,10 +1336,9 @@ function ScoringPane({ history, direct = false, account, challenge, status, onRe
   const rowShareIsChallengeBest = React.useMemo(() => {
     if (!showRowShare) return true;
     if (!historyLoaded) return false;
-    if (rowShareIsChallenge) return true;
     const maxScore = rowShareFullHistory.reduce((best, pt) => (pt.score > best ? pt.score : best), -Infinity);
     return !(Number.isFinite(rowShareFinalScore) && Number.isFinite(maxScore) && maxScore > rowShareFinalScore);
-  }, [showRowShare, historyLoaded, rowShareIsChallenge, rowShareFullHistory, rowShareFinalScore]);
+  }, [showRowShare, historyLoaded, rowShareFullHistory, rowShareFinalScore]);
   const tableView = h('div', { className: 'pg-submit-table-scroll', role: 'region', tabIndex: 0,
     'aria-label': msg('提交历史表格', 'Submission history table') }, h('table', null,
     h('thead', null, h('tr', null, ...[msg('对比', 'Compare'), msg('编号', 'ID'), msg('状态', 'Status'),
