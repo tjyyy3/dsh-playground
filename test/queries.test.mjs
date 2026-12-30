@@ -1371,6 +1371,164 @@ test('[submit-page] reads account-wide pages and scoring totals without changing
   assert.equal(query.safeParse({ ...input, challengeId: 'beta' }).success, false);
 });
 
+test('[S1] paginated all-challenge my_attempts excludes superseded anomalies on unloaded pages from scoringTotals.attention', async () => {
+  let service, query;
+  const ctx = {
+    provide: (_, value) => { service = value; },
+    typert: { register: ({ invocations }) => { query = invocations.find((item) => item.method === 'query').parameters[0].codec.create(); } },
+  };
+  const signal = new AbortController().signal;
+  const client = {
+    baseUrl: 'https://example.test/api',
+    getCurrentUser: async () => ({ authenticated: true, user: { id: 'member' } }),
+    getUserSubmissions: async () => [
+      // Page 1 (newest 2): #5 failed on beta (does NOT supersede #3), #4 scored on alpha (DOES supersede #2 on page 2!)
+      { authorId: 'member', attemptId: 5, challengeId: 'beta', time: '2026-11-27T05:00:00Z', status: 'failed', scoringState: { state: 'failed', scoreIsFinal: false } },
+      { authorId: 'member', attemptId: 4, challengeId: 'alpha', time: '2026-11-27T04:00:00Z', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 88 } },
+      // Page 2 (unloaded on first read): #3 missing on beta (active), #2 missing on alpha (superseded by #4), #1 draft on gamma (active)
+      { authorId: 'member', attemptId: 3, challengeId: 'beta', time: '2026-11-27T03:00:00Z', status: 'failed', execStatus: 'failed', execLog: '[Not evaluated - bundle missing]' },
+      { authorId: 'member', attemptId: 2, challengeId: 'alpha', time: '2026-11-27T02:00:00Z', status: 'failed', execStatus: 'failed', execLog: '[Not evaluated - bundle missing]' },
+      { authorId: 'member', attemptId: 1, challengeId: 'gamma', time: '2026-11-27T01:00:00Z', status: 'draft' },
+    ],
+  };
+  registerWorkbenchQueries(ctx, createWorkflow({ ctx, client }));
+  const first = await service.query(query.parse({ action: 'my_attempts', allChallenges: true, limit: 2 }), signal);
+  assert.deepEqual(first.items.map(({ id }) => id), [5, 4]);
+  assert.equal(first.nextCursor, '4');
+  // #2 is superseded by #4 across pages; #3 (followed only by failed #5) and #1 remain active -> attention: 2
+  assert.deepEqual(first.scoringTotals, { final: 1, attention: 2 });
+  // attentionSummary covers unloaded items (#3, #2, #1): #2 is retained in anomalies so a refresh of loaded #4 can still reconcile accurately
+  assert.deepEqual(first.attentionSummary, {
+    superseding: [],
+    anomalies: [
+      { id: 3, challengeId: 'beta', baseUrl: 'https://example.test/api', createdAt: '2026-11-27T03:00:00Z' },
+      { id: 2, challengeId: 'alpha', baseUrl: 'https://example.test/api', createdAt: '2026-11-27T02:00:00Z' },
+      { id: 1, challengeId: 'gamma', baseUrl: 'https://example.test/api', createdAt: '2026-11-27T01:00:00Z' },
+    ],
+    transientLateZero: [],
+  });
+});
+
+test('[S1] paginated my_attempts exports undated higher-ID superseding peer on unloaded tail page in attentionSummary', async () => {
+  let service, query;
+  const ctx = {
+    provide: (_, value) => { service = value; },
+    typert: { register: ({ invocations }) => { query = invocations.find((item) => item.method === 'query').parameters[0].codec.create(); } },
+  };
+  const signal = new AbortController().signal;
+  const client = {
+    baseUrl: 'https://example.test/api',
+    getCurrentUser: async () => ({ authenticated: true, user: { id: 'member' } }),
+    getUserSubmissions: async () => [
+      // Page 1 (newest dated rows): #2 missing on alpha, #3 scored on beta
+      { authorId: 'member', attemptId: 3, challengeId: 'beta', time: '2026-11-27T03:00:00Z', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 90 } },
+      { authorId: 'member', attemptId: 2, challengeId: 'alpha', time: '2026-11-27T02:00:00Z', status: 'failed', execStatus: 'failed', execLog: '[Not evaluated - bundle missing]' },
+      // Page 2 (tail because createdAt is missing): undated higher-ID #9 scored on alpha supersedes dated #2!
+      { authorId: 'member', attemptId: 9, challengeId: 'alpha', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 95 } },
+    ],
+  };
+  registerWorkbenchQueries(ctx, createWorkflow({ ctx, client }));
+  const first = await service.query(query.parse({ action: 'my_attempts', allChallenges: true, limit: 2 }), signal);
+  assert.deepEqual(first.items.map(({ id }) => id), [3, 2]);
+  assert.equal(first.nextCursor, '2');
+  assert.deepEqual(first.scoringTotals, { final: 2, attention: 0 });
+  assert.deepEqual(first.attentionSummary, {
+    superseding: [
+      { id: 9, challengeId: 'alpha', baseUrl: 'https://example.test/api' },
+    ],
+    anomalies: [],
+    transientLateZero: [],
+  });
+});
+
+test('[S1][R2] paginated my_attempts exports unloaded anomalies superseded only by loaded evaluating rows and unloaded transient late-zero peers', async (t) => {
+  const now = Date.parse('2026-12-28T10:05:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  let service, query;
+  const ctx = {
+    provide: (_, value) => { service = value; },
+    typert: { register: ({ invocations }) => { query = invocations.find((item) => item.method === 'query').parameters[0].codec.create(); } },
+  };
+  const signal = new AbortController().signal;
+  const client = {
+    baseUrl: 'https://example.test/api',
+    getCurrentUser: async () => ({ authenticated: true, user: { id: 'member' } }),
+    getUserSubmissions: async () => [
+      // Page 1 (limit 2): #12 evaluating on alpha (supersedes unloaded #10), #11 scored on gamma
+      { authorId: 'member', attemptId: 12, challengeId: 'alpha', time: '2026-12-28T10:04:00Z', status: 'evaluating', scoringState: { state: 'evaluating', scoreIsFinal: false } },
+      { authorId: 'member', attemptId: 11, challengeId: 'gamma', time: '2026-12-28T10:03:00Z', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 80 } },
+      // Page 2 (unloaded): #10 missing on alpha (superseded only by loaded #12!), #9 transient late_scored 0 on beta (5m old), #8 missing on beta (15m old)
+      { authorId: 'member', attemptId: 10, challengeId: 'alpha', time: '2026-12-28T10:01:00Z', status: 'failed', execStatus: 'failed', execLog: '[Not evaluated - bundle missing]' },
+      { authorId: 'member', attemptId: 9, challengeId: 'beta', time: '2026-12-28T10:00:00Z', status: 'late_scored', scoringState: { state: 'late_scored', scoreIsFinal: true, displayScore: 0 } },
+      { authorId: 'member', attemptId: 8, challengeId: 'beta', time: '2026-12-28T09:50:00Z', status: 'failed', execStatus: 'failed', execLog: '[Not evaluated - bundle missing]' },
+    ],
+  };
+  registerWorkbenchQueries(ctx, createWorkflow({ ctx, client }));
+  const first = await service.query(query.parse({ action: 'my_attempts', allChallenges: true, limit: 2 }), signal);
+  assert.deepEqual(first.items.map(({ id }) => id), [12, 11]);
+  assert.equal(first.nextCursor, '11');
+  // #10 is currently superseded by loaded #12 evaluating; #8 is active while #9 is transient -> attention: 1
+  assert.deepEqual(first.scoringTotals, { final: 1, attention: 1 });
+  assert.deepEqual(first.attentionSummary, {
+    superseding: [],
+    anomalies: [
+      { id: 10, challengeId: 'alpha', baseUrl: 'https://example.test/api', createdAt: '2026-12-28T10:01:00Z' },
+      { id: 8, challengeId: 'beta', baseUrl: 'https://example.test/api', createdAt: '2026-12-28T09:50:00Z' },
+    ],
+    transientLateZero: [
+      { id: 9, challengeId: 'beta', baseUrl: 'https://example.test/api', createdAt: '2026-12-28T10:00:00Z', graceExpiresAt: Date.parse('2026-12-28T10:00:00Z') + 10 * 60 * 1000 + 1 },
+    ],
+  });
+});
+
+test('[S1][R3] unloaded 2-minute transient late_scored zero under snake_case scoring_state keeps older draft active and emits grace timer descriptor', async (t) => {
+  const now = Date.parse('2026-12-28T10:02:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const expectedExpiry = Date.parse('2026-12-28T10:00:00Z') + 10 * 60 * 1000 + 1;
+
+  for (const [label, lateRow] of [
+    ['snake_case object (scoreIsFinal: true)', {
+      authorId: 'member', attemptId: 20, challengeId: 'alpha', time: '2026-12-28T10:00:00Z',
+      status: 'late_scored', scoring_state: { state: 'late_scored', scoreIsFinal: true, displayScore: 0 },
+    }],
+    ['snake_case object (scoreIsFinal: false)', {
+      authorId: 'member', attemptId: 20, challengeId: 'alpha', time: '2026-12-28T10:00:00Z',
+      status: 'late_scored', scoring_state: { state: 'late_scored', scoreIsFinal: false, displayScore: 0 },
+    }],
+    ['snake_case string', {
+      authorId: 'member', attemptId: 20, challengeId: 'alpha', time: '2026-12-28T10:00:00Z',
+      status: 'late_scored', scoring_state: 'late_scored', score: 0,
+    }],
+  ]) {
+    let service, query;
+    const ctx = {
+      provide: (_, value) => { service = value; },
+      typert: { register: ({ invocations }) => { query = invocations.find((item) => item.method === 'query').parameters[0].codec.create(); } },
+    };
+    const client = {
+      baseUrl: 'https://example.test/api',
+      getCurrentUser: async () => ({ authenticated: true, user: { id: 'member' } }),
+      getUserSubmissions: async () => [
+        // Page 1 (limit 1): newer scored submission on another challenge
+        { authorId: 'member', attemptId: 21, challengeId: 'other', time: '2026-12-28T10:01:00Z', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 92 } },
+        // Page 2 (unloaded): 2-minute transient late_scored zero under snake_case scoring_state + older draft on alpha
+        lateRow,
+        { authorId: 'member', attemptId: 19, challengeId: 'alpha', time: '2026-12-28T09:50:00Z', status: 'draft' },
+      ],
+    };
+    registerWorkbenchQueries(ctx, createWorkflow({ ctx, client }));
+    const first = await service.query(query.parse({ action: 'my_attempts', allChallenges: true, limit: 1 }), new AbortController().signal);
+    assert.deepEqual(first.items.map(({ id }) => id), [21], label);
+    assert.equal(first.nextCursor, '21', label);
+    assert.deepEqual(first.scoringTotals, { final: 1, attention: 1 }, `${label}: older draft stays active while 2-minute late_scored zero is transient`);
+    assert.deepEqual(first.attentionSummary, {
+      superseding: [],
+      anomalies: [{ id: 19, challengeId: 'alpha', baseUrl: 'https://example.test/api', createdAt: '2026-12-28T09:50:00Z' }],
+      transientLateZero: [{ id: 20, challengeId: 'alpha', baseUrl: 'https://example.test/api', createdAt: '2026-12-28T10:00:00Z', graceExpiresAt: expectedExpiry }],
+    }, label);
+  }
+});
+
 test('controller history includes verified revisions outside the recent page', async () => {
   let service, codec;
   const ctx = { provide: (_, value) => { service = value; },

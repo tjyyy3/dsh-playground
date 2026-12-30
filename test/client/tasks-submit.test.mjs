@@ -284,7 +284,124 @@ test('[submit-page] computes four totals on the Beijing day boundary and leaves 
   const pane = f.openScores();
   const totals = (history) => findAll(f.renderElement(pane, { history }), (node) => node.type === 'dd').map(text);
   assert.deepEqual(totals({}), ['—', '—', '—', '—']);
-  assert.deepEqual(totals({ items: [submitFinal, submitOlder, { ...submitOlder, id: 19, scoringState: undefined, status: 'failed', bundleNotReceived: true }] }), ['3', '1', '2', '1']);
+  // Earlier missing bundle on the same challenge as submitFinal is superseded -> attention = 0
+  assert.deepEqual(totals({ items: [submitFinal, submitOlder, { ...submitOlder, id: 19, scoringState: undefined, status: 'failed', bundleNotReceived: true }] }), ['3', '1', '2', '0']);
+  // A newer missing bundle after submitFinal remains active -> attention = 1
+  assert.deepEqual(totals({ items: [{ ...submitFinal, id: 22, createdAt: '2026-11-26T16:00:01Z', scoringState: undefined, status: 'failed', bundleNotReceived: true }, submitFinal, submitOlder] }), ['3', '2', '2', '1']);
+});
+
+test('[S1] active attention criteria unify top totals, left-rail badge, status filter, and muted superseded rows in zh and en', async (t) => {
+  const baseA = 'https://play.a.test/api';
+  const baseB = 'https://play.b.test/api';
+  const missing = (id, challengeId, createdAt, baseUrl = baseA) => ({
+    id, challengeId, challengeTitle: `Challenge ${challengeId}`, challengeTitleZh: `赛题 ${challengeId}`,
+    baseUrl, createdAt, status: 'failed', bundleNotReceived: true,
+  });
+  const created = (id, challengeId, createdAt, baseUrl = baseA) => ({
+    id, challengeId, challengeTitle: `Challenge ${challengeId}`, challengeTitleZh: `赛题 ${challengeId}`,
+    baseUrl, createdAt, status: 'draft', submissionState: 'created',
+  });
+  const scored = (id, challengeId, createdAt, score = 80, baseUrl = baseA) => ({
+    id, challengeId, challengeTitle: `Challenge ${challengeId}`, challengeTitleZh: `赛题 ${challengeId}`,
+    baseUrl, createdAt, status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: score, scoreMax: 100 },
+  });
+  const evaluating = (id, challengeId, createdAt, baseUrl = baseA) => ({
+    id, challengeId, challengeTitle: `Challenge ${challengeId}`, challengeTitleZh: `赛题 ${challengeId}`,
+    baseUrl, createdAt, status: 'evaluating', scoringState: { state: 'evaluating', scoreIsFinal: false },
+  });
+  const failed = (id, challengeId, createdAt, baseUrl = baseA) => ({
+    id, challengeId, challengeTitle: `Challenge ${challengeId}`, challengeTitleZh: `赛题 ${challengeId}`,
+    baseUrl, createdAt, status: 'failed', scoringState: { state: 'failed', scoreIsFinal: false },
+  });
+
+  const attentionTotal = (f, tree) => {
+    const totals = f.find(tree, (node) => node.props?.className === 'pg-submit-totals');
+    return text(findAll(totals, (node) => node.type === 'dd').at(-1));
+  };
+  const attentionHint = (f, tree) => {
+    const totals = f.find(tree, (node) => node.props?.className === 'pg-submit-totals');
+    return findAll(totals, (node) => node.props?.['data-hint']).at(-1)?.props['data-hint'];
+  };
+
+  for (const [lang, expectedSuperseded, expectedMissing, expectedCreated, expectedNeedOne, expectedNeedTwo] of [
+    ['zh', '已有更新提交', '未收到评测包，需重新提交', '已创建，上传未确认', '1 待处理', '2 待处理'],
+    ['en', 'Superseded', 'Bundle missing. Submit again.', 'Created. Upload unconfirmed.', '1 need attention', '2 need attention'],
+  ]) {
+    const f = await submitFixture(t, lang === 'en'
+      ? { browser: { localStorage: { getItem: (key) => key.endsWith('language') ? 'en' : null } } }
+      : {});
+    const pane = f.openScores();
+
+    // Case 1: #1 missing -> #2 scored: superseded (attention = 0, no left-rail alert, excluded from status=attention, muted row + Superseded note)
+    const supersededByScored = [scored(2, 'ch-a', '2026-12-20T02:00:00Z'), missing(1, 'ch-a', '2026-12-20T01:00:00Z')];
+    const tree1 = f.renderElement(pane, { history: { items: supersededByScored } });
+    assert.equal(attentionTotal(f, tree1), '0', `scored supersedes missing (${lang})`);
+    assert.doesNotMatch(attentionHint(f, tree1), /同题后来出分，旧记录仍会计入|even after a later submission scores/, `tooltip updated (${lang})`);
+    assert.equal(f.find(tree1, (node) => node.props?.className === 'pg-history-alert'), undefined, `no left-rail alert (${lang})`);
+    const row1 = findAll(tree1, (node) => node.type === 'tr').find((tr) => text(tr).includes('#1'));
+    const badge1 = f.find(row1, (node) => node.props?.className === 'pg-badge pg-submit-status');
+    assert.equal(text(badge1), expectedMissing, `superseded row keeps original label (${lang})`);
+    assert.equal(badge1.props['data-tone'], 'muted', `superseded row uses muted tone (${lang})`);
+    assert.equal(badge1.props['data-superseded'], 'true');
+    assert.equal(text(f.find(row1, (node) => node.props?.className === 'pg-history-superseded')), expectedSuperseded);
+    const filtered1 = f.renderElement(pane, { history: { items: supersededByScored }, status: 'attention' });
+    assert.equal(findAll(filtered1, (node) => node.props?.className === 'pg-history-item').length, 0, `excluded from status=attention (${lang})`);
+
+    // Case 1b: By-Submission list also renders muted badge + Superseded note for #1
+    f.btn(tree1, lang === 'zh' ? '按提交' : 'By submission').props.onClick();
+    const bySubTree = f.renderElement(pane, { history: { items: supersededByScored } });
+    const subItem1 = findAll(bySubTree, (node) => node.props?.className === 'pg-history-item').find((btn) => text(btn).includes('#1'));
+    const subBadge1 = f.find(subItem1, (node) => node.props?.className === 'pg-badge pg-submit-status');
+    assert.equal(text(subBadge1), expectedMissing, `By-Submission keeps original label (${lang})`);
+    assert.equal(subBadge1.props['data-tone'], 'muted', `By-Submission uses muted tone (${lang})`);
+    assert.equal(subBadge1.props['data-superseded'], 'true');
+    assert.equal(text(f.find(subItem1, (node) => node.props?.className === 'pg-history-superseded')), expectedSuperseded);
+    // Switch back to By-Challenge for subsequent cases
+    f.btn(bySubTree, lang === 'zh' ? '按赛题' : 'By challenge').props.onClick();
+
+    // Case 2: #1 missing -> #2 evaluating (platformReceivedBundle, !failed): superseded (attention = 0)
+    const supersededByEval = [evaluating(2, 'ch-a', '2026-12-20T02:00:00Z'), missing(1, 'ch-a', '2026-12-20T01:00:00Z')];
+    const tree2 = f.renderElement(pane, { history: { items: supersededByEval } });
+    assert.equal(attentionTotal(f, tree2), '0', `evaluating supersedes missing (${lang})`);
+    assert.equal(f.find(tree2, (node) => node.props?.className === 'pg-history-alert'), undefined);
+    assert.equal(findAll(f.renderElement(pane, { history: { items: supersededByEval }, status: 'attention' }), (node) => node.props?.className === 'pg-history-item').length, 0);
+
+    // Case 3: #1 missing -> #2 failed: NOT superseded (attention = 1)
+    const notSupersededByFailed = [failed(2, 'ch-a', '2026-12-20T02:00:00Z'), missing(1, 'ch-a', '2026-12-20T01:00:00Z')];
+    const tree3 = f.renderElement(pane, { history: { items: notSupersededByFailed } });
+    assert.equal(attentionTotal(f, tree3), '1', `failed does not supersede missing (${lang})`);
+    assert.equal(text(f.find(tree3, (node) => node.props?.className === 'pg-history-alert')), expectedNeedOne);
+    const activeRow1 = findAll(tree3, (node) => node.type === 'tr').find((tr) => text(tr).includes('#1'));
+    const activeBadge1 = f.find(activeRow1, (node) => node.props?.className === 'pg-badge pg-submit-status');
+    assert.equal(activeBadge1.props['data-tone'], 'warning', `active anomaly keeps warning alert tone (${lang})`);
+    assert.equal(activeBadge1.props['data-superseded'], undefined);
+    assert.equal(f.find(activeRow1, (node) => node.props?.className === 'pg-history-superseded'), undefined);
+    assert.equal(findAll(f.renderElement(pane, { history: { items: notSupersededByFailed }, status: 'attention' }), (node) => node.props?.className === 'pg-history-item').length, 1);
+
+    // Case 4: #2 scored -> #3 missing -> #4 created: #3 and #4 active (attention = 2)
+    const postValidAnomalies = [
+      created(4, 'ch-a', '2026-12-20T04:00:00Z'),
+      missing(3, 'ch-a', '2026-12-20T03:00:00Z'),
+      scored(2, 'ch-a', '2026-12-20T02:00:00Z'),
+    ];
+    const tree4 = f.renderElement(pane, { history: { items: postValidAnomalies } });
+    assert.equal(attentionTotal(f, tree4), '2', `post-scored anomalies stay active (${lang})`);
+    assert.equal(text(f.find(tree4, (node) => node.props?.className === 'pg-history-alert')), expectedNeedTwo);
+    const filtered4 = f.renderElement(pane, { history: { items: postValidAnomalies }, status: 'attention' });
+    assert.equal(findAll(filtered4, (node) => node.props?.className === 'pg-history-item').length, 1);
+    const row4 = findAll(tree4, (node) => node.type === 'tr').find((tr) => text(tr).includes('#4'));
+    const badge4 = f.find(row4, (node) => node.props?.className === 'pg-badge pg-submit-status');
+    assert.equal(text(badge4), expectedCreated);
+    assert.equal(badge4.props['data-tone'], 'warning');
+
+    // Case 5: Cross-challenge and cross-baseUrl isolation
+    const crossChallenge = [scored(2, 'ch-b', '2026-12-20T02:00:00Z'), missing(1, 'ch-a', '2026-12-20T01:00:00Z')];
+    const tree5 = f.renderElement(pane, { history: { items: crossChallenge } });
+    assert.equal(attentionTotal(f, tree5), '1', `other challenge never supersedes (${lang})`);
+    const crossBase = [scored(2, 'ch-a', '2026-12-20T02:00:00Z', 80, baseB), missing(1, 'ch-a', '2026-12-20T01:00:00Z', baseA)];
+    const tree6 = f.renderElement(pane, { history: { items: crossBase } });
+    assert.equal(attentionTotal(f, tree6), '1', `other baseUrl never supersedes (${lang})`);
+  }
 });
 
 test('[B20] an empty task list initially opens scores but keeps every explicit task destination', async (t) => {
