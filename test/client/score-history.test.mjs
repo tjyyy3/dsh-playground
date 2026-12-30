@@ -1314,3 +1314,97 @@ test('[S1][R2-2] unloaded transient late-zero peer in attentionSummary schedules
   assert.equal(text(f.find(row9401, (n) => n.props?.className === 'pg-history-superseded')), '已有更新提交');
   assert.equal(findAll(paneView.update({ history, status: 'attention' }), (n) => n.props?.className === 'pg-history-item').length, 0);
 });
+
+test('[S1] filtered and search empty states render centered hierarchy in By-submission and By-challenge views and reset all filters in one click', async (t) => {
+  const scored = makeAttempt(9502, 'F05', 88, '2026-12-28T02:00:00Z', 100);
+  const supersededMissing = {
+    id: 9501,
+    challengeId: 'F05',
+    challengeTitle: 'F05',
+    challengeTitleZh: 'F05',
+    createdAt: '2026-12-28T01:00:00Z',
+    status: 'failed',
+    bundleNotReceived: true,
+  };
+  const f = await submitFixture(t, {
+    query: async (input) => {
+      if (input.action === 'my_attempts') return { ok: true, items: [scored, supersededMissing] };
+      return { ok: true };
+    },
+  });
+  const mounted = mountConnectedTree(t, f, f.page);
+  let { tree } = mounted.flush();
+
+  f.btn(tree, '提交记录与评分').props.onClick();
+  ({ tree } = mounted.flush());
+  await settle();
+  ({ tree } = mounted.flush());
+
+  const selects = (current) => findAll(current, (n) => n.type === 'select');
+  const searchInput = (current) => f.find(current, (n) => n.type === 'input' && n.props?.type === 'search');
+  const itemsWrap = (current) => f.find(current, (n) => n.props?.className === 'pg-history-items');
+  const emptyBox = (current) => f.find(current, (n) => n.props?.className === 'pg-history-empty');
+  const resetBtn = (current) => f.find(current, (n) => n.props?.['data-action'] === 'reset-filters');
+
+  // 1. In By-submission view, selecting status='evaluating' (0 matches) renders centered filtered empty state + Reset filters.
+  f.btn(tree, '按提交').props.onClick();
+  ({ tree } = mounted.flush());
+  selects(tree)[1].props.onChange({ target: { value: 'evaluating' } });
+  ({ tree } = mounted.flush());
+
+  assert.equal(itemsWrap(tree).props['data-empty'], 'true');
+  assert.equal(f.find(tree, (n) => n.props?.className === 'pg-submit-scoring-grid').props['data-score-dismissed'], true);
+  assert.equal(emptyBox(tree).props['data-kind'], 'filtered');
+  assert.equal(emptyBox(tree).props.role, 'status');
+  assert.equal(text(f.find(emptyBox(tree), (n) => n.props?.className === 'pg-history-empty-title')), '没有匹配的提交');
+  assert.ok(f.find(emptyBox(tree), (n) => n.props?.className === 'pg-history-empty-icon'));
+  assert.ok(f.find(emptyBox(tree), (n) => n.props?.className === 'pg-history-empty-desc'));
+  assert.equal(text(resetBtn(tree)), '重置筛选');
+
+  // Clicking Reset filters clears status filter and restores submission items.
+  resetBtn(tree).props.onClick();
+  ({ tree } = mounted.flush());
+  assert.equal(selects(tree)[1].props.value, '');
+  assert.equal(emptyBox(tree), undefined);
+  assert.equal(itemsWrap(tree).props['data-empty'], undefined);
+  assert.equal(findAll(tree, (n) => n.props?.className === 'pg-history-item').length, 2);
+
+  // 2. Selecting status='attention' with only superseded anomaly renders dedicated attention empty copy in By-submission.
+  selects(tree)[1].props.onChange({ target: { value: 'attention' } });
+  ({ tree } = mounted.flush());
+  assert.equal(emptyBox(tree).props['data-kind'], 'attention');
+  assert.equal(text(f.find(emptyBox(tree), (n) => n.props?.className === 'pg-history-empty-title')), '当前没有需要处理的异常提交');
+
+  // Typing a non-matching search query while status='attention' uses generic filtered empty state,
+  // and Reset filters clears challenge, status, AND search in one click.
+  selects(tree)[0].props.onChange({ target: { value: 'F05' } });
+  searchInput(tree).props.onChange({ target: { value: 'no-such-id' } });
+  ({ tree } = mounted.flush());
+  assert.equal(emptyBox(tree).props['data-kind'], 'filtered');
+  assert.equal(text(f.find(emptyBox(tree), (n) => n.props?.className === 'pg-history-empty-title')), '没有匹配的提交');
+
+  resetBtn(tree).props.onClick();
+  ({ tree } = mounted.flush());
+  assert.equal(selects(tree)[0].props.value, '');
+  assert.equal(selects(tree)[1].props.value, '');
+  assert.equal(searchInput(tree).props.value, '');
+  assert.equal(findAll(tree, (n) => n.props?.className === 'pg-history-item').length, 2);
+
+  // 3. In By-challenge view, status='attention' also renders the centered attention empty state and resets cleanly.
+  f.btn(tree, '按赛题').props.onClick();
+  ({ tree } = mounted.flush());
+  selects(tree)[1].props.onChange({ target: { value: 'attention' } });
+  ({ tree } = mounted.flush());
+  assert.equal(emptyBox(tree).props['data-kind'], 'attention');
+  assert.equal(text(f.find(emptyBox(tree), (n) => n.props?.className === 'pg-history-empty-title')), '当前没有需要处理的异常提交');
+  resetBtn(tree).props.onClick();
+  ({ tree } = mounted.flush());
+  assert.equal(emptyBox(tree), undefined);
+  assert.equal(findAll(tree, (n) => n.props?.className === 'pg-history-item').length, 1);
+
+  // 4. Verify centered empty-state CSS rules for both left rail and full-width layouts.
+  assert.match(submitCss, /\.pg-history-items\[data-empty=true\] \{ display:flex; flex-direction:column; \}/);
+  assert.match(submitCss, /\.pg-history-empty \{[^}]*margin:auto;[^}]*align-items:center;[^}]*text-align:center;[^}]*padding:36px 20px;/);
+  assert.match(submitCss, /\.pg-history \.pg-submit-scoring-grid\[data-score-dismissed=true\] \.pg-history-empty \{[^}]*padding:48px 24px;/);
+  assert.match(submitCss, /\.pg-history \.pg-submit-scoring-grid\[data-score-dismissed=true\] \.pg-history-list \{ border-inline-end:0; \}/);
+});

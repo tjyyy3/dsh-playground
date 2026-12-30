@@ -1248,4 +1248,18 @@ test('[S1] ScoringPane active attention, superseded badges, tooltip, and By-Subm
   for (const phrase of ['Superseded', 'Bundle missing. Submit again.', 'Created. Upload unconfirmed.']) {
     assert.ok(subCopy.includes(phrase), `missing S1 By-Submission English phrase: ${phrase}`);
   }
+
+  // Filtered empty states in English (both generic status filter and zero-attention status filter) have zero CJK leaks.
+  const emptyFiltered = f.render(scoresEl.type, { ...scoresEl.props, status: 'evaluating', history: { items } });
+  const filteredEmptyCopy = assertNoUnintendedCjk(expandComponents(f, emptyFiltered), { label: 'ScoringPane filtered empty state (en)' });
+  for (const phrase of ['No matching submissions', 'Reset filters']) {
+    assert.ok(filteredEmptyCopy.includes(phrase), `missing filtered empty English phrase: ${phrase}`);
+  }
+
+  const resolvedOnly = [items[2], items[3]];
+  const emptyAttention = f.render(scoresEl.type, { ...scoresEl.props, status: 'attention', history: { items: resolvedOnly } });
+  const attentionEmptyCopy = assertNoUnintendedCjk(expandComponents(f, emptyAttention), { label: 'ScoringPane attention empty state (en)' });
+  for (const phrase of ['No submissions need attention', 'Reset filters']) {
+    assert.ok(attentionEmptyCopy.includes(phrase), `missing attention empty English phrase: ${phrase}`);
+  }
 });

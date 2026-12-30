@@ -522,6 +522,16 @@ function refreshIconSvg() {
     h('path', { d: 'M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.75h-2.75' }));
 }
 
+function emptyStateIconSvg(attentionEmpty) {
+  return attentionEmpty
+    ? h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.75, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+      h('circle', { cx: 12, cy: 12, r: 9 }),
+      h('path', { d: 'M8.5 12.25 10.75 14.5 15.5 9.75' }))
+    : h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.75, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+      h('circle', { cx: 11, cy: 11, r: 6.5 }),
+      h('path', { d: 'm16 16 4 4M8.5 11h5' }));
+}
+
 function Scorecard({ externalBoard, onShare, onDetailState, hasHistoryScore = false, row, comparison, query, account, active, openTask, onRefresh, onClose, headingRef, validationFlow, openValidationController, onAnalyzeScore, handoff, openEarlier, renderFactorySlot, invalidateReader, liveMemberships, challengeHistory }) {
   const attempt = row.attempt;
   const scope = useRequestScope([rowKey(attempt), row.observation, active, query, row.session?.id, account, validationFlow?.scope]);
@@ -900,7 +910,7 @@ function useLateZeroGraceTick(rows, active) {
   return { now, graceTick, graceExpiry };
 }
 
-function ScoringPane({ history, direct = false, account, challenge, status, query, attempts, tasks, owners, openTask, active, picked, pickedOpenDrawer = false, pickedFilter, setPicked, compare, setCompare, headingRef, validationFlow, openValidationController, onAnalyzeScore, handoff, onSelectSubmission, renderFactorySlot, liveMemberships }) {
+function ScoringPane({ history, direct = false, account, challenge, status, onResetFilters, query, attempts, tasks, owners, openTask, active, picked, pickedOpenDrawer = false, pickedFilter, setPicked, compare, setCompare, headingRef, validationFlow, openValidationController, onAnalyzeScore, handoff, onSelectSubmission, renderFactorySlot, liveMemberships }) {
   const scope = useRequestScope([account, query, active, history.accountInvalid]);
   const [updates, setUpdates] = React.useState({});
   const focusScore = React.useRef(null);
@@ -1367,6 +1377,21 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
   const groups = buildGroups((loaded || []).map((row) => row.attempt));
   const byGroup = new Map(groups.map((group) => [group.key, group]));
   const listed = grouped ? [...Map.groupBy(filtered, (row) => groupKey(row.attempt)).values()].map((rows) => rows[0]) : filtered;
+  const hasStatusFilter = Boolean(status && status !== 'all');
+  const hasChallengeFilter = Boolean(challenge);
+  const hasSearchFilter = Boolean(term);
+  const canResetFilters = Boolean(hasSearchFilter || ((hasStatusFilter || hasChallengeFilter) && typeof onResetFilters === 'function'));
+  const attentionEmpty = status === 'attention' && !hasSearchFilter;
+  const isFilteredEmpty = Boolean(loaded?.length && !listed.length);
+  const resetFilters = () => {
+    if (!active || !scope.isCurrent()) return;
+    selectionFilter.current = null;
+    setSearch('');
+    setDismissed(null);
+    setReading(false);
+    setDrawerOpen(false);
+    onResetFilters?.();
+  };
   return h('div', { className: 'pg-submit-scoring pg-history', 'data-reading': Boolean(focused && reading), 'data-history-mode': grouped ? 'challenge' : 'submission' },
     h('div', { className: 'pg-history-top' },
       h('h2', null, msg('提交历史', 'Submission history')),
@@ -1404,7 +1429,7 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
                 ? msg(`已加载 · ${listed.length} 次提交`, `Loaded · ${listed.length} submissions`)
                 : msg(`${listed.length} 次提交`, `${listed.length} submissions`)),
             h('span', null, msg('最近提交优先', 'Newest first')))),
-        h('div', { className: 'pg-history-items' },
+        h('div', { className: 'pg-history-items', 'data-empty': isFilteredEmpty ? 'true' : undefined },
           ...listed.map((row) => {
             const { attempt, bundleMissing, attentionState } = row;
             const group = byGroup.get(groupKey(attempt));
@@ -1455,7 +1480,26 @@ function ScoringPane({ history, direct = false, account, challenge, status, quer
               h('time', null, displayTime(attempt.createdAt)),
               trailingBadge));
           }),
-          loaded?.length && !listed.length ? h('p', { className: 'pg-note' }, msg('没有匹配的提交', 'No matching submissions')) : null),
+          isFilteredEmpty ? h('div', {
+            className: 'pg-history-empty',
+            role: 'status',
+            'data-kind': attentionEmpty ? 'attention' : 'filtered',
+          },
+          h('span', { className: 'pg-history-empty-icon', 'aria-hidden': true }, emptyStateIconSvg(attentionEmpty)),
+          h('p', { className: 'pg-history-empty-title' }, attentionEmpty
+            ? msg('当前没有需要处理的异常提交', 'No submissions need attention')
+            : msg('没有匹配的提交', 'No matching submissions')),
+          h('p', { className: 'pg-history-empty-desc' }, attentionEmpty
+            ? (canResetFilters
+              ? msg('当前范围内没有待处理的异常记录，可重置筛选查看全部提交。', 'No active anomalies in this view. Reset filters to see all submissions.')
+              : msg('当前范围内没有待处理的异常记录。', 'No active anomalies in this view.'))
+            : (canResetFilters
+              ? msg('可调整筛选或搜索条件，或一键重置筛选查看全部记录。', 'Try adjusting your filters or search, or reset filters to view all submissions.')
+              : msg('可尝试切换视图或刷新提交记录。', 'Try switching views or refreshing submission history.'))),
+          canResetFilters ? button(msg('重置筛选', 'Reset filters'), resetFilters, {
+            className: 'pg-button pg-history-empty-reset',
+            'data-action': 'reset-filters',
+          }) : null) : null),
         history.nextCursor ? h('footer', { className: 'pg-history-list-footer' },
           h('span', null, totals.total != null
             ? msg(`已加载 ${loaded.length} / ${totals.total} 条`, `Loaded ${loaded.length} / ${totals.total}`)
@@ -1816,7 +1860,9 @@ export function SubmitPage({ active, account, accountName, authStatus, authRevis
       authStatus === 'checking' ? msg('正在核对当前账号…', 'Checking the current account…')
         : authStatus === 'unauthenticated' ? msg('登录后可查看提交历史。', 'Sign in to view submissions.')
           : msg('暂时无法确认账号，请在连接设置中重新检测。', 'Could not verify the account. Check sign-in again in Connection settings.'))
-      : h(ScoringPane, { direct: Boolean(arrived && destination?.attempt && !pending && !failed), key: JSON.stringify([account, authRevision, platformBase]), account, history, challenge: activeChallenge, status: activeStatus, query, attempts: store.attempts, tasks, owners, active: scoreActive,
+      : h(ScoringPane, { direct: Boolean(arrived && destination?.attempt && !pending && !failed), key: JSON.stringify([account, authRevision, platformBase]), account, history, challenge: activeChallenge, status: activeStatus,
+      onResetFilters: () => { if (scoreActive && viewScope.isCurrent()) setFilters({ scope: accountScope, challenge: '', status: '' }); },
+      query, attempts: store.attempts, tasks, owners, active: scoreActive,
       openTask, validationFlow, openValidationController, onAnalyzeScore, handoff, onSelectSubmission, renderFactorySlot, liveMemberships: controllerSelection?.starfieldSchedules?.memberships, headingRef: scoreHeading,
       picked: arrivingAttempt ?? pickedAttempt,
       pickedOpenDrawer: arrivingAttempt ? true : Boolean(pickedAttempt && currentPick?.openDrawer),
