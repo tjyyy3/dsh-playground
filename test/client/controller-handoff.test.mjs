@@ -476,11 +476,14 @@ test('[onboarding] Home and handoff report the same workspace-scoped provider ch
     const inputs = { workspace: selected, inspection: codex && { kind: 'absent', codex } };
     const tree = h.f.render(home.type, { ...home.props, ...inputs });
     const row = h.f.find(tree, (node) => node.type === 'li' && node.props?.['data-check'] === 'subagent');
-    assert.match(text(row), detail);
+    const rowDetail = row.props['data-compact'] === 'true'
+      ? h.f.find(row, (node) => node.props?.className === 'pg-home-step-main').props.title
+      : text(h.f.find(row, (node) => node.type === 'small'));
+    assert.match(rowDetail, detail);
     assert.equal(text(h.f.find(row, (node) => node.props?.className === 'pg-home-step-status')), status);
     const modal = h.f.render(dialog.type, { ...dialog.props, ...inputs });
     const hint = h.f.find(modal, (node) => node.props?.className === 'pg-handoff-codex');
-    assert.equal(text(hint).trim(), text(h.f.find(row, (node) => node.type === 'small')).trim());
+    assert.equal(text(hint).trim(), rowDetail.trim());
   }
   assert.deepEqual(h.calls, []);
 });

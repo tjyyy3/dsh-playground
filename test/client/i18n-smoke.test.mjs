@@ -372,6 +372,32 @@ test('HomePanel renders cleanly in English with zero unintended CJK leaks', asyn
     assert.ok(readinessCopy.includes(phrase), `missing HomePanel phrase: ${phrase}`);
   }
 
+  // Compact passing readiness rows render cleanly in English with zero unintended CJK leaks.
+  const compactReadinessTree = expandComponents(f, f.render(homeEl.type, {
+    ...homeEl.props,
+    sections,
+    workspace: { workspaceId: 'ws', title: 'Lab Workspace' },
+    inspection: { kind: 'absent', codex: 'registered', delegation: 'available' },
+    cliResult: { status: 'runnable', version: '0.1.48' },
+    credentialDrift: { status: 'aligned' },
+    diagnosticsResult: {
+      hostVersion: '0.2.1-rc.5',
+      hostCompatible: true,
+      hostMinimum: '>=0.2.1-rc.5',
+      cliVersion: '0.1.48',
+      cliStatus: 'runnable',
+      hasDrift: true,
+      credentialDrift: { status: 'aligned' },
+      auth: { authenticated: true },
+    },
+    authStatus: 'authenticated',
+    account: 'acct-1',
+  }, 'home-readiness-compact'));
+  const compactReadinessCopy = assertNoUnintendedCjk(compactReadinessTree, { label: 'HomePanel (compact readiness)' });
+  for (const phrase of ['0.2.1-rc.5', 'Lab Workspace', '0.1.48', 'Signed in', 'Codex detected']) {
+    assert.ok(compactReadinessCopy.includes(phrase), `missing compact readiness phrase: ${phrase}`);
+  }
+
   // My work view (initialized controller + running task + all 4 health checks passing)
   const myWorkTree = expandComponents(f, f.render(homeEl.type, {
     ...homeEl.props,
@@ -389,6 +415,89 @@ test('HomePanel renders cleanly in English with zero unintended CJK leaks', asyn
   const myWorkCopy = assertNoUnintendedCjk(myWorkTree, { label: 'HomePanel (my work)' });
   for (const phrase of ['Environment ready · 4/4', 'My work', 'Initialized', 'Dispatched tasks', 'Open controller', 'View submissions']) {
     assert.ok(myWorkCopy.includes(phrase), `missing HomePanel my-work phrase: ${phrase}`);
+  }
+
+  // My work with cli_check_unavailable and transport failure renders cleanly in English with zero CJK leaks.
+  const driftUnverifiedTree = expandComponents(f, f.render(homeEl.type, {
+    ...homeEl.props,
+    sections,
+    workspace: { workspaceId: 'ws', title: 'Lab Workspace' },
+    inspection: { kind: 'existing', codex: 'registered' },
+    cliResult: { status: 'runnable', version: '0.1.48' },
+    credentialDrift: { status: 'cli_check_unavailable' },
+    diagnosticsResult: {
+      hostVersion: '0.2.1-rc.5',
+      hostCompatible: true,
+      hostMinimum: '>=0.2.1-rc.5',
+      cliVersion: '0.1.48',
+      cliStatus: 'runnable',
+      hasDrift: true,
+      credentialDrift: { status: 'cli_check_unavailable' },
+      auth: { authenticated: true },
+    },
+    controllerId: 'ctrl-1',
+    taskRows: [{ childId: 'child-1', state: 'running' }],
+    authStatus: 'authenticated',
+    account: 'acct-1',
+  }, 'home-my-work-unverified-drift'));
+  const driftUnverifiedCopy = assertNoUnintendedCjk(driftUnverifiedTree, { label: 'HomePanel (cli_check_unavailable)' });
+  assert.ok(driftUnverifiedCopy.includes('Environment check · 3/4 (advisory)'));
+  assert.equal(driftUnverifiedCopy.includes('Environment ready · 4/4'), false);
+
+  const transportFailedTree = expandComponents(f, f.render(homeEl.type, {
+    ...homeEl.props,
+    sections,
+    workspace: { workspaceId: 'ws', title: 'Lab Workspace' },
+    inspection: { kind: 'absent', codex: 'registered' },
+    cliResult: { status: 'runnable', version: '0.1.48' },
+    credentialDrift: { status: 'aligned' },
+    diagnosticsResult: {
+      hostVersion: '0.2.1-rc.5',
+      hostCompatible: true,
+      hostMinimum: '>=0.2.1-rc.5',
+      cliVersion: '0.1.48',
+      cliStatus: 'runnable',
+      hasDrift: true,
+      credentialDrift: { status: 'aligned' },
+      auth: { authenticated: true },
+      checkFailed: true,
+      checkError: 'transport_failed',
+    },
+    authStatus: 'authenticated',
+    account: 'acct-1',
+  }, 'home-readiness-transport-failed'));
+  const transportFailedCopy = assertNoUnintendedCjk(transportFailedTree, { label: 'HomePanel (transport failure)' });
+  assert.ok(transportFailedCopy.includes('Diagnostics request failed to reach the DSH host.'));
+  assert.ok(transportFailedCopy.includes('Environment check · 4/4 (check failed)'));
+
+  // Unknown/error auth and absent drift with runnable CLI render cleanly in English with zero CJK leaks.
+  for (const [label, extraProps, expectedPhrase] of [
+    ['HomePanel (unknown auth)', { authStatus: 'unknown' }, 'Playground sign-in status is unverified.'],
+    ['HomePanel (error auth)', { authStatus: 'error' }, 'Check failed'],
+    ['HomePanel (absent drift with runnable CLI)', {
+      authStatus: 'authenticated',
+      cliResult: { status: 'runnable', version: '0.1.48' },
+      diagnosticsResult: {
+        hostVersion: '0.2.1-rc.5',
+        hostCompatible: true,
+        hostMinimum: '>=0.2.1-rc.5',
+        cliVersion: '0.1.48',
+        cliStatus: 'runnable',
+        hasDrift: true,
+        credentialDrift: null,
+        auth: { authenticated: true },
+      },
+    }, 'local CLI credential alignment has not been verified'],
+  ]) {
+    const tree = expandComponents(f, f.render(homeEl.type, {
+      ...homeEl.props,
+      sections,
+      workspace: { workspaceId: 'ws', title: 'Lab Workspace' },
+      inspection: { kind: 'absent', codex: 'registered' },
+      ...extraProps,
+    }, label));
+    const copy = assertNoUnintendedCjk(tree, { label });
+    assert.ok(copy.includes(expectedPhrase), `missing phrase "${expectedPhrase}" in ${label}`);
   }
 });
 
@@ -577,10 +686,12 @@ test('SettingsPage renders cleanly in English with only intentional language-pic
     'Settings', 'Back to workbench', 'Account and token', 'Environment health & diagnostics',
     'Playground CLI', 'API address', 'Appearance and alerts', 'Interface language',
     'Interface theme', 'Version and updates', 'DSH host compatibility',
-    'Codex / Subagents', 'Account & credential alignment', 'Copy diagnostics',
+    'Codex / Subagents (optional)', 'Account & credential alignment', 'Copy diagnostics',
   ]) {
     assert.ok(settingsCopy.includes(phrase), `missing SettingsPage phrase: ${phrase}`);
   }
+  const healthOrder = findAll(settingsTree, (node) => node.props?.className === 'pg-health-item').map((node) => node.props['data-check']);
+  assert.deepEqual(healthOrder, ['host', 'cli', 'account', 'subagent']);
 });
 
 test('Authoring shared StarterDock and StarterPreview have English labels, editable prompts and feedback without CJK leaks', async (t) => {
