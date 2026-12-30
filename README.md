@@ -6,7 +6,7 @@
 
 在 DeepSeek Harness（DSH）里浏览 [Bohrium Playground](https://play.bohrium.com/) 赛题，用工作区主控协调多个 Agent 解题，在参赛星海与评分卡中复盘成绩，并完成 AI 辅助出题与题包上传。
 
-[![Stable 0.8.0](https://img.shields.io/badge/stable-0.8.0-2563eb)](https://github.com/tjyyy3/dsh-playground/releases/tag/v0.8.0)
+[![Stable 0.9.0](https://img.shields.io/badge/stable-0.9.0-2563eb)](https://github.com/tjyyy3/dsh-playground/releases/tag/v0.9.0)
 [![Beta 0.9.0-beta.3](https://img.shields.io/badge/beta-0.9.0--beta.3-0ea5e9)](https://github.com/tjyyy3/dsh-playground/releases/tag/v0.9.0-beta.3)
 [![Node >=24](https://img.shields.io/badge/node-%3E%3D24-16a34a)](package.json)
 [![License MIT](https://img.shields.io/badge/license-MIT-64748b)](LICENSE)
