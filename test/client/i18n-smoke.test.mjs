@@ -1238,7 +1238,9 @@ test('[G2] Scorecard next-round optimization card and historical validation disc
     },
   }), (node) => node.type?.name === 'SubmitPage');
   const scoresEl = f.find(f.render(page.type, page.props), (node) => node.type?.name === 'ScoringPane');
-  const scorecardEl = f.find(f.render(scoresEl.type, { ...scoresEl.props, history: { items: [attempt] } }), (node) => node.type?.name === 'Scorecard');
+  const paneTree = f.render(scoresEl.type, { ...scoresEl.props, direct: true, history: { items: [attempt] } });
+  assertNoUnintendedCjk(expandComponents(f, paneTree), { label: 'ScoringPane (ScoreTrail + Scheme B drawer)' });
+  const scorecardEl = f.find(paneTree, (node) => node.type?.name === 'Scorecard');
   const mounted = await f.mount(scorecardEl);
   const fullTree = expandComponents(f, mounted);
   const copy = assertNoUnintendedCjk(fullTree, { label: 'Scorecard (G2 optimization + legacy disclosure)' });

@@ -1405,3 +1405,124 @@ test('decodes live-shaped Future Industries bundle alongside Scientific Faciliti
     assert.deepEqual((await readBundle(bad))[futureIndustries], unavailable, reason);
   }
 });
+
+test('[A9] schedule reader cancels network fetch on sole/all-caller abort, preserves shared flights, and keeps prior cache intact', async () => {
+  const files = new Map([[pageUrl.pathname, page(firstEntry)], [firstEntry, firstBundle]]);
+
+  // 1. Sole caller abort cancels readText signal and does not clobber previously cached schedules.
+  let bundleGate;
+  let bundleSignal;
+  let bundleStarted;
+  let bundleDownloads = 0;
+  let blockBundle = false;
+  const reader = createCompetitionSchedulesReader({
+    baseUrl: pageUrl.origin,
+    decodeRetryMs: 0,
+    async readText(url, { signal }) {
+      signal.throwIfAborted();
+      if (url.pathname === firstEntry) {
+        bundleDownloads += 1;
+        if (blockBundle) {
+          bundleSignal = signal;
+          bundleGate = Promise.withResolvers();
+          bundleStarted.resolve();
+          return new Promise((resolve, reject) => {
+            const onAbort = () => reject(signal.reason);
+            signal.addEventListener('abort', onAbort, { once: true });
+            bundleGate.promise.then((value) => {
+              signal.removeEventListener('abort', onAbort);
+              resolve(value);
+            }, reject);
+          });
+        }
+      }
+      return files.get(url.pathname);
+    },
+  });
+
+  // Prime with a valid initial read.
+  assert.deepEqual(await reader.read({ revalidate: true }), firstSchedules);
+  assert.equal(bundleDownloads, 1);
+
+  // Switch page to a new entry URL and block its bundle download.
+  const secondEntry = '/assets/index-second.js';
+  files.set(pageUrl.pathname, page(secondEntry));
+  files.set(secondEntry, firstBundle);
+  blockBundle = true;
+  let secondSignal;
+  let secondStarted = Promise.withResolvers();
+  let secondGate = Promise.withResolvers();
+  let secondCalls = 0;
+  const reader2 = createCompetitionSchedulesReader({
+    baseUrl: pageUrl.origin,
+    decodeRetryMs: 0,
+    async readText(url, { signal }) {
+      signal.throwIfAborted();
+      if (url.pathname.endsWith('.js')) {
+        secondCalls += 1;
+        secondSignal = signal;
+        secondStarted.resolve();
+        return new Promise((resolve, reject) => {
+          const onAbort = () => reject(signal.reason);
+          signal.addEventListener('abort', onAbort, { once: true });
+          secondGate.promise.then((value) => {
+            signal.removeEventListener('abort', onAbort);
+            resolve(value);
+          }, reject);
+        });
+      }
+      return files.get(url.pathname);
+    },
+  });
+
+  // Sole caller abort cancels underlying bundle fetch immediately.
+  const acSole = new AbortController();
+  const solePromise = reader2.read({ revalidate: true, signal: acSole.signal });
+  await secondStarted.promise;
+  assert.equal(secondSignal.aborted, false);
+  acSole.abort(Object.assign(new Error('sole-abort'), { name: 'AbortError' }));
+  await assert.rejects(solePromise, /sole-abort/);
+  assert.equal(secondSignal.aborted, true, 'sole caller abort must cancel underlying readText signal');
+  assert.equal(secondCalls, 1);
+
+  // 2. Two callers share a flight; aborting caller A keeps fetch alive for caller B.
+  secondStarted = Promise.withResolvers();
+  secondGate = Promise.withResolvers();
+  const acA = new AbortController();
+  const acB = new AbortController();
+  const pA = reader2.read({ revalidate: true, signal: acA.signal });
+  const pB = reader2.read({ revalidate: true, signal: acB.signal });
+  await secondStarted.promise;
+  assert.equal(secondCalls, 2);
+
+  acA.abort(Object.assign(new Error('abort-a'), { name: 'AbortError' }));
+  await assert.rejects(pA, /abort-a/);
+  assert.equal(secondSignal.aborted, false, 'shared flight must NOT abort while caller B waits');
+
+  secondGate.resolve(firstBundle);
+  const resB = await pB;
+  assert.deepEqual(resB, firstSchedules);
+
+  // 3. Two callers share a flight; aborting A then B aborts underlying fetch only once both have aborted,
+  // and leaves the previously cached schedules intact (not overwritten with stale/empty).
+  const thirdEntry = '/assets/index-third.js';
+  files.set(pageUrl.pathname, page(thirdEntry));
+  secondStarted = Promise.withResolvers();
+  secondGate = Promise.withResolvers();
+  const acC = new AbortController();
+  const acD = new AbortController();
+  const pC = reader2.read({ revalidate: true, signal: acC.signal });
+  const pD = reader2.read({ revalidate: true, signal: acD.signal });
+  await secondStarted.promise;
+
+  acC.abort(Object.assign(new Error('abort-c'), { name: 'AbortError' }));
+  await assert.rejects(pC, /abort-c/);
+  assert.equal(secondSignal.aborted, false, 'flight stays alive after first of two callers aborts');
+
+  acD.abort(Object.assign(new Error('abort-d'), { name: 'AbortError' }));
+  await assert.rejects(pD, /abort-d/);
+  assert.equal(secondSignal.aborted, true, 'flight aborts once all callers have aborted');
+
+  // Cached schedules from before the cancelled refresh remain intact.
+  assert.deepEqual(await reader2.read({ revalidate: false }), firstSchedules);
+});

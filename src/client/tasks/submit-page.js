@@ -8,13 +8,14 @@ import { h } from '../shared/react.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { css } from '../shared/styles.js';
 import { safeMessage } from '../shared/errors.js';
+import { useDrawerFocus } from '../shared/drawer.js';
 import { stripMarkdownSyntax } from '../shared/share-image.js';
 import { ShareCardModal } from '../shared/share-modal.js';
 import { webRootOf } from '../shared/web-address.js';
 import { attemptKey, clock, displayAttemptTime as displayTime, receiptAttemptId, submissionCountsLine, submissionLimitsOf, taskAttemptScope, taskBundleMissingIds, withHistoryAttempt, withLatestAttempt } from './attempts.js';
 import { evaluationDiagnosticsBlock, quotaBadge, scoringQueueBlock, subtypeBadge } from './attempt-diagnostics.js';
 import { ArchivedTaskRow, TaskArchiveControl } from './list.js';
-import { buildResultSummaryText, buildScoreHistoryFromAttempts, renderScorecardShareCanvas, scorecardShareFilename } from './scorecard-share.js';
+import { buildScoreHistoryFromAttempts, buildScorecardShareModalProps } from './scorecard-share.js';
 import { SelectedTask } from './workflow.js';
 import { uniqueAttemptOwner, compareFinalScores, lifecycle, sortSubmissionRows, submissionStatus, submissionTotals } from './submit-evidence.js';
 import { submitCss } from './submit-styles.js';
@@ -22,6 +23,9 @@ import { ValidationContent, ValidationPanel } from './validation.js';
 import { validationActions } from './validation-state.js';
 import { validationStyles } from './validation-styles.js';
 import { buildOptimizationPayload, buildOptimizationPrompt, extractScoreDiagnosis, formatScoreGapSummary } from './score-optimization.js';
+import { compactScore } from '../shared/score-chart.js';
+import { buildGroups, buildTrail, groupKey } from '../shared/score-history.js';
+import { ScoreTrail } from './score-trail.js';
 import { StarfieldView } from '../starfield/view.js';
 
 const stages = () => [
@@ -268,6 +272,16 @@ function olderDetail(summary, detail) {
   return !after.scoreIsFinal && !after.failed && detail.bundleNotReceived !== true && !keepsWorkerProgress(summary, detail);
 }
 
+function preserveObservedScoreMax(previous, incoming) {
+  const order = compareAttemptRevisions(previous, incoming);
+  const { scoreMax } = attemptScore(previous).scoring;
+  const scoringState = incoming?.scoringState;
+  return order === 0 && Number.isFinite(scoreMax) && scoreMax > 0
+    && scoringState && typeof scoringState === 'object' && scoringState.scoreMax == null
+    ? { ...incoming, scoringState: { ...scoringState, scoreMax } }
+    : incoming;
+}
+
 function relatedRow(item, tasks, attempts, owners, sessionId) {
   const owner = uniqueAttemptOwner(owners, item);
   const session = !sessionId || owner === sessionId ? tasks.find((task) => task.id === owner) : undefined;
@@ -301,11 +315,9 @@ function statusBadge(row) {
     h('span', { className: 'pg-submit-status-label' }, label));
 }
 
-function compactScore(score, decimals = 2) {
-  if (!Number.isFinite(score)) return score;
-  const factor = 10 ** decimals;
-  const rounded = Math.round((score + Number.EPSILON) * factor) / factor;
-  return rounded === 0 && score !== 0 ? Number(score.toPrecision(2)) : rounded;
+function scoreChange(delta) {
+  if (!Number.isFinite(delta)) return '—';
+  return `${delta >= 0 ? '+' : ''}${compactScore(delta, 3)}`;
 }
 
 function compactDimensionScore(score) {
@@ -461,11 +473,48 @@ function detailReadError(error) {
   return msg('评分详情读取失败。', 'Could not load score details.');
 }
 
-function Scorecard({ row, comparison, query, account, active, openTask, onRefresh, onClose, headingRef, validationFlow, openValidationController, onAnalyzeScore, handoff, openEarlier, renderFactorySlot, invalidateReader, liveMemberships, challengeHistory }) {
+function usePublicBest(attempt, query, enabled, account) {
+  const [leaderboard, setLeaderboard] = React.useState({});
+  const scope = useRequestScope([attempt?.baseUrl, attempt?.challengeId, query, enabled, account]);
+  React.useEffect(() => {
+    if (!query || !enabled || !attempt?.challengeId) return;
+    const read = scope.begin('leaderboard');
+    if (!read) return;
+    setLeaderboard({ scope, busy: true });
+    void Promise.resolve().then(() => query({
+      action: 'challenge_leaderboard',
+      challengeId: attempt.challengeId,
+      ...(attempt.baseUrl ? { baseUrl: attempt.baseUrl } : {}),
+    }, read.signal)).then((result) => {
+      if (read.isCurrent()) setLeaderboard({ scope, result, settled: true });
+    }).catch(() => {
+      if (read.isCurrent()) setLeaderboard({ scope, settled: true });
+    }).finally(read.finish);
+    return () => scope.abort('leaderboard');
+  }, [scope]);
+  const currentBoard = leaderboard.scope === scope ? leaderboard : {};
+  const publicBoard = currentBoard.result;
+  const sotaLoading = Boolean(query && enabled && attempt?.challengeId && (currentBoard.busy || !currentBoard.settled));
+  const topScore = publicBoard?.ok && !publicBoard.unavailable && publicBoard.challengeId === attempt?.challengeId
+    && (!attempt?.baseUrl || webRootOf(publicBoard.baseUrl) === webRootOf(attempt.baseUrl))
+    && publicBoard.sampleCount > 0 && Number.isFinite(publicBoard.topScore) ? publicBoard.topScore : undefined;
+  return { topScore, sotaLoading, settled: Boolean(currentBoard.settled) };
+}
+
+function shareIconSvg() {
+  return h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+    h('path', { d: 'M8 2.5v7M5.25 5.25 8 2.5l2.75 2.75M3.5 9.5v3a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1v-3' }));
+}
+
+function refreshIconSvg() {
+  return h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+    h('path', { d: 'M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.75h-2.75' }));
+}
+
+function Scorecard({ externalBoard, onShare, onDetailState, hasHistoryScore = false, row, comparison, query, account, active, openTask, onRefresh, onClose, headingRef, validationFlow, openValidationController, onAnalyzeScore, handoff, openEarlier, renderFactorySlot, invalidateReader, liveMemberships, challengeHistory }) {
   const attempt = row.attempt;
   const scope = useRequestScope([rowKey(attempt), row.observation, active, query, row.session?.id, account, validationFlow?.scope]);
   const [detail, setDetail] = React.useState({});
-  const [leaderboard, setLeaderboard] = React.useState({});
   const [shareState, setShareState] = React.useState({});
   const load = async (refresh = false) => {
     if (!query || !active || account == null) return;
@@ -491,12 +540,8 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       }
       if (Number(value?.id) !== attempt.id || String(value.challengeId) !== attempt.challengeId
         || (attempt.baseUrl && value.baseUrl && value.baseUrl !== attempt.baseUrl)) throw new Error();
-      const order = compareAttemptRevisions(attempt, value);
-      const { scoreMax } = attemptScore(attempt).scoring;
-      const scoringState = value.scoringState;
-      const observed = order === 0 && Number.isFinite(scoreMax) && scoreMax > 0
-        && scoringState && typeof scoringState === 'object' && scoringState.scoreMax == null
-        ? { ...value, scoringState: { ...scoringState, scoreMax } } : value;
+      const observed = preserveObservedScoreMax(attempt, value);
+      const order = compareAttemptRevisions(attempt, observed);
       setDetail({ scope, attempt: observed });
       if (refresh && !olderDetail(attempt, observed)) {
         onRefresh({ ...attempt, ...refreshedAttemptFields(attempt, observed, order) });
@@ -515,34 +560,29 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const fresh = current.attempt && !olderDetail(attempt, current.attempt) ? current.attempt : undefined;
   const feedback = current.attempt?.scoringDetails;
   const manual = feedback?.redacted !== true && feedback?.admin_set === true;
-  const value = fresh
-    ? { ...attempt, ...fresh, ...refreshedAttemptFields(attempt, fresh, compareAttemptRevisions(attempt, fresh)) }
-    : attempt;
+  const value = React.useMemo(() => (
+    fresh
+      ? { ...attempt, ...fresh, ...refreshedAttemptFields(attempt, fresh, compareAttemptRevisions(attempt, fresh)) }
+      : attempt
+  ), [attempt, fresh]);
+  const onDetailStateRef = React.useRef(onDetailState);
+  onDetailStateRef.current = onDetailState;
+  const detailKey = rowKey(attempt);
+  React.useLayoutEffect(() => {
+    onDetailState?.({ key: detailKey, attempt: fresh, busy: detailLoading });
+  }, [onDetailState, detailKey, fresh, detailLoading]);
+  React.useLayoutEffect(() => () => {
+    onDetailStateRef.current?.(null);
+  }, []);
   const compareAttempts = comparison?.map(({ attempt: candidate }) => rowKey(candidate) === rowKey(attempt) ? value : candidate);
   const delta = compareAttempts && compareFinalScores(...compareAttempts);
   const { finalScore, referenceScore, scoring } = attemptScore(value);
   const hasFinalScore = Number.isFinite(finalScore);
-  const expectsSota = Boolean(query && active && hasFinalScore);
-  React.useEffect(() => {
-    if (!query || !active || !hasFinalScore) return;
-    const read = scope.begin('leaderboard');
-    if (!read) return;
-    setLeaderboard({ scope, busy: true });
-    void Promise.resolve().then(() => query({ action: 'challenge_leaderboard', challengeId: attempt.challengeId,
-      ...(attempt.baseUrl ? { baseUrl: attempt.baseUrl } : {}) }, read.signal)).then((result) => {
-      if (read.isCurrent()) setLeaderboard({ scope, result, settled: true });
-    }).catch(() => {
-      // An unavailable public board does not prevent viewing or sharing the final result.
-      if (read.isCurrent()) setLeaderboard({ scope, settled: true });
-    }).finally(read.finish);
-    return () => scope.abort('leaderboard');
-  }, [scope, hasFinalScore]);
-  const currentBoard = leaderboard.scope === scope ? leaderboard : {};
-  const publicBoard = currentBoard.result;
-  const sotaLoading = Boolean(expectsSota && (currentBoard.busy || !currentBoard.settled));
-  const topScore = publicBoard?.ok && !publicBoard.unavailable && publicBoard.challengeId === attempt.challengeId
-    && (!attempt.baseUrl || webRootOf(publicBoard.baseUrl) === webRootOf(attempt.baseUrl))
-    && publicBoard.sampleCount > 0 && Number.isFinite(publicBoard.topScore) ? publicBoard.topScore : undefined;
+  const useInternalBoard = !externalBoard;
+  const internalBoard = usePublicBest(attempt, query, Boolean(useInternalBoard && active && (hasFinalScore || hasHistoryScore)), account);
+  const activeBoard = externalBoard || internalBoard;
+  const sotaLoading = Boolean((hasFinalScore || (useInternalBoard && hasHistoryScore)) && activeBoard.sotaLoading);
+  const topScore = activeBoard.topScore;
   const scoreMax = value.scoringState?.scoreMax;
   const gapRaw = topScore === undefined || !Number.isFinite(finalScore) || finalScore >= topScore
     ? undefined : Number((topScore - finalScore).toPrecision(12));
@@ -598,9 +638,12 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
           'data-action': 'share-result',
           'aria-label': msg('分享战绩', 'Share result'),
           title: msg('分享战绩', 'Share result'),
-          onClick: () => { if (active && scope.isCurrent()) setShareState({ scope, open: true }); },
-        }, h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
-          h('path', { d: 'M8 2.5v7M5.25 5.25 8 2.5l2.75 2.75M3.5 9.5v3a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1v-3' }))) : null,
+          onClick: () => {
+            if (!active || !scope.isCurrent()) return;
+            if (typeof onShare === 'function') onShare(value);
+            else setShareState({ scope, open: true });
+          },
+        }, shareIconSvg()) : null,
         h('button', {
           type: 'button',
           className: 'pg-button pg-score-icon-btn pg-score-refresh',
@@ -609,8 +652,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
           disabled: Boolean(current.busy),
           'data-busy': current.busy ? 'true' : undefined,
           onClick: () => { if (active && scope.isCurrent()) return load(true); },
-        }, h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
-          h('path', { d: 'M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.75h-2.75' }))),
+        }, refreshIconSvg()),
         onClose ? h('button', {
           type: 'button',
           className: 'pg-button pg-score-icon-btn pg-score-close',
@@ -649,7 +691,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
               : msg(`距榜首差 ${gap}`, `${gap} behind top`)))) : null) : null,
     compareAttempts ? h('div', { className: 'pg-submit-compared', 'aria-label': msg('对比选中的两次提交', 'Compare the two checked submissions') },
       h('span', null, `# ${compareAttempts[0].id}`), h('span', null, `# ${compareAttempts[1].id}`),
-      h('strong', null, msg('总分', 'Total'), ' ', delta === undefined ? '—' : `${delta >= 0 ? '+' : ''}${Number(delta.toFixed(3))}`)) : null,
+      h('strong', null, msg('总分', 'Total'), ' ', scoreChange(delta))) : null,
     dimensions.length ? h('ul', { className: 'pg-submit-dimensions', 'aria-label': msg('分维度评分', 'Score dimensions') },
       dimensions.map(([label, score]) => {
         const display = formatAttemptScore(compactDimensionScore(score));
@@ -731,33 +773,112 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       ].map(([name, fact]) => h('div', { key: name }, h('dt', null, name), h('dd', null, fact))))),
     row.session ? h('div', { className: 'pg-actions' },
       button(msg('打开参赛任务', 'Open participation task'), () => { if (active && scope.isCurrent()) openTask(row.session.id); })) : null,
-    shareOpen && Number.isFinite(finalScore) ? h(ShareCardModal, {
-      onClose: () => setShareState({}),
+    !onShare && shareOpen && Number.isFinite(finalScore) ? h(ShareCardModal, buildScorecardShareModalProps({
+      attempt: value,
+      topScore,
+      competitionName,
+      liveMemberships,
+      scoreHistory,
+      subtitle: `${attemptChallengeTitle(value) || attemptChallengeTitle(attempt)} · #${attempt.id}`,
       loading: Boolean(current.busy),
       renderKey: shareRenderKey,
-      subtitle: `${attemptChallengeTitle(value) || attemptChallengeTitle(attempt)} · #${attempt.id}`,
-      filename: scorecardShareFilename(value),
-      summaryText: buildResultSummaryText(value, topScore),
-      renderCanvas: ({ theme }) => renderScorecardShareCanvas({
-        attempt: value,
-        topScore,
-        competitionName,
-        liveMemberships,
-        scoreHistory,
-      }, { theme }),
-    }) : null);
+      onClose: () => setShareState({}),
+    })) : null);
 }
 
-function ScoringPane({ history, account, challenge, status, query, attempts, tasks, owners, openTask, active, picked, setPicked, compare, setCompare, headingRef, validationFlow, openValidationController, onAnalyzeScore, handoff, onSelectSubmission, renderFactorySlot, liveMemberships }) {
+function HistoryDivider() {
+  const resize = (handle, x) => {
+    const grid = handle.parentElement;
+    const width = grid.clientWidth;
+    if (!width) return;
+    const percent = Math.min(46, Math.max((268 / width) * 100, (x / width) * 100));
+    grid.style.setProperty('--history-width', `${percent}%`);
+    handle.setAttribute('aria-valuenow', Math.round(percent));
+  };
+  const reset = (handle) => {
+    handle.parentElement.style.removeProperty('--history-width');
+    handle.setAttribute('aria-valuenow', 31);
+  };
+  const events = {
+    onPointerDown(event) {
+      if (event.button !== 0 || !event.isPrimary) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+    },
+    onPointerMove(event) {
+      const handle = event.currentTarget;
+      if (!handle.hasPointerCapture(event.pointerId)) return;
+      const grid = handle.parentElement;
+      resize(handle, event.clientX - grid.getBoundingClientRect().left - grid.clientLeft);
+    },
+    onDoubleClick(event) { reset(event.currentTarget); },
+    onKeyDown(event) {
+      const handle = event.currentTarget;
+      if (event.key === 'Enter') reset(handle);
+      else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        resize(handle, handle.previousElementSibling.offsetWidth + (event.key === 'ArrowLeft' ? -16 : 16));
+      } else return;
+      event.preventDefault();
+    },
+  };
+  const label = msg('调整赛题列表宽度，双击或按回车恢复默认', 'Resize list. Double-click or press Enter to reset');
+  return h('div', {
+    className: 'pg-history-divider',
+    role: 'separator',
+    tabIndex: 0,
+    title: label,
+    'aria-label': label,
+    'aria-orientation': 'vertical',
+    'aria-valuenow': 31,
+    'aria-valuemax': 46,
+    ...events,
+  });
+}
+
+function ScorecardDrawer({ onClose, blocked = false, fallback, drawerFocus, headingNode, children }) {
+  const focus = useDrawerFocus(fallback);
+  const dismiss = () => { focus.restore(); onClose(); };
+  focus.dismiss = () => { if (!blocked) dismiss(); };
+  if (drawerFocus) drawerFocus.current = focus;
+  if (headingNode?.current && !focus.title) focus.title = headingNode.current;
+  React.useLayoutEffect(() => {
+    if (drawerFocus) drawerFocus.current = focus;
+    if (headingNode?.current) focus.title = headingNode.current;
+    return () => {
+      if (drawerFocus?.current === focus) drawerFocus.current = null;
+    };
+  }, [drawerFocus, focus, headingNode]);
+  return h('div', {
+    className: 'pg-history-drawer-backdrop',
+    'data-drawer': 'scorecard',
+    onClick: (event) => { if (event.target === event.currentTarget) dismiss(); },
+  }, h('div', {
+    className: 'pg-history-drawer',
+    role: 'dialog',
+    'aria-modal': 'true',
+    'aria-label': msg('评分详情', 'Scorecard'),
+    ref: (node) => { focus.dialog = node; },
+  }, children));
+}
+
+function ScoringPane({ history, direct = false, account, challenge, status, query, attempts, tasks, owners, openTask, active, picked, pickedOpenDrawer = false, pickedFilter, setPicked, compare, setCompare, headingRef, validationFlow, openValidationController, onAnalyzeScore, handoff, onSelectSubmission, renderFactorySlot, liveMemberships }) {
   const scope = useRequestScope([account, query, active, history.accountInvalid]);
   const [updates, setUpdates] = React.useState({});
   const focusScore = React.useRef(null);
-  const observedRow = (item) => {
+  const drawerFocus = React.useRef(null);
+  const headingNode = React.useRef(null);
+  const rowButtons = React.useRef(new Map());
+  const assignHeading = React.useCallback((node) => {
+    headingNode.current = node;
+    if (typeof headingRef === 'function') headingRef(node);
+    else if (headingRef) headingRef.current = node;
+    if (drawerFocus.current) drawerFocus.current.title = node;
+  }, [headingRef]);
+  const observedRow = React.useCallback((item) => {
     const row = relatedRow(item, tasks, attempts, owners);
     const update = updates.scope === scope ? updates.items[rowKey(item)] : undefined;
     return update?.observation === row.observation ? { ...row, attempt: update.attempt } : row;
-  };
-  const loaded = history.items?.map(observedRow);
+  }, [tasks, attempts, owners, updates, scope]);
+  const loaded = React.useMemo(() => history.items?.map(observedRow), [history.items, observedRow]);
   const scoringTotals = history.scoringTotals && { ...history.scoringTotals };
   if (scoringTotals && loaded) {
     for (const [index, row] of loaded.entries()) {
@@ -770,91 +891,524 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
     }
   }
   const totals = submissionTotals(loaded, { ...history, scoringTotals });
+  const [grouped, setGrouped] = React.useState(true);
+  const [search, setSearch] = React.useState('');
+  const [reading, setReading] = React.useState(Boolean(direct || picked));
+  const [drawerOpen, setDrawerOpen] = React.useState(Boolean(direct || pickedOpenDrawer));
+  const [rowShare, setRowShare] = React.useState({});
+  const rowShareRef = React.useRef(rowShare);
+  rowShareRef.current = rowShare;
+  const hasBaseFinalRef = React.useRef(false);
+  const drawerDetailRef = React.useRef({});
+  const [drawerDetail, setDrawerDetail] = React.useState({});
+  const [refreshingRows, setRefreshingRows] = React.useState({ scope: null, tokens: {} });
+  const activeRefreshing = refreshingRows.scope === scope ? refreshingRows.tokens : {};
+  const selectionFilter = React.useRef(null);
+  const filterKey = JSON.stringify([search, challenge, status, grouped]);
+  const returnToList = React.useRef(false);
+  const listFocus = React.useRef(null);
+  const listRef = React.useRef(null);
+  const searchInputRef = React.useRef(null);
+  const backButtonRef = React.useRef(null);
+  const listItemButtons = React.useRef(new Map());
+  const panel = React.useRef(null);
+  React.useLayoutEffect(() => {
+    if (direct) { selectionFilter.current = filterKey; setReading(true); setDrawerOpen(true); }
+  }, [direct]);
+  const term = search.trim().toLowerCase();
   const filtered = (loaded || []).filter((row) => (!challenge || row.attempt.challengeId === challenge)
+    && (!term || (/^#\d+$/.test(term) ? `#${row.attempt.id}` === term
+      : (attemptChallengeTitle(row.attempt) || '').toLowerCase().includes(term)
+        || String(row.attempt.challengeId).toLowerCase().includes(term) || String(row.attempt.id).includes(term)))
     && (!status || (status === 'attention'
       ? submissionNeedsAttention(row.attempt, row.bundleMissing)
       : submissionStatus(row.attempt, row.bundleMissing).key === status)));
-  const available = new Map((loaded || []).map((row) => [rowKey(row.attempt), row]));
+  const available = React.useMemo(() => new Map((loaded || []).map((row) => [rowKey(row.attempt), row])), [loaded]);
   const selectedRows = compare.map((key) => available.get(key)).filter(Boolean);
-  const requested = picked && (available.get(rowKey(picked)) || observedRow(picked));
+  const requested = React.useMemo(
+    () => picked && (available.get(rowKey(picked)) || observedRow(picked)),
+    [picked, available, observedRow],
+  );
   const [dismissed, setDismissed] = React.useState(null);
   const hideDefault = dismissed?.scope === scope && dismissed.challenge === challenge && dismissed.status === status;
-  const focused = history.accountInvalid ? undefined : requested || (hideDefault ? undefined : filtered[0]);
-  const comparison = selectedRows.length === 2 ? selectedRows : undefined;
+  const eligible = requested && (
+    direct
+    || selectionFilter.current === filterKey
+    || (!term && (!pickedFilter || (pickedFilter.challenge === (challenge || '') && pickedFilter.status === (status || ''))))
+    || filtered.some(({ attempt }) => rowKey(attempt) === rowKey(requested.attempt))
+  );
+  const focused = history.accountInvalid ? undefined : (eligible && requested) || (hideDefault ? undefined : filtered[0]);
+  const comparison = selectedRows.length === 2
+    && selectedRows.every(({ attempt }) => attempt.challengeId === focused?.attempt.challengeId && attempt.baseUrl === focused.attempt.baseUrl)
+    ? selectedRows : undefined;
   const focusedKey = focused && rowKey(focused.attempt);
+  const focusListTarget = () => {
+    const canFocus = (node) => Boolean(node && typeof node.focus === 'function' && node.isConnected !== false);
+    const isVisible = (node) => canFocus(node) && (typeof node.getClientRects !== 'function' || node.getClientRects().length > 0);
+    const activeListItemKey = focused ? (grouped ? groupKey(focused.attempt) : focusedKey) : undefined;
+    const candidates = [
+      listFocus.current,
+      activeListItemKey ? listItemButtons.current.get(activeListItemKey) : null,
+      listRef.current?.querySelector?.('.pg-history-item[aria-pressed="true"]'),
+      listRef.current?.querySelector?.('.pg-history-item'),
+      listItemButtons.current.values().next().value,
+      searchInputRef.current,
+      listRef.current?.querySelector?.('input[type="search"]'),
+    ];
+    return candidates.find(isVisible) || candidates.find(canFocus);
+  };
+  React.useLayoutEffect(() => {
+    if (reading) (backButtonRef.current || panel.current?.querySelector?.('.pg-history-back'))?.focus?.();
+    if (!reading && returnToList.current) {
+      returnToList.current = false;
+      focusListTarget()?.focus?.({ preventScroll: true });
+    }
+  }, [reading]);
   React.useLayoutEffect(() => {
     if (focusScore.current !== focusedKey || !headingRef?.current) return;
     focusScore.current = null;
     headingRef.current.focus();
   }, [focusedKey, headingRef]);
   const table = useRequestScope([scope, challenge, status, JSON.stringify(filtered.map(({ attempt }) => rowKey(attempt)))]);
+  const groupRows = focused ? loaded?.filter(({ attempt }) => attempt.challengeId === focused.attempt.challengeId
+    && attempt.baseUrl === focused.attempt.baseUrl) ?? [] : [];
   const toggle = (key) => {
     if (!active || !table.isCurrent()) return;
-    setCompare((previous) => previous.includes(key) ? previous.filter((item) => item !== key) : [...previous.slice(-1), key]);
+    const valid = new Set(groupRows.map((row) => rowKey(row.attempt)));
+    setCompare((previous) => previous.includes(key) ? previous.filter((item) => item !== key)
+      : [...previous.filter((item) => valid.has(item)).slice(-1), key]);
   };
-  const pick = (attempt, moveFocus = false) => {
+  const pick = (attempt, moveFocus = false, { openDrawer: shouldOpenDrawer = false } = {}) => {
     if (!active || !table.isCurrent()) return;
     onSelectSubmission?.();
+    if (focused?.attempt.challengeId !== attempt.challengeId) setCompare([]);
+    if (moveFocus && rowKey(attempt) === focusedKey) headingRef?.current?.focus();
     setDismissed(null);
+    selectionFilter.current = filterKey;
     if (moveFocus) focusScore.current = rowKey(attempt);
-    setPicked(attempt);
+    setDrawerOpen(Boolean(shouldOpenDrawer));
+    setPicked(attempt, { openDrawer: Boolean(shouldOpenDrawer), filter: { challenge: challenge || '', status: status || '' } });
+  };
+  const goBack = () => {
+    returnToList.current = reading;
+    setReading(false);
+    setDrawerOpen(false);
+  };
+  const closeDrawer = () => {
+    if (!active || !table.isCurrent()) return;
+    drawerFocus.current?.restore?.();
+    onSelectSubmission?.();
+    setDrawerOpen(false);
+    if (focused) {
+      setPicked(focused.attempt, { openDrawer: false, filter: { challenge: challenge || '', status: status || '' } });
+    }
   };
   const close = () => {
     if (!active || !table.isCurrent()) return;
+    if (grouped && drawerOpen) {
+      closeDrawer();
+      return;
+    }
     onSelectSubmission?.();
+    goBack();
     setPicked(null);
     setDismissed({ scope, challenge, status });
   };
-  return h('div', { className: 'pg-submit-scoring' },
-    h('dl', { className: 'pg-submit-totals' }, ...[
-      [msg('累计提交', 'Total submissions'), totals.total, msg('当前账号 · 所有赛题', 'Current account · All challenges')],
-      [msg('今天', 'Today'), totals.today, `${msg('北京时间', 'Beijing time')} ${totals.date ?? '—'}`],
-      [msg('已出最终分', 'Final scores'), totals.final, msg('平台已确认的最终结果', 'Final results confirmed by the platform')],
-      [msg('需处理', 'Needs attention'), totals.attention, msg('评测包未收到 · 上传未确认', 'Bundle missing · Upload unconfirmed')],
-    ].map(([label, value, hint]) => h('div', { key: label }, h('dt', null, label), h('dd', null, value ?? '—'), h('small', null, hint)))),
+  const commitAttemptUpdate = (baseAttempt, observation, incoming) => {
+    if (!scope.isCurrent() || !incoming) return;
+    const key = rowKey(baseAttempt);
+    setUpdates((previous) => {
+      const items = previous.scope === scope ? previous.items : {};
+      const existing = items[key]?.observation === observation ? items[key].attempt : baseAttempt;
+      const observed = preserveObservedScoreMax(existing, incoming);
+      if (olderDetail(existing, observed)) return previous;
+      const order = compareAttemptRevisions(existing, observed);
+      const merged = { ...existing, ...refreshedAttemptFields(existing, observed, order) };
+      return {
+        scope,
+        items: {
+          ...items,
+          [key]: { observation, attempt: merged },
+        },
+      };
+    });
+  };
+  const refreshRow = async (row) => {
+    if (!query || !active || account == null) return;
+    const attempt = row.attempt;
+    const key = rowKey(attempt);
+    const read = scope.begin(`row-refresh:${key}`);
+    if (!read) return;
+    setRefreshingRows((previous) => ({
+      scope,
+      tokens: {
+        ...(previous.scope === scope ? previous.tokens : {}),
+        [key]: read,
+      },
+    }));
+    try {
+      const value = await query({
+        action: 'attempt',
+        attemptId: attempt.id,
+        challengeId: attempt.challengeId,
+        includeScoringDetails: true,
+        expectedAccountId: String(account),
+        ...(attempt.baseUrl ? { baseUrl: attempt.baseUrl } : {}),
+      }, read.signal);
+      if (!read.isCurrent()) return;
+      if (value?.ok === false) {
+        if (readerUnavailable(value.error?.code)) history.invalidateReader?.(value.error.code);
+        return;
+      }
+      if (Number(value?.id) !== attempt.id || String(value.challengeId) !== attempt.challengeId
+        || (attempt.baseUrl && value.baseUrl && value.baseUrl !== attempt.baseUrl)) return;
+      commitAttemptUpdate(attempt, row.observation, value);
+    } catch {
+      // Quietly recover the row icon state on transient failure.
+    } finally {
+      setRefreshingRows((previous) => {
+        if (previous.scope !== scope || previous.tokens[key] !== read) return previous;
+        const tokens = { ...previous.tokens };
+        delete tokens[key];
+        return { scope, tokens };
+      });
+      read.finish();
+    }
+  };
+  const handleDetailState = React.useCallback((next) => {
+    const previous = drawerDetailRef.current;
+    const updated = next ? { scope, ...next } : { scope };
+    if (previous.scope === updated.scope && previous.key === updated.key
+      && previous.busy === updated.busy && previous.attempt === updated.attempt) {
+      return;
+    }
+    drawerDetailRef.current = updated;
+    const activeModal = rowShareRef.current;
+    const shareRelevant = activeModal.scope === scope
+      && (!next || activeModal.key === next.key || previous.key === activeModal.key);
+    const previousFinal = Boolean(previous.attempt && Number.isFinite(attemptScore(previous.attempt).finalScore));
+    const nextFinal = Boolean(updated.attempt && Number.isFinite(attemptScore(updated.attempt).finalScore));
+    if (shareRelevant || (!hasBaseFinalRef.current && previousFinal !== nextFinal)) {
+      setDrawerDetail(updated);
+    }
+  }, [scope]);
+  const openShareFor = (attempt) => {
+    if (!active || !scope.isCurrent() || !attempt) return;
+    setRowShare({
+      scope,
+      key: rowKey(attempt),
+      challengeKey: groupKey(attempt),
+      fallbackAttempt: attempt,
+    });
+  };
+  const trail = buildTrail({ rows: groupRows.map(({ attempt }) => attempt) });
+  const records = new Set(trail.lanes.flatMap((lane) => lane.points.filter((point) => point.record).map((point) => point.id)));
+  const [onlyScores, showScores] = React.useState(false);
+  const scored = groupRows.filter(({ attempt }) => Number.isFinite(attemptScore(attempt).finalScore));
+  const partial = Boolean(history.partial || history.nextCursor || history.error);
+  const displayed = onlyScores ? scored : groupRows;
+  const latestDetail = drawerDetailRef.current.scope === scope ? drawerDetailRef.current : drawerDetail;
+  const focusedDetail = focused && latestDetail.scope === scope && latestDetail.key === focusedKey
+    ? latestDetail : undefined;
+  const hasBaseFinalScore = Boolean(
+    scored.length > 0
+    || (focused && Number.isFinite(attemptScore(focused.attempt).finalScore)),
+  );
+  hasBaseFinalRef.current = hasBaseFinalScore;
+  const hasChallengeFinalScore = Boolean(
+    hasBaseFinalScore
+    || (focusedDetail?.attempt && Number.isFinite(attemptScore(focusedDetail.attempt).finalScore)),
+  );
+  const boardState = usePublicBest(focused?.attempt, query, Boolean(active && focused && hasChallengeFinalScore), account);
+  const topScore = boardState.topScore;
+  const activeShare = rowShare.scope === scope && focused && groupKey(focused.attempt) === rowShare.challengeKey
+    ? rowShare : undefined;
+  const matchingDrawerDetail = activeShare && latestDetail.scope === scope && latestDetail.key === activeShare.key
+    ? latestDetail : undefined;
+  const rowShareRow = activeShare
+    ? (available.get(activeShare.key)
+      || (focused && rowKey(focused.attempt) === activeShare.key ? focused : undefined)
+      || observedRow(activeShare.fallbackAttempt))
+    : undefined;
+  const pickFresherAttempt = (base, candidate) => {
+    if (!candidate) return base;
+    if (!base) return candidate;
+    if (olderDetail(base, candidate)) return base;
+    const observed = preserveObservedScoreMax(base, candidate);
+    const order = compareAttemptRevisions(base, observed);
+    return { ...base, ...observed, ...refreshedAttemptFields(base, observed, order) };
+  };
+  let rowShareAttempt = activeShare ? available.get(activeShare.key)?.attempt : undefined;
+  if (activeShare && focused && rowKey(focused.attempt) === activeShare.key) {
+    rowShareAttempt = pickFresherAttempt(rowShareAttempt, focused.attempt);
+  }
+  if (matchingDrawerDetail?.attempt) {
+    rowShareAttempt = pickFresherAttempt(rowShareAttempt, matchingDrawerDetail.attempt);
+  }
+  if (activeShare && !rowShareAttempt) {
+    rowShareAttempt = rowShareRow?.attempt;
+  }
+  const rowShareFinalScore = rowShareAttempt ? attemptScore(rowShareAttempt).finalScore : undefined;
+  const showRowShare = Boolean(activeShare && rowShareAttempt && Number.isFinite(rowShareFinalScore));
+  React.useLayoutEffect(() => {
+    if (rowShare.scope === scope && !showRowShare) setRowShare({});
+  }, [rowShare, scope, showRowShare]);
+  const rowShareLoading = Boolean(boardState.sotaLoading || matchingDrawerDetail?.busy);
+  const rowShareCompetition = rowShareAttempt?.competitionName || stateOf(rowShareRow?.session)?.task?.competitionName;
+  const shareChallengeRows = React.useMemo(
+    () => (activeShare
+      ? (loaded || []).filter(({ attempt }) => groupKey(attempt) === activeShare.challengeKey).map((item) => item.attempt)
+      : []),
+    [loaded, activeShare?.challengeKey],
+  );
+  const rowShareHistory = React.useMemo(
+    () => (showRowShare ? buildScoreHistoryFromAttempts(shareChallengeRows, rowShareAttempt) : []),
+    [shareChallengeRows, showRowShare, rowShareAttempt],
+  );
+  const tableView = h('div', { className: 'pg-submit-table-scroll', role: 'region', tabIndex: 0,
+    'aria-label': msg('提交历史表格', 'Submission history table') }, h('table', null,
+    h('thead', null, h('tr', null, ...[msg('对比', 'Compare'), msg('编号', 'ID'), msg('状态', 'Status'),
+      msg('关联', 'Link'), msg('时间', 'Time'), msg('分数', 'Score'), msg('操作', 'Actions')].map((label) => h('th', { key: label, scope: 'col' }, label)))),
+    h('tbody', null, ...displayed.map((row) => {
+      const attempt = row.attempt;
+      const key = rowKey(attempt);
+      const scoring = attemptScore(attempt);
+      const hasScore = Number.isFinite(scoring.finalScore);
+      const rowBusy = Boolean(activeRefreshing[key]);
+      const selected = focused && rowKey(focused.attempt) === key;
+      return h('tr', { key, 'data-selected': selected,
+        onClick: (event) => { if (!event.target.closest?.('button,input,a')) pick(attempt, true, { openDrawer: true }); } },
+        h('td', null, h('input', { type: 'checkbox', checked: compare.includes(key), onChange: () => toggle(key),
+          'aria-label': msg(`对比提交 #${attempt.id}`, `Compare submission #${attempt.id}`) })),
+        h('td', null, button(`#${attempt.id}`, () => pick(attempt, true, { openDrawer: true }), {
+          className: 'pg-submit-link',
+          'aria-pressed': selected,
+          ref: (node) => {
+            if (node) rowButtons.current.set(key, node);
+            else rowButtons.current.delete(key);
+          },
+        })),
+        h('td', null, h('div', { className: 'pg-submit-status-stack' },
+          statusBadge(row),
+          records.has(attempt.id) ? h('small', { className: 'pg-history-record' }, msg('刷新最高', 'New best')) : null,
+          quotaBadge(attempt) || subtypeBadge(attempt)
+            ? h('div', { className: 'pg-submit-status-tags' }, quotaBadge(attempt), subtypeBadge(attempt))
+            : null)),
+        h('td', null, relationLabel(row)),
+        h('td', null, h('time', null, displayTime(attempt.createdAt))),
+        h('td', { className: scoring.referenceScore !== undefined ? 'pg-submit-reference-score' : undefined },
+          historyScore(scoring.finalScore ?? scoring.referenceScore, scoring.scoring.scoreMax)),
+        h('td', { className: 'pg-history-row-actions' },
+          h('div', { className: 'pg-history-row-action-btns' },
+            hasScore ? h('button', {
+              type: 'button',
+              className: 'pg-button pg-score-icon-btn pg-history-row-share',
+              'data-action': 'row-share',
+              'aria-label': msg(`分享提交 #${attempt.id}`, `Share submission #${attempt.id}`),
+              title: msg('分享战绩', 'Share result'),
+              onClick: (event) => {
+                event.stopPropagation?.();
+                openShareFor(attempt);
+              },
+            }, shareIconSvg()) : null,
+            h('button', {
+              type: 'button',
+              className: 'pg-button pg-score-icon-btn pg-score-refresh pg-history-row-refresh',
+              'data-action': 'row-refresh',
+              'aria-label': msg(`刷新提交 #${attempt.id}`, `Refresh submission #${attempt.id}`),
+              title: msg('刷新此条提交结果', 'Refresh this submission'),
+              disabled: rowBusy,
+              'data-busy': rowBusy ? 'true' : undefined,
+              onClick: (event) => {
+                event.stopPropagation?.();
+                if (active && scope.isCurrent()) void refreshRow(row);
+              },
+            }, refreshIconSvg()))));
+    }))));
+  const focusedAttempt = focused?.attempt;
+  const focusedObservation = focused?.observation;
+  const scorecard = focused ? h(Scorecard, {
+    externalBoard: boardState,
+    onShare: openShareFor,
+    onDetailState: handleDetailState,
+    hasHistoryScore: hasChallengeFinalScore,
+    row: focused,
+    comparison,
+    query,
+    account,
+    active,
+    openTask,
+    headingRef: assignHeading,
+    onClose: close,
+    validationFlow,
+    openValidationController,
+    onAnalyzeScore,
+    handoff,
+    invalidateReader: history.invalidateReader,
+    openEarlier: (attempt) => pick(attempt, true, { openDrawer: true }),
+    renderFactorySlot,
+    liveMemberships,
+    challengeHistory: groupRows.map((item) => item.attempt),
+    onRefresh: (value) => commitAttemptUpdate(focusedAttempt, focusedObservation, value),
+  }) : null;
+  const groups = buildGroups((loaded || []).map((row) => row.attempt));
+  const byGroup = new Map(groups.map((group) => [group.key, group]));
+  const listed = grouped ? [...Map.groupBy(filtered, (row) => groupKey(row.attempt)).values()].map((rows) => rows[0]) : filtered;
+  return h('div', { className: 'pg-submit-scoring pg-history', 'data-reading': Boolean(focused && reading), 'data-history-mode': grouped ? 'challenge' : 'submission' },
+    h('div', { className: 'pg-history-top' },
+      h('h2', null, msg('提交历史', 'Submission history')),
+      h('small', null, history.busy ? msg('正在刷新…', 'Refreshing…') : msg('全部赛题统计', 'All challenges')),
+      h('dl', { className: 'pg-submit-totals' }, ...[
+        [msg('累计提交', 'Submissions'), totals.total, msg('当前账号在所有赛题的提交次数，不受列表筛选影响。', 'All submissions for this account, regardless of filters.')],
+        [msg('今天', 'Today'), totals.today, msg('按北京时间统计今天的提交次数。', 'Submissions today in Beijing time.')],
+        [msg('已评分', 'Scored'), totals.final, msg('已获得最终成绩的提交次数。', 'Submissions with a final score.')],
+        [msg('需处理', 'Needs attention'), totals.attention, msg('按提交统计，包含未收到评测包、上传未确认等历史异常。同题后来出分，旧记录仍会计入。', 'Counts individual submissions, including earlier missing bundles and unconfirmed uploads, even after a later submission scores.')],
+      ].map(([label, value, hint]) => h('div', { key: label, tabIndex: 0, 'aria-description': hint, 'data-hint': hint },
+        h('dt', null, label), h('dd', null, value ?? '—'))))),
+    h(HistoryNotice, { history }),
     h('div', { className: 'pg-submit-scoring-grid', 'data-score-dismissed': !focused },
-      h('section', { className: 'pg-submit-table-card', 'aria-label': msg('提交历史', 'Submission history') },
-        h('header', null, h('h2', null, msg('提交历史', 'Submission history')), h('small', null, description()),
-          loaded ? h('span', { className: 'pg-submit-kicker' },
-            history.busy ? msg('正在刷新…', 'Refreshing…') : h(React.Fragment, null, msg(`已加载 ${loaded.length}`, `Loaded ${loaded.length}`), totals.total == null ? '' : ` / ${totals.total}`)) : null),
-        h(HistoryNotice, { history }),
-        h('div', { className: 'pg-submit-table-scroll', role: 'region', tabIndex: 0,
-          'aria-label': msg('提交历史表格', 'Submission history table') }, h('table', null,
-          h('thead', null, h('tr', null, ...[msg('对比', 'Compare'), msg('编号', 'ID'), msg('赛题', 'Challenge'), msg('状态', 'Status'),
-            msg('关联', 'Link'), msg('时间', 'Time'), msg('分数', 'Score')].map((label) => h('th', { key: label, scope: 'col' }, label)))),
-          h('tbody', null, ...filtered.map((row) => {
-            const attempt = row.attempt;
-            const key = rowKey(attempt);
-            const scoring = attemptScore(attempt);
-            const selected = focused && rowKey(focused.attempt) === key;
-            return h('tr', { key, 'data-selected': selected,
-              onClick: (event) => { if (!event.target.closest?.('button,input,a')) pick(attempt); } },
-              h('td', null, h('input', { type: 'checkbox', checked: compare.includes(key), onChange: () => toggle(key),
-                'aria-label': msg(`对比提交 #${attempt.id}`, `Compare submission #${attempt.id}`) })),
-              h('td', null, button(`#${attempt.id}`, () => pick(attempt), { className: 'pg-submit-link', 'aria-pressed': selected })),
-              h('td', { className: 'pg-submit-challenge', title: attemptChallengeTitle(attempt) },
-                h('span', null, attemptChallengeTitle(attempt))),
-              h('td', null, h('div', { className: 'pg-submit-status-stack' },
-                statusBadge(row),
-                quotaBadge(attempt) || subtypeBadge(attempt)
-                  ? h('div', { className: 'pg-submit-status-tags' }, quotaBadge(attempt), subtypeBadge(attempt))
-                  : null)),
-              h('td', null, relationLabel(row)), h('td', null, h('time', null, displayTime(attempt.createdAt))),
-              h('td', { className: scoring.referenceScore !== undefined ? 'pg-submit-reference-score' : undefined },
-                historyScore(scoring.finalScore ?? scoring.referenceScore, scoring.scoring.scoreMax)));
-          })))),
-        loaded?.length && !filtered.length ? h('p', { className: 'pg-note' }, msg('已加载记录中没有匹配的提交。', 'No matching submissions in the loaded history.')) : null,
-        history.nextCursor ? h('footer', null, button(loadMoreLabel(history.busy), history.loadMore, { disabled: history.busy })) : null),
-      focused ? h(Scorecard, { row: focused, comparison, query, account, active, openTask, headingRef, onClose: close,
-        validationFlow, openValidationController, onAnalyzeScore, handoff, invalidateReader: history.invalidateReader, openEarlier: (attempt) => pick(attempt, true), renderFactorySlot, liveMemberships,
-        challengeHistory: (loaded || []).filter((item) => item.attempt.challengeId === focused.attempt.challengeId
-          && (!focused.attempt.baseUrl || !item.attempt.baseUrl || item.attempt.baseUrl === focused.attempt.baseUrl))
-          .map((item) => item.attempt),
-        onRefresh: (value) => {
-          if (!scope.isCurrent()) return;
-          setUpdates((previous) => ({ scope, items: { ...(previous.scope === scope ? previous.items : {}),
-            [rowKey(value)]: { observation: focused.observation, attempt: value } } }));
-        } }) : null));
+      h('section', { className: 'pg-history-list', 'aria-label': msg('提交历史', 'Submission history'), ref: listRef },
+        h('div', { className: 'pg-history-search' },
+          h('div', { className: 'pg-history-switch', role: 'group', 'aria-label': msg('列表显示方式', 'List view') },
+            ...[[true, msg('按赛题', 'By challenge')], [false, msg('按提交', 'By submission')]].map(([value, label]) =>
+              button(label, () => { setGrouped(value); setDismissed(null); goBack(); }, { key: String(value), 'aria-pressed': value === grouped }))),
+          h('input', {
+            type: 'search',
+            ref: searchInputRef,
+            value: search,
+            placeholder: challenge || status
+              ? msg('在筛选结果中搜索赛题或编号', 'Search filtered titles or IDs')
+              : msg('搜索赛题或提交编号', 'Search challenge or submission ID'),
+            'aria-label': msg('搜索赛题或提交编号', 'Search challenge or submission ID'),
+            onChange: (event) => { selectionFilter.current = null; setSearch(event.target.value); setDismissed(null); setReading(false); setDrawerOpen(false); },
+          }),
+          h('small', { className: 'pg-history-count', 'aria-live': 'polite' },
+            grouped
+              ? (partial
+                ? msg(`已加载 · ${listed.length} 道赛题（展示最佳分）`, `Loaded · ${listed.length} challenges (best score)`)
+                : msg(`${listed.length} 道赛题（展示最佳分）`, `${listed.length} challenges (best score)`))
+              : (partial
+                ? msg(`已加载 · ${listed.length} 次提交`, `Loaded · ${listed.length} submissions`)
+                : msg(`${listed.length} 次提交`, `${listed.length} submissions`)),
+            h('span', null, msg('最近提交优先', 'Newest first')))),
+        h('div', { className: 'pg-history-items' },
+          ...listed.map(({ attempt, bundleMissing }) => {
+            const group = byGroup.get(groupKey(attempt));
+            const lanes = grouped && group ? buildTrail(group).lanes : [];
+            const best = lanes.length === 1 ? lanes[0].best : undefined;
+            const score = grouped ? best?.score : attemptScore(attempt).finalScore;
+            const activeRow = grouped ? focused && groupKey(focused.attempt) === groupKey(attempt) : focusedKey === rowKey(attempt);
+            const count = group?.rows.length ?? 1;
+            const attention = grouped ? group?.rows.filter((item) => submissionNeedsAttention(item, available.get(rowKey(item))?.bundleMissing)).length : 0;
+            const statusText = submissionStatus(attempt, bundleMissing).label;
+            const trailingBadge = grouped
+              ? (attention
+                ? h('small', { className: 'pg-history-alert' }, msg(`${attention} 待处理`, `${attention} need attention`))
+                : !Number.isFinite(score) && lanes.length <= 1
+                  ? h('small', null, statusText)
+                  : null)
+              : h('small', null, statusText);
+            const itemKey = grouped ? groupKey(attempt) : rowKey(attempt);
+            return h('button', {
+              key: itemKey,
+              type: 'button',
+              className: 'pg-history-item',
+              'aria-pressed': Boolean(activeRow),
+              ref: (node) => {
+                if (node) listItemButtons.current.set(itemKey, node);
+                else listItemButtons.current.delete(itemKey);
+              },
+              onClick: (event) => {
+                listFocus.current = event.currentTarget;
+                showScores(false);
+                pick(attempt, false, { openDrawer: false });
+                setReading(true);
+                if (panel.current) panel.current.scrollTop = 0;
+              },
+            },
+            h('span', { className: 'pg-history-title' },
+              h('strong', { title: attemptChallengeTitle(attempt) || attempt.challengeId }, attemptChallengeTitle(attempt) || attempt.challengeId),
+              h('b', null, lanes.length > 1 ? msg('多种分制', 'Mixed scales') : formatAttemptScore(
+                Number.isFinite(score) ? compactScore(score, 2) : undefined,
+                grouped ? lanes[0]?.scoreMax : attemptScore(attempt).scoring.scoreMax) || '—')),
+            h('span', { className: 'pg-history-meta' },
+              h('small', null, grouped ? msg(`${count} 次提交`, `${count} submissions`) : `#${attempt.id}`),
+              h('time', null, displayTime(attempt.createdAt)),
+              trailingBadge));
+          }),
+          loaded?.length && !listed.length ? h('p', { className: 'pg-note' }, msg('没有匹配的提交', 'No matching submissions')) : null),
+        history.nextCursor ? h('footer', { className: 'pg-history-list-footer' },
+          h('span', null, totals.total != null
+            ? msg(`已加载 ${loaded.length} / ${totals.total} 条`, `Loaded ${loaded.length} / ${totals.total}`)
+            : msg(`已加载 ${loaded.length} 条`, `Loaded ${loaded.length}`)),
+          button(loadMoreLabel(history.busy), history.loadMore, { disabled: history.busy })) : null),
+      focused ? h(HistoryDivider) : null,
+      focused ? h('div', { className: 'pg-history-panel-wrap' },
+        grouped ? h('section', { className: 'pg-history-panel', ref: panel },
+          button(msg('‹ 返回列表', '‹ Back to list'), goBack, { className: 'pg-button pg-history-back', ref: backButtonRef }),
+          h('div', { className: 'pg-history-panel-head' },
+            h('h2', null, attemptChallengeTitle(focused.attempt)),
+            h('small', null, msg(`${groupRows.length} 次提交 · ${scored.length} 次有效评分`,
+              `${groupRows.length} submissions · ${scored.length} final scores`))),
+          h(ScoreTrail, { trail, sota: topScore, selectedId: focused.attempt.id, onSelect: (attempt) => pick(attempt, true, { openDrawer: true }), partial }),
+          h('div', { className: 'pg-history-attempts-col' },
+            h('div', { className: 'pg-history-actions' },
+              h('h3', null, msg('提交明细', 'Submissions'), ' ', displayed.length),
+              h('small', null, msg('点击行查看详情 · 勾选两条可对比', 'Click a row for details · Check two to compare')),
+              button(onlyScores ? msg('查看全部提交', 'All submissions') : msg('仅看有效评分', 'Scored only'), () => showScores(!onlyScores))),
+            comparison ? h('div', { className: 'pg-history-current' },
+              h('span', null, `#${comparison[1].attempt.id} → #${comparison[0].attempt.id}`),
+              h('strong', null, msg('得分变化', 'Score change'), ' ', scoreChange(compareFinalScores(...comparison.map((row) => row.attempt)))),
+              button(msg('清除对比', 'Clear comparison'), () => setCompare([]))) : null,
+            h('div', { className: 'pg-submit-table-card' }, tableView)))
+          : h('section', { className: 'pg-history-panel pg-history-panel-submission', ref: panel },
+            button(msg('‹ 返回列表', '‹ Back to list'), goBack, { className: 'pg-button pg-history-back', ref: backButtonRef }),
+            h('div', { className: 'pg-history-sub-bar' },
+              h('span', null, partial
+                ? msg(`按提交查看 · 本题已加载 ${groupRows.length} 次提交（${scored.length} 次有效评分）`,
+                  `By submission · ${groupRows.length} loaded submissions for this challenge (${scored.length} scored)`)
+                : msg(`按提交查看 · 本题共 ${groupRows.length} 次提交（${scored.length} 次有效评分）`,
+                  `By submission · ${groupRows.length} submissions for this challenge (${scored.length} scored)`)),
+              button(msg('查看本题评分走势 →', 'View challenge score trail →'), () => {
+                setGrouped(true);
+                setDrawerOpen(false);
+              }, { className: 'pg-button pg-history-sub-trail-link' })),
+            scorecard),
+        grouped && drawerOpen ? h(ScorecardDrawer, {
+          onClose: closeDrawer,
+          blocked: showRowShare,
+          fallback: () => {
+            const back = backButtonRef.current || panel.current?.querySelector?.('.pg-history-back');
+            const visibleBack = back && (typeof back.getClientRects !== 'function' || back.getClientRects().length > 0) ? back : null;
+            return [
+              focusedKey ? rowButtons.current.get(focusedKey) : null,
+              visibleBack,
+              rowButtons.current.values().next().value,
+              focusListTarget(),
+            ];
+          },
+          drawerFocus,
+          headingNode,
+        }, scorecard) : null) : null),
+    showRowShare ? h(ShareCardModal, buildScorecardShareModalProps({
+      attempt: rowShareAttempt,
+      topScore,
+      competitionName: rowShareCompetition,
+      liveMemberships,
+      scoreHistory: rowShareHistory,
+      subtitle: `${attemptChallengeTitle(rowShareAttempt)} · #${rowShareAttempt.id}`,
+      loading: rowShareLoading,
+      renderKey: JSON.stringify([
+        rowKey(rowShareAttempt),
+        rowShareFinalScore,
+        rowShareAttempt.scoringState?.scoreMax,
+        topScore,
+        rowShareCompetition,
+        rowShareHistory,
+        rowShareLoading,
+      ]),
+      onClose: () => setRowShare({}),
+    })) : null);
 }
 
 export function SubmitPage({ active, account, accountName, authStatus, authRevision, platformBase, destination, resolution, destinationError, owners, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
@@ -890,13 +1444,19 @@ export function SubmitPage({ active, account, accountName, authStatus, authRevis
   const scoreAccount = authStatus === 'checking' ? lastScoreAccount.current : verified ? String(account) : undefined;
   React.useLayoutEffect(() => { lastScoreAccount.current = scoreAccount; }, [scoreAccount]);
   const selectionScope = React.useMemo(() => ({ account: scoreAccount, platformBase, query }), [scoreAccount, platformBase, query]);
-  const pickScore = (attempt) => {
+  const pickScore = (attempt, { openDrawer = false, filter } = {}) => {
     if (!attempt) { setPicked(null); return; }
     const { id, challengeId, baseUrl } = attempt;
-    setPicked({ selectionScope, accountScope, target: { id, challengeId, baseUrl }, attempt });
+    setPicked({
+      selectionScope,
+      accountScope,
+      target: { id, challengeId, baseUrl },
+      attempt,
+      openDrawer: Boolean(openDrawer),
+      filter: filter ? { challenge: filter.challenge || '', status: filter.status || '' } : undefined,
+    });
   };
   const currentPick = picked?.selectionScope === selectionScope ? picked : undefined;
-  const pickedAttempt = currentPick?.accountScope === accountScope ? currentPick.attempt : currentPick?.target;
   React.useLayoutEffect(() => {
     const focused = typeof document === 'undefined' ? null : document.activeElement;
     if (destinationFocus.current.destination !== destination) {
@@ -928,7 +1488,10 @@ export function SubmitPage({ active, account, accountName, authStatus, authRevis
     if (!arrived) return;
     setView(view, true);
     setRequestedReview(destination.validationId ? { scope: validationFlow?.scope, id: destination.validationId } : null);
-    pickScore(failed || pending || !verified ? undefined : destination.attempt);
+    pickScore(
+      failed || pending || !verified ? undefined : destination.attempt,
+      { openDrawer: true, filter: { challenge: destination.challengeId || '', status: '' } },
+    );
     setComparison({ scope: accountScope, keys: [] });
     setFilters({ scope: accountScope, challenge: destination.challengeId });
   }, [destination, arrived, failed, pending, active, view]);
@@ -941,7 +1504,10 @@ export function SubmitPage({ active, account, accountName, authStatus, authRevis
   });
   const viewScope = useRequestScope([active, accountScope, view, selected, destination, resolution?.kind]);
   const feedback = taskFeedback?.(viewScope) ?? { announcement, openError, archiveError, archiveBusy: archive?.busy };
-  const history = useHistory(query, scoreActive, { account, authRevision, platformBase }, 15);
+  const history = useHistory(query, scoreActive, { account, authRevision, platformBase }, 100);
+  const pickedAttempt = currentPick?.accountScope === accountScope
+    ? currentPick.attempt
+    : (history.items ? currentPick?.target : undefined);
   const session = byId[selected];
   const reviewRoute = arrived ? { id: destination.validationId, scope: validationFlow?.scope } : requestedReview;
   const sameReviewScope = reviewRoute?.scope === validationFlow?.scope;
@@ -959,8 +1525,11 @@ export function SubmitPage({ active, account, accountName, authStatus, authRevis
       artifact: reviewed.result.artifact, completedAt: reviewed.completedAt } : undefined;
   const archived = archivedTasks.some(({ id }) => id === selected);
   const { challenge: activeChallenge = '', status: activeStatus = '' } = filtersByAccount.scope === accountScope ? filtersByAccount : {};
-  const tasks = [...taskSessions, ...archivedTasks].map((task) => projections?.[task.id]?.state === 'ready'
-    ? { ...task, projectionValues: projections[task.id].values } : task);
+  const tasks = React.useMemo(
+    () => [...taskSessions, ...archivedTasks].map((task) => projections?.[task.id]?.state === 'ready'
+      ? { ...task, projectionValues: projections[task.id].values } : task),
+    [taskSessions, archivedTasks, projections],
+  );
   const workspaceOf = (item, task) => workspaces?.find((workspace) => (item.workspaceId && workspace.workspaceId === item.workspaceId)
     || workspace.sessionIds?.includes(item.id) || ((item.cwd || task?.cwd) && workspace.path === (item.cwd || task?.cwd)));
   const workspaceId = session?.workspaceId ?? (session && workspaceOf(session, state.task)?.workspaceId);
@@ -973,7 +1542,10 @@ export function SubmitPage({ active, account, accountName, authStatus, authRevis
   const openScore = (attempt) => {
     if (!taskActive || !verified || !viewScope.isCurrent()) return;
     onSelectSubmission?.();
-    pickScore(attempt); setComparison({ scope: accountScope, keys: [] }); setFilters({}); setView('scores');
+    pickScore(attempt, { openDrawer: true, filter: { challenge: '', status: '' } });
+    setComparison({ scope: accountScope, keys: [] });
+    setFilters({});
+    setView('scores', true);
   };
   const openTask = (id, validationId) => {
     if (scoreActive && viewScope.isCurrent()) {
@@ -1084,10 +1656,13 @@ export function SubmitPage({ active, account, accountName, authStatus, authRevis
   const openStarfieldSubmissions = (challengeId, attempt) => {
     if (!active || !viewScope.isCurrent()) return;
     onSelectSubmission?.();
-    if (attempt) pickScore(attempt);
+    if (attempt) pickScore(attempt, { openDrawer: true, filter: { challenge: challengeId || '', status: '' } });
+    else pickScore(null);
     setFilters({ scope: accountScope, challenge: challengeId || '', status: '' });
     setView('scores', true);
   };
+  const arrivingAttempt = arrived && !failed && !pending ? destination.attempt : undefined;
+  const arrivingFilter = arrivingAttempt ? { challenge: destination.challengeId || '', status: '' } : undefined;
   return h('main', { className: 'pg-workbench pg-submit-page', 'data-view': view, 'aria-label': msg('Playground 提交', 'Playground submissions') },
     h('style', null, css + submitCss + validationStyles),
     h('p', { className: 'pg-sr-only', role: 'status', 'aria-live': 'polite' }, feedback.announcement),
@@ -1122,8 +1697,11 @@ export function SubmitPage({ active, account, accountName, authStatus, authRevis
       authStatus === 'checking' ? msg('正在核对当前账号…', 'Checking the current account…')
         : authStatus === 'unauthenticated' ? msg('登录后可查看提交历史。', 'Sign in to view submissions.')
           : msg('暂时无法确认账号，请在连接设置中重新检测。', 'Could not verify the account. Check sign-in again in Connection settings.'))
-      : h(ScoringPane, { key: JSON.stringify([account, authRevision]), account, history, challenge: activeChallenge, status: activeStatus, query, attempts: store.attempts, tasks, owners, active: scoreActive,
-      openTask, validationFlow, openValidationController, onAnalyzeScore, handoff, onSelectSubmission, renderFactorySlot, liveMemberships: controllerSelection?.starfieldSchedules?.memberships, headingRef: scoreHeading, picked: arrived && !failed && !pending ? destination.attempt : pickedAttempt,
+      : h(ScoringPane, { direct: Boolean(arrived && destination?.attempt && !pending && !failed), key: JSON.stringify([account, authRevision, platformBase]), account, history, challenge: activeChallenge, status: activeStatus, query, attempts: store.attempts, tasks, owners, active: scoreActive,
+      openTask, validationFlow, openValidationController, onAnalyzeScore, handoff, onSelectSubmission, renderFactorySlot, liveMemberships: controllerSelection?.starfieldSchedules?.memberships, headingRef: scoreHeading,
+      picked: arrivingAttempt ?? pickedAttempt,
+      pickedOpenDrawer: arrivingAttempt ? true : Boolean(pickedAttempt && currentPick?.openDrawer),
+      pickedFilter: arrivingAttempt ? arrivingFilter : (pickedAttempt ? currentPick?.filter : undefined),
       setPicked: pickScore,
       compare: !arrived && comparison.scope === accountScope ? comparison.keys : [], setCompare: (change) =>
         setComparison((previous) => ({ scope: accountScope, keys: typeof change === 'function' ? change(previous.scope === accountScope ? previous.keys : []) : change })) }));

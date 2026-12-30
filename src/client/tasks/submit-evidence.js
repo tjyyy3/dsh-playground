@@ -76,7 +76,7 @@ export function lifecycle(session, state, request, receipt) {
 export function compareFinalScores(first, second) {
   const a = attemptScore(first);
   const b = attemptScore(second);
-  if (first?.challengeId !== second?.challengeId || !Number.isFinite(a.finalScore) || !Number.isFinite(b.finalScore)) return undefined;
+  if (a.scoring.scoreMax !== b.scoring.scoreMax || first?.challengeId !== second?.challengeId || !Number.isFinite(a.finalScore) || !Number.isFinite(b.finalScore)) return undefined;
   return a.finalScore - b.finalScore;
 }
 

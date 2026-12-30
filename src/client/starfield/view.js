@@ -6,7 +6,7 @@ import { useBookmarks } from '../shared/bookmarks.js';
 import { ShareCardModal } from '../shared/share-modal.js';
 import { webRootOf } from '../shared/web-address.js';
 import { ChallengeDetailDrawer } from '../catalog/detail.js';
-import { buildResultSummaryText, renderScorecardShareCanvas, scorecardShareFilename } from '../tasks/scorecard-share.js';
+import { buildScorecardShareModalProps } from '../tasks/scorecard-share.js';
 import {
   HIGH_DENSITY_THRESHOLD,
   WORLD_H,
@@ -1920,21 +1920,17 @@ export function StarfieldView({
       const shareTopScore = Number.isFinite(liveSota) ? liveSota : shareTarget.topScore;
       const loadingDetail = Boolean(shareDetail.key === targetKey && shareDetail.busy && !enriched);
       const shareKey = JSON.stringify([targetKey, shareTopScore, shareDims, shareTarget.competitionName, loadingDetail]);
-      return h(ShareCardModal, {
-        onClose: () => { setShareTarget(null); setShareDetail({}); },
+      return h(ShareCardModal, buildScorecardShareModalProps({
+        attempt: mergedAttempt,
+        topScore: shareTopScore,
+        dimensions: shareDims,
+        competitionName: shareTarget.competitionName,
+        liveMemberships,
+        scoreHistory: shareTarget.scoreHistory,
+        subtitle: `${challengeDisplayTitle(shareTarget.challenge)} · #${mergedAttempt.id}`,
         loading: loadingDetail,
         renderKey: shareKey,
-        subtitle: `${challengeDisplayTitle(shareTarget.challenge)} · #${mergedAttempt.id}`,
-        filename: scorecardShareFilename(mergedAttempt),
-        summaryText: buildResultSummaryText(mergedAttempt, shareTopScore),
-        renderCanvas: ({ theme }) => renderScorecardShareCanvas({
-          attempt: mergedAttempt,
-          topScore: shareTopScore,
-          dimensions: shareDims,
-          competitionName: shareTarget.competitionName,
-          liveMemberships,
-          scoreHistory: shareTarget.scoreHistory,
-        }, { theme }),
-      });
+        onClose: () => { setShareTarget(null); setShareDetail({}); },
+      }));
     })() : null);
 }
