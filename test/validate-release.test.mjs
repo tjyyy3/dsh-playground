@@ -149,8 +149,13 @@ test('manifest version is releasable and ships compatibility metadata with the h
   assert.doesNotThrow(() => checkReleaseTag(manifest.version, `v${manifest.version}`));
   const minimum = compatibility.supportedHosts.find((host) => host.track === 'minimum');
   assert.equal(manifest.engines.dsh, `>=${minimum.version}`);
+  assert.equal(compatibility.recommendedHost, '0.3.0-rc.2');
   assert.ok(compatibility.supportedHosts.some((host) => host.version === compatibility.recommendedHost && host.track === 'recommended'));
+  assert.ok(compatibility.supportedHosts.some((host) => host.version === '0.2.2-rc.5'));
   assert.equal(compatibility.schemaVersion, 1);
+  assert.ok(Array.isArray(manifest.dsh?.client?.external));
+  assert.ok(manifest.dsh.client.external.includes('@deepseek-ai/dsh-client-ui-primitives'));
+  assert.equal(manifest.dsh.client.external.includes(manifest.name), false);
   assert.ok(manifest.files.includes('icon.svg'));
   assert.ok(manifest.files.includes('compatibility.json'));
   assert.ok(manifest.files.includes('release-notes/*.md'));

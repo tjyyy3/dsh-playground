@@ -587,3 +587,41 @@ test('[M2 Plan C] read-only preview returns live quota without mutating state, a
   assert.equal(deniedPreview.ok, false);
   assert.equal(deniedPreview.error.code, 'permission_denied');
 });
+
+test('[dsh-0.3.0] solution picker accepts per-login owner Peer from connection.createPeer and rejects non-owners, headless peers, and forged objects', async (t) => {
+  class DshPeer {
+    constructor({ principal, interactions = 'answer' }) {
+      this.principal = principal;
+      this.interactions = interactions;
+      this._abort = new AbortController();
+      this.signal = this._abort.signal;
+    }
+    dispose() { this._abort.abort(); }
+  }
+  const f = await fixture(t);
+  const browserPeer = new DshPeer({ principal: { kind: 'owner' } });
+  f.services.connection = {
+    browserPeer,
+    createPeer: (options) => new DshPeer(options),
+  };
+  const desktopPeer = f.services.connection.createPeer({ principal: { kind: 'owner' } });
+  f.ctx.invocation = { peer: desktopPeer };
+  const listed = await f.query({ action: 'list' });
+  assert.equal(listed.ok, true);
+  assert.ok(listed.tasks.length > 0);
+
+  for (const badPeer of [
+    f.services.connection.createPeer({ principal: { kind: 'share-viewer', shareId: 's1' } }),
+    f.services.connection.createPeer({ principal: { kind: 'owner' }, interactions: 'none' }),
+    { principal: { kind: 'owner' }, interactions: 'answer', signal: new AbortController().signal },
+  ]) {
+    f.ctx.invocation = { peer: badPeer };
+    const rejected = await f.query({ action: 'list' });
+    assert.equal(rejected.ok, false);
+    assert.equal(rejected.error.code, 'user_action_required');
+  }
+
+  desktopPeer.dispose();
+  f.ctx.invocation = { peer: desktopPeer };
+  assert.equal((await f.query({ action: 'list' })).error.code, 'user_action_required');
+});
