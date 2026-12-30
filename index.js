@@ -13,6 +13,7 @@ import { createPlaygroundClient } from './lib/api.js';
 import { createReadCache, defaultReadCacheDir } from './lib/read-cache.js';
 import { normalizeSettings, createTokenResolver, pluginConfigTarget } from './lib/host/settings.js';
 import { inspectHostEnvironment } from './lib/host/diagnostics.js';
+import { resolveAppendPluginRecord } from './lib/host/session.js';
 import { presentationMeta, promptFailure } from './lib/host/views.js';
 import { registerReadOnlyTools, registerTaskTools } from './lib/host/tools.js';
 import { createValidation } from './lib/validation.js';
@@ -91,7 +92,7 @@ export function apply(ctx, config) {
       workspaceRegistry: scope.workspaceRegistry,
       sessionController: scope.sessionController,
       async sessionApi() {
-        const { appendPluginRecord } = await hostModule('@deepseek-ai/dsh-session');
+        const appendPluginRecord = await resolveAppendPluginRecord(hostModule);
         return { appendPluginRecord, sessions: scope.get('sessions'), sessionProjections: scope.sessionProjections };
       },
       cli,
