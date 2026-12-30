@@ -29,6 +29,8 @@ function preferenceIcon(kind) {
 }
 
 const openMenus = new Set();
+const isPointerClick = (event) => typeof event?.detail === 'number' && event.detail > 0;
+const isKeyboardClick = (event) => event?.detail === 0;
 
 export function PreferenceMenu({ kind, onHelp, onSettings }) {
   const combined = kind === 'appearance';
@@ -39,6 +41,7 @@ export function PreferenceMenu({ kind, onHelp, onSettings }) {
   const leaveTimer = useRef(null);
   const focusOnOpen = useRef(true);
   const [open, setOpen] = useState(false);
+  const [tipSuppressed, setTipSuppressed] = useState(false);
   const selectedLabel = combined ? '' : menus[0].options.find(([value]) => value === menus[0].preference)[1];
 
   function cancelLeave() {
@@ -47,7 +50,10 @@ export function PreferenceMenu({ kind, onHelp, onSettings }) {
   }
 
   const entry = useRef({ dismiss: null });
-  entry.current.dismiss = () => close(root.current?.contains(root.current.ownerDocument.activeElement) ?? false);
+  entry.current.dismiss = () => {
+    const restoreFocus = root.current?.contains(root.current.ownerDocument?.activeElement) ?? false;
+    close(restoreFocus, { suppressTip: true });
+  };
 
   function openMenu(focus = false) {
     cancelLeave();
@@ -55,6 +61,7 @@ export function PreferenceMenu({ kind, onHelp, onSettings }) {
       if (peer !== entry.current) peer.dismiss?.();
     }
     focusOnOpen.current = focus;
+    setTipSuppressed(false);
     setOpen(true);
   }
 
@@ -81,41 +88,62 @@ export function PreferenceMenu({ kind, onHelp, onSettings }) {
     };
   }, [open]);
 
-  function close(restoreFocus = true) {
+  function close(restoreFocus = false, { suppressTip = !restoreFocus } = {}) {
     cancelLeave();
-    if (restoreFocus) root.current?.querySelector('[aria-haspopup=menu]')?.focus();
+    if (restoreFocus) {
+      setTipSuppressed(suppressTip);
+      root.current?.querySelector('[aria-haspopup=menu]')?.focus();
+    } else {
+      if (suppressTip) setTipSuppressed(true);
+      const active = root.current?.ownerDocument?.activeElement;
+      if (active && root.current?.contains(active)) active.blur?.();
+    }
     setOpen(false);
   }
 
   function optionRows({ kind, options, preference }) {
     return options.map(([value, text, lang]) => h('button', { key: value ?? 'follow', type: 'button', role: 'menuitemradio',
-      'aria-checked': preference === value, tabIndex: -1, onClick: () => { setPreference(kind, value); close(); },
+      'aria-checked': preference === value, tabIndex: -1, onClick: (event) => { setPreference(kind, value); close(isKeyboardClick(event)); },
     }, h('span', { lang }, text), h('span', { 'aria-hidden': true }, preference === value ? '✓' : '')));
   }
 
-  return h('div', { className: 'pg-preference', 'data-overflow-control': kind, ref: root,
-    onPointerEnter: cancelLeave,
+  return h('div', { className: 'pg-preference', 'data-overflow-control': kind, 'data-tip-suppressed': tipSuppressed ? 'true' : undefined, ref: root,
+    onPointerEnter: () => {
+      cancelLeave();
+      if (tipSuppressed) setTipSuppressed(false);
+    },
     onPointerLeave: (event) => {
-      if (combined || event.pointerType === 'touch') return;
+      if (tipSuppressed) setTipSuppressed(false);
+      if (!open || combined || event.pointerType === 'touch') return;
       cancelLeave();
       leaveTimer.current = setTimeout(() => {
         leaveTimer.current = null;
-        entry.current.dismiss();
+        close(false);
       }, 150);
     },
     onBlur: (event) => { if (!event.currentTarget.contains(event.relatedTarget)) { cancelLeave(); setOpen(false); } },
     onKeyDown: (event) => {
-      if (open && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
+      if (event.key !== 'Escape') return;
+      if (open) { event.preventDefault(); event.stopPropagation(); close(true); }
+      else setTipSuppressed(true);
     },
   },
   h('button', { type: 'button', className: 'pg-controller-icon',
     'aria-label': label, 'aria-describedby': open ? undefined : id + '-tip', 'aria-haspopup': 'menu',
     'aria-expanded': open, 'aria-controls': open ? id : undefined,
+    onFocus: () => { if (tipSuppressed) setTipSuppressed(false); },
     onPointerEnter: (event) => {
+      if (tipSuppressed) setTipSuppressed(false);
       if (combined || event.pointerType === 'touch') return;
       openMenu(false);
     },
-    onClick: () => { if (open) { cancelLeave(); setOpen(false); } else openMenu(true); }, onKeyDown: (event) => {
+    onPointerLeave: () => {
+      if (tipSuppressed) setTipSuppressed(false);
+    },
+    onClick: (event) => {
+      if (open) close(isKeyboardClick(event));
+      else openMenu(!isPointerClick(event));
+    }, onKeyDown: (event) => {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault(); openMenu(true);
         if (open) root.current?.querySelector('[aria-checked=true]')?.focus();
@@ -135,7 +163,7 @@ export function PreferenceMenu({ kind, onHelp, onSettings }) {
     onSettings || onHelp ? h('div', { key: 'actions', role: 'group', 'aria-label': msg('更多', 'More') },
       onSettings ? h('button', { type: 'button', role: 'menuitem', 'data-overflow-control': 'settings', tabIndex: -1, onClick: () => { close(false); onSettings(); } },
         h('span', null, msg('设置', 'Settings'))) : null,
-      onHelp ? h('button', { type: 'button', role: 'menuitem', 'aria-haspopup': 'dialog', 'data-overflow-control': 'help', tabIndex: -1, onClick: () => { close(); onHelp(); } },
+      onHelp ? h('button', { type: 'button', role: 'menuitem', 'aria-haspopup': 'dialog', 'data-overflow-control': 'help', tabIndex: -1, onClick: (event) => { close(isKeyboardClick(event)); onHelp(); } },
         h('span', null, msg('帮助', 'Help'))) : null) : null,
   ] : optionRows(menus[0]))
     : h('span', { className: 'pg-preference-tip', role: 'tooltip', id: id + '-tip' }, label + (selectedLabel ? ' · ' + selectedLabel : '')));
