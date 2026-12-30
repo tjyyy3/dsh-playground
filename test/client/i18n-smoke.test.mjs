@@ -369,6 +369,32 @@ test('HomePanel renders cleanly in English with zero unintended CJK leaks', asyn
     assert.ok(readinessCopy.includes(phrase), `missing HomePanel phrase: ${phrase}`);
   }
 
+  // Compact passing readiness rows render cleanly in English with zero unintended CJK leaks.
+  const compactReadinessTree = expandComponents(f, f.render(homeEl.type, {
+    ...homeEl.props,
+    sections,
+    workspace: { workspaceId: 'ws', title: 'Lab Workspace' },
+    inspection: { kind: 'absent', codex: 'registered', delegation: 'available' },
+    cliResult: { status: 'runnable', version: '0.1.48' },
+    credentialDrift: { status: 'aligned' },
+    diagnosticsResult: {
+      hostVersion: '0.2.1-rc.5',
+      hostCompatible: true,
+      hostMinimum: '>=0.2.1-rc.5',
+      cliVersion: '0.1.48',
+      cliStatus: 'runnable',
+      hasDrift: true,
+      credentialDrift: { status: 'aligned' },
+      auth: { authenticated: true },
+    },
+    authStatus: 'authenticated',
+    account: 'acct-1',
+  }, 'home-readiness-compact'));
+  const compactReadinessCopy = assertNoUnintendedCjk(compactReadinessTree, { label: 'HomePanel (compact readiness)' });
+  for (const phrase of ['0.2.1-rc.5', 'Lab Workspace', '0.1.48', 'Signed in', 'Codex detected']) {
+    assert.ok(compactReadinessCopy.includes(phrase), `missing compact readiness phrase: ${phrase}`);
+  }
+
   // My work view (initialized controller + running task + all 4 health checks passing)
   const myWorkTree = expandComponents(f, f.render(homeEl.type, {
     ...homeEl.props,
@@ -386,6 +412,89 @@ test('HomePanel renders cleanly in English with zero unintended CJK leaks', asyn
   const myWorkCopy = assertNoUnintendedCjk(myWorkTree, { label: 'HomePanel (my work)' });
   for (const phrase of ['Environment ready · 4/4', 'My work', 'Initialized', 'Dispatched tasks', 'Open controller', 'View submissions']) {
     assert.ok(myWorkCopy.includes(phrase), `missing HomePanel my-work phrase: ${phrase}`);
+  }
+
+  // My work with cli_check_unavailable and transport failure renders cleanly in English with zero CJK leaks.
+  const driftUnverifiedTree = expandComponents(f, f.render(homeEl.type, {
+    ...homeEl.props,
+    sections,
+    workspace: { workspaceId: 'ws', title: 'Lab Workspace' },
+    inspection: { kind: 'existing', codex: 'registered' },
+    cliResult: { status: 'runnable', version: '0.1.48' },
+    credentialDrift: { status: 'cli_check_unavailable' },
+    diagnosticsResult: {
+      hostVersion: '0.2.1-rc.5',
+      hostCompatible: true,
+      hostMinimum: '>=0.2.1-rc.5',
+      cliVersion: '0.1.48',
+      cliStatus: 'runnable',
+      hasDrift: true,
+      credentialDrift: { status: 'cli_check_unavailable' },
+      auth: { authenticated: true },
+    },
+    controllerId: 'ctrl-1',
+    taskRows: [{ childId: 'child-1', state: 'running' }],
+    authStatus: 'authenticated',
+    account: 'acct-1',
+  }, 'home-my-work-unverified-drift'));
+  const driftUnverifiedCopy = assertNoUnintendedCjk(driftUnverifiedTree, { label: 'HomePanel (cli_check_unavailable)' });
+  assert.ok(driftUnverifiedCopy.includes('Environment check · 3/4 (advisory)'));
+  assert.equal(driftUnverifiedCopy.includes('Environment ready · 4/4'), false);
+
+  const transportFailedTree = expandComponents(f, f.render(homeEl.type, {
+    ...homeEl.props,
+    sections,
+    workspace: { workspaceId: 'ws', title: 'Lab Workspace' },
+    inspection: { kind: 'absent', codex: 'registered' },
+    cliResult: { status: 'runnable', version: '0.1.48' },
+    credentialDrift: { status: 'aligned' },
+    diagnosticsResult: {
+      hostVersion: '0.2.1-rc.5',
+      hostCompatible: true,
+      hostMinimum: '>=0.2.1-rc.5',
+      cliVersion: '0.1.48',
+      cliStatus: 'runnable',
+      hasDrift: true,
+      credentialDrift: { status: 'aligned' },
+      auth: { authenticated: true },
+      checkFailed: true,
+      checkError: 'transport_failed',
+    },
+    authStatus: 'authenticated',
+    account: 'acct-1',
+  }, 'home-readiness-transport-failed'));
+  const transportFailedCopy = assertNoUnintendedCjk(transportFailedTree, { label: 'HomePanel (transport failure)' });
+  assert.ok(transportFailedCopy.includes('Diagnostics request failed to reach the DSH host.'));
+  assert.ok(transportFailedCopy.includes('Environment check · 4/4 (check failed)'));
+
+  // Unknown/error auth and absent drift with runnable CLI render cleanly in English with zero CJK leaks.
+  for (const [label, extraProps, expectedPhrase] of [
+    ['HomePanel (unknown auth)', { authStatus: 'unknown' }, 'Playground sign-in status is unverified.'],
+    ['HomePanel (error auth)', { authStatus: 'error' }, 'Check failed'],
+    ['HomePanel (absent drift with runnable CLI)', {
+      authStatus: 'authenticated',
+      cliResult: { status: 'runnable', version: '0.1.48' },
+      diagnosticsResult: {
+        hostVersion: '0.2.1-rc.5',
+        hostCompatible: true,
+        hostMinimum: '>=0.2.1-rc.5',
+        cliVersion: '0.1.48',
+        cliStatus: 'runnable',
+        hasDrift: true,
+        credentialDrift: null,
+        auth: { authenticated: true },
+      },
+    }, 'local CLI credential alignment has not been verified'],
+  ]) {
+    const tree = expandComponents(f, f.render(homeEl.type, {
+      ...homeEl.props,
+      sections,
+      workspace: { workspaceId: 'ws', title: 'Lab Workspace' },
+      inspection: { kind: 'absent', codex: 'registered' },
+      ...extraProps,
+    }, label));
+    const copy = assertNoUnintendedCjk(tree, { label });
+    assert.ok(copy.includes(expectedPhrase), `missing phrase "${expectedPhrase}" in ${label}`);
   }
 });
 
@@ -574,10 +683,12 @@ test('SettingsPage renders cleanly in English with only intentional language-pic
     'Settings', 'Back to workbench', 'Account and token', 'Environment health & diagnostics',
     'Playground CLI', 'API address', 'Appearance and alerts', 'Interface language',
     'Interface theme', 'Version and updates', 'DSH host compatibility',
-    'Codex / Subagents', 'Account & credential alignment', 'Copy diagnostics',
+    'Codex / Subagents (optional)', 'Account & credential alignment', 'Copy diagnostics',
   ]) {
     assert.ok(settingsCopy.includes(phrase), `missing SettingsPage phrase: ${phrase}`);
   }
+  const healthOrder = findAll(settingsTree, (node) => node.props?.className === 'pg-health-item').map((node) => node.props['data-check']);
+  assert.deepEqual(healthOrder, ['host', 'cli', 'account', 'subagent']);
 });
 
 test('Authoring shared StarterDock and StarterPreview have English labels, editable prompts and feedback without CJK leaks', async (t) => {
@@ -1167,5 +1278,99 @@ test('Starfield ShareCardModal renders cleanly in English with zero CJK leaks', 
   const copy = assertNoUnintendedCjk(modalTree, { label: 'ShareCardModal' });
   for (const phrase of ['Share result', 'Light', 'Dark', 'Copy image', 'Download PNG', 'Copy text summary', 'Redacted automatically']) {
     assert.ok(copy.includes(phrase), `missing ShareCardModal English phrase: ${phrase}`);
+  }
+});
+
+test('[S1] ScoringPane active attention, superseded badges, tooltip, and By-Submission view render cleanly in English with zero CJK leaks', async (t) => {
+  const f = await clientFixture(t, {}, englishBrowser('en'));
+  const lib = f.registrations.get('playground.library');
+  const baseUrl = 'https://play.bohrium.com';
+  const items = [
+    {
+      id: 404,
+      challengeId: 'ch-active',
+      challengeTitle: 'Active Optics',
+      challengeTitleZh: '活跃光学',
+      baseUrl,
+      createdAt: '2026-12-20T04:00:00Z',
+      status: 'draft',
+      submissionState: 'created',
+    },
+    {
+      id: 403,
+      challengeId: 'ch-active',
+      challengeTitle: 'Active Optics',
+      challengeTitleZh: '活跃光学',
+      baseUrl,
+      createdAt: '2026-12-20T03:00:00Z',
+      status: 'failed',
+      bundleNotReceived: true,
+    },
+    {
+      id: 402,
+      challengeId: 'ch-superseded',
+      challengeTitle: 'Resolved Spectra',
+      challengeTitleZh: '已解决光谱',
+      baseUrl,
+      createdAt: '2026-12-20T02:00:00Z',
+      status: 'final',
+      scoringState: { state: 'final', scoreIsFinal: true, displayScore: 88, scoreMax: 100 },
+    },
+    {
+      id: 401,
+      challengeId: 'ch-superseded',
+      challengeTitle: 'Resolved Spectra',
+      challengeTitleZh: '已解决光谱',
+      baseUrl,
+      createdAt: '2026-12-20T01:00:00Z',
+      status: 'failed',
+      bundleNotReceived: true,
+    },
+  ];
+  const page = f.find(f.render(lib.Component, {
+    ...lib.definition.inject(),
+    section: 'submissions',
+    active: true,
+    account: 'acct-1',
+    authStatus: 'authenticated',
+    platformBase: baseUrl,
+    useSessions: (select) => select({ ids: [], byId: {}, projectionsBySession: {} }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [], archivedSessionIds: [] }),
+    useSessionAccess: () => true,
+    refreshProjections: async () => {},
+  }), (node) => node.type?.name === 'SubmitPage');
+  const scoresEl = f.find(f.render(page.type, page.props), (node) => node.type?.name === 'ScoringPane');
+
+  // By-Challenge view focusing ch-superseded so #401 superseded row and ch-active 2 need attention badge both render.
+  const byChallenge = f.render(scoresEl.type, { ...scoresEl.props, picked: items[2], history: { items } });
+  const challengeCopy = assertNoUnintendedCjk(expandComponents(f, byChallenge), { label: 'ScoringPane S1 By-Challenge (en)' });
+  for (const phrase of ['Needs attention', '2 need attention', 'Superseded', 'Bundle missing. Submit again.']) {
+    assert.ok(challengeCopy.includes(phrase), `missing S1 By-Challenge English phrase: ${phrase}`);
+  }
+  const totals = f.find(byChallenge, (n) => n.props?.className === 'pg-submit-totals');
+  const hint = findAll(totals, (n) => n.props?.['data-hint']).at(-1)?.props['data-hint'] || '';
+  assert.match(hint, /Counts active anomalous submissions/);
+  assert.doesNotMatch(hint, /even after a later submission scores/);
+
+  // Switch to By-Submission view and verify #401 superseded badge + note in English with zero CJK leaks.
+  buttonLabeled(f, byChallenge, 'By submission').props.onClick();
+  const bySubmission = f.render(scoresEl.type, { ...scoresEl.props, picked: items[3], history: { items } });
+  const subCopy = assertNoUnintendedCjk(expandComponents(f, bySubmission), { label: 'ScoringPane S1 By-Submission (en)' });
+  for (const phrase of ['Superseded', 'Bundle missing. Submit again.', 'Created. Upload unconfirmed.']) {
+    assert.ok(subCopy.includes(phrase), `missing S1 By-Submission English phrase: ${phrase}`);
+  }
+
+  // Filtered empty states in English (both generic status filter and zero-attention status filter) have zero CJK leaks.
+  const emptyFiltered = f.render(scoresEl.type, { ...scoresEl.props, status: 'evaluating', history: { items } });
+  const filteredEmptyCopy = assertNoUnintendedCjk(expandComponents(f, emptyFiltered), { label: 'ScoringPane filtered empty state (en)' });
+  for (const phrase of ['No matching submissions', 'Reset filters']) {
+    assert.ok(filteredEmptyCopy.includes(phrase), `missing filtered empty English phrase: ${phrase}`);
+  }
+
+  const resolvedOnly = [items[2], items[3]];
+  const emptyAttention = f.render(scoresEl.type, { ...scoresEl.props, status: 'attention', history: { items: resolvedOnly } });
+  const attentionEmptyCopy = assertNoUnintendedCjk(expandComponents(f, emptyAttention), { label: 'ScoringPane attention empty state (en)' });
+  for (const phrase of ['No submissions need attention', 'Reset filters']) {
+    assert.ok(attentionEmptyCopy.includes(phrase), `missing attention empty English phrase: ${phrase}`);
   }
 });

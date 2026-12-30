@@ -10,6 +10,17 @@ import { createPlaygroundClient } from '../lib/api.js';
 import { createPlaygroundCli } from '../lib/cli.js';
 import { createSubmissionHandoff } from '../lib/submission/handoff.js';
 import { registerWorkbenchQueries } from '../lib/queries.js';
+import {
+  classifySubmissionAttention,
+  compareAttemptChronology,
+  countActiveAttentionSubmissions,
+  countUnsupersededAttentionRefs,
+  LATE_SCORED_GRACE_MS,
+  nextLateZeroGraceExpiry,
+  submissionAttentionState,
+  submissionSupersedesAttention,
+  summarizeSubmissionAttention,
+} from '../lib/task/evidence.js';
 
 async function fixture(t, { content = 'Submit using the official API.', counts = [], author = 5 } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'playground-handoff-')));
@@ -1506,4 +1517,154 @@ test('[B2] late dispatch acknowledgement never regresses an uploaded receipt in 
   });
   assert.equal(cancellable.submission.status, 'not_created');
   assert.equal(cancellable.submission.recovery.attemptId, 456);
+});
+
+test('[S1] active vs superseded attention criteria follow 1A + 2A across scored, evaluating, failed, post-valid, tie/undated, and cross-scope cases', () => {
+  const baseA = 'https://play.a.test/api';
+  const baseB = 'https://play.b.test/api';
+  const mk = (id, overrides = {}) => ({
+    id,
+    challengeId: 'ch-1',
+    baseUrl: baseA,
+    createdAt: `2026-12-20T0${id}:00:00Z`,
+    ...overrides,
+  });
+  const missing = (id, overrides = {}) => mk(id, { status: 'failed', bundleNotReceived: true, ...overrides });
+  const created = (id, overrides = {}) => mk(id, { status: 'draft', submissionState: 'created', ...overrides });
+  const scored = (id, overrides = {}) => mk(id, { status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 72 }, ...overrides });
+  const evaluating = (id, overrides = {}) => mk(id, { status: 'evaluating', scoringState: { state: 'evaluating', scoreIsFinal: false }, ...overrides });
+  const receivedQueued = (id, overrides = {}) => mk(id, {
+    status: 'submitted',
+    scoringState: { state: 'queued', scoreIsFinal: false },
+    scoringQueue: { stage: 'queued', workerReceivedAt: `2026-12-20T0${id}:05:00Z` },
+    ...overrides,
+  });
+  const queued = (id, overrides = {}) => mk(id, { status: 'submitted', scoringState: { state: 'queued', scoreIsFinal: false }, ...overrides });
+  const failed = (id, overrides = {}) => mk(id, { status: 'failed', scoringState: { state: 'failed', scoreIsFinal: false }, ...overrides });
+  const evalFailedWithWorker = (id, overrides = {}) => mk(id, {
+    status: 'evaluation_failed',
+    execStatus: 'evaluation_failed',
+    scoringState: { state: 'evaluation_failed', scoreIsFinal: false },
+    scoringQueue: { workerReceivedAt: `2026-12-20T0${id}:05:00Z` },
+    ...overrides,
+  });
+
+  // 1. #1 missing -> #2 scored: superseded (attention = 0)
+  assert.deepEqual(classifySubmissionAttention([scored(2), missing(1)]), ['none', 'superseded']);
+  assert.equal(countActiveAttentionSubmissions([scored(2), missing(1)]), 0);
+
+  // 2. #1 missing -> #2 evaluating (platformReceivedBundle, !failed): superseded (attention = 0)
+  assert.deepEqual(classifySubmissionAttention([evaluating(2), missing(1)]), ['none', 'superseded']);
+  assert.deepEqual(classifySubmissionAttention([receivedQueued(2), missing(1)]), ['none', 'superseded']);
+  assert.equal(countActiveAttentionSubmissions([evaluating(2), missing(1)]), 0);
+
+  // 3. #1 missing -> #2 failed (or evaluation_failed even with workerReceivedAt, or plain queued): NOT superseded (attention = 1)
+  assert.equal(submissionSupersedesAttention(failed(2)), false);
+  assert.equal(submissionSupersedesAttention(evalFailedWithWorker(2)), false);
+  assert.equal(submissionSupersedesAttention(queued(2)), false);
+  assert.deepEqual(classifySubmissionAttention([failed(2), missing(1)]), ['none', 'active']);
+  assert.deepEqual(classifySubmissionAttention([evalFailedWithWorker(2), missing(1)]), ['none', 'active']);
+  assert.deepEqual(classifySubmissionAttention([queued(2), missing(1)]), ['none', 'active']);
+  assert.equal(countActiveAttentionSubmissions([failed(2), missing(1)]), 1);
+
+  // 4. #2 scored -> #3 missing -> #4 created: #3 and #4 remain active (attention = 2)
+  assert.deepEqual(
+    classifySubmissionAttention([created(4), missing(3), scored(2)]),
+    ['active', 'active', 'none'],
+  );
+  assert.equal(countActiveAttentionSubmissions([created(4), missing(3), scored(2)]), 2);
+
+  // 5. Cross-challenge and cross-baseUrl isolation
+  assert.deepEqual(
+    classifySubmissionAttention([scored(2, { challengeId: 'ch-2' }), missing(1, { challengeId: 'ch-1' })]),
+    ['none', 'active'],
+  );
+  assert.deepEqual(
+    classifySubmissionAttention([scored(2, { baseUrl: baseB }), missing(1, { baseUrl: baseA })]),
+    ['none', 'active'],
+  );
+
+  // 6. Timestamp ties and missing timestamps fall back to numeric attempt ID
+  const sameTime = '2026-12-20T12:00:00Z';
+  assert.equal(compareAttemptChronology(missing(1, { createdAt: sameTime }), scored(2, { createdAt: sameTime })), 1);
+  assert.equal(compareAttemptChronology(missing(2, { createdAt: sameTime }), scored(1, { createdAt: sameTime })), -1);
+  assert.deepEqual(
+    classifySubmissionAttention([scored(2, { createdAt: sameTime }), missing(1, { createdAt: sameTime })]),
+    ['none', 'superseded'],
+  );
+  assert.deepEqual(
+    classifySubmissionAttention([scored(1, { createdAt: sameTime }), missing(2, { createdAt: sameTime })]),
+    ['none', 'active'],
+  );
+  assert.deepEqual(
+    classifySubmissionAttention([scored(2, { createdAt: undefined }), missing(1, { createdAt: undefined })]),
+    ['none', 'superseded'],
+  );
+  // Dated older #1 must NOT supersede undated newer #2
+  assert.deepEqual(
+    classifySubmissionAttention([missing(2, { createdAt: undefined }), scored(1)]),
+    ['active', 'none'],
+  );
+  // Undated older #1 IS superseded by dated newer #2
+  assert.deepEqual(
+    classifySubmissionAttention([scored(2), missing(1, { createdAt: undefined })]),
+    ['none', 'superseded'],
+  );
+
+  // 7. Row objects with local bundleMissing flag and single-item submissionAttentionState helper
+  const localRows = [
+    { attempt: scored(2), bundleMissing: true },
+    { attempt: queued(1), bundleMissing: true },
+  ];
+  assert.deepEqual(classifySubmissionAttention(localRows), ['none', 'superseded']);
+  assert.equal(submissionAttentionState(queued(1), [scored(2)], { bundleMissing: true }), 'superseded');
+  assert.equal(submissionAttentionState(queued(3), [scored(2)], { bundleMissing: true }), 'active');
+
+  // 8. Compact attention summary, externalSuperseding, unloaded ref reconciliation, and late-zero grace expiry
+  const t0 = Date.parse('2026-12-20T10:05:00Z');
+  const transientLateZero = mk(5, {
+    challengeId: 'ch-3',
+    createdAt: '2026-12-20T10:00:00Z',
+    status: 'late_scored',
+    score: 0,
+    scoringState: { state: 'late_scored', scoreIsFinal: false, displayScore: 0 },
+  });
+  const expectedExpiry = Date.parse('2026-12-20T10:00:00Z') + LATE_SCORED_GRACE_MS + 1;
+  const summary = summarizeSubmissionAttention([
+    scored(9, { challengeId: 'ch-1', createdAt: undefined }),
+    missing(2, { challengeId: 'ch-1', createdAt: '2026-12-20T02:00:00Z' }),
+    missing(3, { challengeId: 'ch-2', createdAt: '2026-12-20T03:00:00Z' }),
+    transientLateZero,
+    missing(1, { challengeId: 'ch-3', createdAt: '2026-12-20T09:50:00Z' }),
+  ], { baseUrl: baseA, now: t0 });
+  assert.deepEqual(summary, {
+    superseding: [{ id: 9, challengeId: 'ch-1', baseUrl: baseA }],
+    anomalies: [
+      { id: 3, challengeId: 'ch-2', baseUrl: baseA, createdAt: '2026-12-20T03:00:00Z' },
+      { id: 1, challengeId: 'ch-3', baseUrl: baseA, createdAt: '2026-12-20T09:50:00Z' },
+    ],
+    transientLateZero: [
+      { id: 5, challengeId: 'ch-3', baseUrl: baseA, createdAt: '2026-12-20T10:00:00Z', graceExpiresAt: expectedExpiry },
+    ],
+  });
+  // Unloaded higher-ID undated scored peer supersedes loaded dated anomaly
+  assert.deepEqual(
+    classifySubmissionAttention([missing(2, { challengeId: 'ch-1' })], { externalSuperseding: summary.superseding }),
+    ['superseded'],
+  );
+  // Unloaded anomaly refs deduct when a newer loaded peer supersedes them
+  const unloadedRefs = [
+    { id: 1, challengeId: 'ch-2', baseUrl: baseA, createdAt: '2026-12-20T01:00:00Z' },
+    { id: 1, challengeId: 'ch-3', baseUrl: baseA, createdAt: '2026-12-20T01:00:00Z' },
+  ];
+  assert.equal(countUnsupersededAttentionRefs(unloadedRefs, [scored(4, { challengeId: 'ch-2', createdAt: '2026-12-20T04:00:00Z' })]), 1);
+  assert.equal(countUnsupersededAttentionRefs(unloadedRefs, [scored(4, { challengeId: 'ch-2', baseUrl: baseB, createdAt: '2026-12-20T04:00:00Z' })]), 2);
+
+  // Transient late-zero grace boundary tracking (both full attempt and compact transient ref)
+  assert.equal(nextLateZeroGraceExpiry([transientLateZero, missing(1, { challengeId: 'ch-3' })], { now: t0 }), expectedExpiry);
+  assert.equal(nextLateZeroGraceExpiry([transientLateZero, missing(1, { challengeId: 'ch-3' })], { now: expectedExpiry }), undefined);
+  assert.equal(nextLateZeroGraceExpiry(summary.transientLateZero, { now: t0 }), expectedExpiry);
+  assert.equal(nextLateZeroGraceExpiry(summary.transientLateZero, { now: expectedExpiry }), undefined);
+  assert.deepEqual(classifySubmissionAttention([transientLateZero, missing(1, { challengeId: 'ch-3' })], { now: t0 }), ['none', 'active']);
+  assert.deepEqual(classifySubmissionAttention([transientLateZero, missing(1, { challengeId: 'ch-3' })], { now: expectedExpiry }), ['none', 'superseded']);
 });

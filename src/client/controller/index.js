@@ -337,9 +337,32 @@ function ControllerPanel(props) {
   const [cliUpdate, setCliUpdate] = React.useState(() => selection.cliUpdate);
   const [cliResult, setCliResult] = React.useState(() => selection.cliResult);
   const [diagnosticsResult, setDiagnosticsResult] = React.useState(() => selection.diagnosticsResult ?? null);
+  const [diagnosticsContextVersion, setDiagnosticsContextVersion] = React.useState(0);
   const cliScope = useRequestScope([props.query]);
+  const cliScopeRef = React.useRef(cliScope);
+  cliScopeRef.current = cliScope;
   const latestCliSeqRef = React.useRef(0);
   const latestAuthSeqRef = React.useRef(0);
+  const settledAuthIdentityRef = React.useRef(selection.authIdentity ?? null);
+  const discardedCliUpdateRef = React.useRef(selection.discardedCliUpdate ?? null);
+  const sameCliUpdate = (left, right) => left?.current === right?.current
+    && left?.latest === right?.latest
+    && left?.observedAt === right?.observedAt;
+  const resetDiagnosticsContext = () => {
+    cliScopeRef.current.abort('version');
+    latestCliSeqRef.current = nextDiagnosticsSequence();
+    if (selection.cliUpdate) {
+      discardedCliUpdateRef.current = selection.cliUpdate;
+      selection.discardedCliUpdate = selection.cliUpdate;
+    }
+    selection.diagnosticsResult = null;
+    setDiagnosticsResult(null);
+    selection.cliResult = undefined;
+    setCliResult(undefined);
+    selection.cliUpdate = undefined;
+    setCliUpdate(undefined);
+    setDiagnosticsContextVersion((version) => version + 1);
+  };
   const cliFieldsFromResult = (result) => ({
     cliStatus: result.status,
     cliVersion: result.status === 'runnable' ? result.version : result.status === 'not_found' ? 'not_found' : 'unknown',
@@ -353,7 +376,15 @@ function ControllerPanel(props) {
     const incomingCli = { observedAt: snapshot.cliObservedAt, requestSeq: incomingSeq };
     const staleCli = cliCheckInFlightNewer || isStaleCliResult(incomingCli, selection.cliResult);
 
-    if (staleCli) {
+    if (snapshot.checkFailed) {
+      if (selection.cliResult && selection.cliResult.status !== 'checking') {
+        next = {
+          ...next,
+          ...cliFieldsFromResult(selection.cliResult),
+          revision: nextDiagnosticsSequence(),
+        };
+      }
+    } else if (staleCli) {
       if (selection.cliResult) {
         next = {
           ...next,
@@ -428,6 +459,7 @@ function ControllerPanel(props) {
   };
   const envDiagnostics = useEnvironmentDiagnostics({
     query: props.query,
+    contextKey: diagnosticsContextVersion,
     checkCli,
     externalResult: diagnosticsResult,
     onResult: updateDiagnosticsResult,
@@ -447,9 +479,52 @@ function ControllerPanel(props) {
       }
       return;
     }
+    const isTransientAuth = status === 'unavailable'
+      || status === 'unknown'
+      || status === 'error'
+      || (status === 'unauthenticated' && ['network', 'unavailable', 'error'].includes(reason));
+    if (isTransientAuth) {
+      setAuthReason(reason);
+      setCredentialDrift(drift ?? null);
+      if (selection.diagnosticsResult?.auth) {
+        const { auth: _staleAuth, ...rest } = selection.diagnosticsResult;
+        const synced = {
+          ...rest,
+          revision: nextDiagnosticsSequence(),
+          updatedAt: Date.now(),
+        };
+        selection.diagnosticsResult = synced;
+        setDiagnosticsResult(synced);
+      }
+      setAccountName('');
+      setAccountId(undefined);
+      setUploadAccount(undefined);
+      setConfiguredBase(baseUrl || '');
+      return;
+    }
+    const confirmedStatus = status === 'authenticated'
+      ? 'authenticated'
+      : (status === 'invalid' || ['rejected', 'forbidden'].includes(reason))
+        ? 'invalid'
+        : 'unauthenticated';
+    const nextIdentity = {
+      status: confirmedStatus,
+      accountKey: confirmedStatus === 'authenticated' ? String(user?.id ?? user?.email ?? '') : '',
+      baseKey: baseUrl ? webRootOf(baseUrl) : '',
+    };
+    const previousIdentity = settledAuthIdentityRef.current;
+    settledAuthIdentityRef.current = nextIdentity;
+    selection.authIdentity = nextIdentity;
+    const authContextChanged = Boolean(previousIdentity && (
+      previousIdentity.status !== nextIdentity.status
+      || previousIdentity.accountKey !== nextIdentity.accountKey
+      || previousIdentity.baseKey !== nextIdentity.baseKey
+    ));
     setAuthReason(reason);
     setCredentialDrift(drift ?? null);
-    if (selection.diagnosticsResult) {
+    if (authContextChanged) {
+      resetDiagnosticsContext();
+    } else if (selection.diagnosticsResult) {
       const { auth: _staleAuth, ...rest } = selection.diagnosticsResult;
       const synced = {
         ...rest,
@@ -466,10 +541,17 @@ function ControllerPanel(props) {
     setUploadAccount(status === 'authenticated' ? uploadAccountIdentity(user) : undefined);
     setConfiguredBase(baseUrl || '');
     // A cache replay keeps its identity. Rechecking the same version pair is new evidence.
-    if (selection.cliUpdate?.current !== update?.current || selection.cliUpdate?.latest !== update?.latest
-      || selection.cliUpdate?.observedAt !== update?.observedAt) {
-      selection.cliUpdate = update;
-      setCliUpdate(update);
+    if (update && discardedCliUpdateRef.current && sameCliUpdate(discardedCliUpdateRef.current, update)) {
+      // Keep ignoring repeated replays of a cliUpdate discarded on a previous context switch.
+    } else {
+      if (update) {
+        discardedCliUpdateRef.current = null;
+        selection.discardedCliUpdate = null;
+      }
+      if (!sameCliUpdate(selection.cliUpdate, update)) {
+        selection.cliUpdate = update;
+        setCliUpdate(update);
+      }
     }
   });
   const [diagnosticRelease, setDiagnosticRelease] = React.useState(null);
@@ -582,6 +664,7 @@ function ControllerPanel(props) {
     setStageSelection(null);
     setTaskSnapshot(null);
     setIncludeChallengeId('');
+    resetDiagnosticsContext();
     setWorkspaceId(id);
   };
   const targetWorkspaceId = controllerTarget && (controllerTarget.workspaceId ||
@@ -1634,7 +1717,7 @@ function ControllerPanel(props) {
           h('button', { type: 'button', className: 'pg-controller-icon', 'aria-labelledby': homeRefreshLabelId,
             'aria-disabled': homeRefreshDisabled, 'aria-busy': refreshingHome, onClick: refreshHome }, refreshIcon(18)),
           h('span', { id: homeRefreshLabelId, className: 'pg-preference-tip', role: 'tooltip' }, msg('刷新平台概览', 'Refresh overview'))) : null,
-        compactTopbar ? null : h('button', { type: 'button', className: 'pg-button', 'aria-haspopup': 'dialog', 'data-overflow-control': 'help',
+        compactTopbar ? null : h('button', { type: 'button', className: 'pg-button pg-controller-help', 'aria-haspopup': 'dialog', 'data-overflow-control': 'help',
           onClick: () => setHelpOpen(true) }, msg('帮助', 'Help')),
         h(ReleaseIndicator, { checks: props.releaseChecks, active: workbenchActive && view === 'controller', open: showVersion }),
         compactTopbar ? h(PreferenceMenu, { key: 'appearance', kind: 'appearance', onHelp: () => setHelpOpen(true), onSettings: openSettings })
