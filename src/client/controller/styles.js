@@ -75,7 +75,7 @@ export const controllerPanelCss = `
   .pg-preference-menu button[aria-checked=true] { color:var(--pg-accent); font-weight:600; }
   .pg-preference-menu button:hover { background:var(--pg-hover); }
   .pg-preference-tip { visibility:hidden; padding:5px 8px; font-size:12px; pointer-events:none; }
-  .pg-preference:not([data-tip-suppressed=true]):hover .pg-preference-tip,.pg-preference:not([data-tip-suppressed=true]) button:focus-visible + .pg-preference-tip { visibility:visible; }
+  .pg-preference:not([data-tip-suppressed=true]) > button:hover + .pg-preference-tip,.pg-preference:not([data-tip-suppressed=true]) > button:focus-visible + .pg-preference-tip { visibility:visible; }
   .pg-overview-refresh .pg-preference-tip { left:0; right:auto; }
   .pg-controller-account .pg-controller-icon[aria-disabled=true] { color:var(--pg-label); cursor:default; }
   .pg-theme-moon { display:none; }

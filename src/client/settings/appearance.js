@@ -133,8 +133,12 @@ export function PreferenceMenu({ kind, onHelp, onSettings }) {
     'aria-expanded': open, 'aria-controls': open ? id : undefined,
     onFocus: () => { if (tipSuppressed) setTipSuppressed(false); },
     onPointerEnter: (event) => {
+      if (tipSuppressed) setTipSuppressed(false);
       if (combined || event.pointerType === 'touch') return;
       openMenu(false);
+    },
+    onPointerLeave: () => {
+      if (tipSuppressed) setTipSuppressed(false);
     },
     onClick: (event) => {
       if (open) close(isKeyboardClick(event));

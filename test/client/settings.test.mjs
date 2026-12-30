@@ -287,8 +287,8 @@ test('pointer selection in preference menu closes without focusing the trigger o
   assert.equal(menu.focused(), null, 'active menu option is blurred on pointer close');
   assert.equal(tree.props['data-tip-suppressed'], 'true', 'tooltip stays suppressed after pointer selection');
 
-  // Leaving or genuinely hovering/focusing again clears tooltip suppression.
-  tree.props.onPointerLeave({ pointerType: 'mouse' });
+  // Leaving or genuinely hovering/focusing the trigger again clears tooltip suppression.
+  menu.trigger().props.onPointerLeave();
   tree = menu.render();
   assert.equal(tree.props['data-tip-suppressed'], undefined);
 
@@ -302,6 +302,18 @@ test('pointer selection in preference menu closes without focusing the trigger o
   assert.equal(menu.trigger().props['aria-expanded'], false);
   assert.equal(menu.focused(), null);
   assert.equal(tree.props['data-tip-suppressed'], 'true');
+
+  // Re-entering the trigger clears suppression even in compact (combined) mode where hover does not open the menu.
+  const compactMenu = await preferenceMenuFixture(t, 'appearance');
+  compactMenu.trigger().props.onClick({ detail: 1 });
+  compactMenu.render();
+  compactMenu.rows()[2].props.onClick({ detail: 1 });
+  let compactTree = compactMenu.render();
+  assert.equal(compactTree.props['data-tip-suppressed'], 'true');
+  compactMenu.trigger().props.onPointerEnter({ pointerType: 'mouse' });
+  compactTree = compactMenu.render();
+  assert.equal(compactTree.props['data-tip-suppressed'], undefined);
+  assert.equal(compactMenu.trigger().props['aria-expanded'], false);
 
   // Keyboard focus clears suppression, and keyboard selection (detail === 0) restores focus to the trigger.
   menu.trigger().props.onFocus();
@@ -346,7 +358,8 @@ test('topbar Help button shares the elevated control styling with neighboring to
   assert.match(styles, /\.pg-controller-account :is\(\.pg-controller-icon,\.pg-controller-help,\.pg-controller-connection,\.pg-release-indicator\)\s*\{[^}]*background:\s*var\(--pg-control\)/);
   assert.match(styles, /\.pg-controller-account :is\(\.pg-controller-icon,\.pg-controller-help,\.pg-controller-connection,\.pg-release-indicator\):hover\s*\{/);
   assert.match(styles, /\.pg-controller-help:focus-visible/);
-  assert.match(styles, /\.pg-preference:not\(\[data-tip-suppressed=true\]\):hover \.pg-preference-tip,\.pg-preference:not\(\[data-tip-suppressed=true\]\) button:focus-visible\s*\+\s*\.pg-preference-tip/);
+  assert.match(styles, /\.pg-preference:not\(\[data-tip-suppressed=true\]\)\s*>\s*button:hover\s*\+\s*\.pg-preference-tip,\.pg-preference:not\(\[data-tip-suppressed=true\]\)\s*>\s*button:focus-visible\s*\+\s*\.pg-preference-tip/);
+  assert.doesNotMatch(styles, /\.pg-preference(?::not\([^)]*\))?:hover\s+\.pg-preference-tip/);
 });
 
 for (const kind of ['help', 'language', 'theme']) {
