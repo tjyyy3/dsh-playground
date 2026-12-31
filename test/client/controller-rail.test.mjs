@@ -147,7 +147,10 @@ test('[B15] settled task renders a cleaned historical summary, inline copy state
   t.after(() => Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: originalClipboard }));
   await buttonLabeled(f, panel.inspector(), '复制摘要').props.onClick();
   assert.deepEqual(copied, ['已完成 fix_figure.py 验证']);
-  assert.equal(buttonLabeled(f, panel.inspector(), '✓ 已复制').props['data-copied'], 'true');
+  const feedback = buttonLabeled(f, panel.inspector(), '✓ 已复制');
+  assert.equal(feedback.props['data-copied'], 'true');
+  assert.equal(feedback.props['data-copy-label'], '复制摘要');
+  assert.equal(feedback.props['aria-live'], 'polite');
 
   const duplicatePanel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'dup', label: 'Dup task', state: 'settled', provider: 'dsh',
     caption: { text: '- **已完成 fix_figure.py 验证**', source: 'agent' }, terminalText: raw }] });

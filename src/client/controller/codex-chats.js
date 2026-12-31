@@ -1,5 +1,6 @@
 import { msg, useThemeClass } from '../shared/preferences.js';
 import * as React from 'react';
+import { copyButton, useCopyFeedback } from '../shared/clipboard.js';
 import { h } from '../shared/react.js';
 import { css } from '../shared/styles.js';
 
@@ -90,7 +91,7 @@ export function CodexChats({ workspaceId, sessionId, query, initial, showHeading
   const [choices, setChoices] = React.useState(initial?.kind === 'choose' ? initial.rows : null);
   const [response, setResponse] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
-  const [copied, setCopied] = React.useState(false);
+  const { feedback, copyText, reset: resetCopy } = useCopyFeedback([draftThreadId, draft, visible]);
   const [control] = React.useState(() => ({ active: true, visible, writing: false, read: null }));
   React.useLayoutEffect(() => {
     control.visible = visible;
@@ -137,7 +138,7 @@ export function CodexChats({ workspaceId, sessionId, query, initial, showHeading
       ? { threadId: boundId ?? matchedId }
       : { target: named, ...(matchedId ? { expectedThreadId: matchedId } : {}) };
     control.writing = true;
-    setBusy(true); setResponse(null); setCopied(false);
+    setBusy(true); setResponse(null); resetCopy();
     try {
       const result = await query({ workspaceId, sessionId, action: 'send', message: draft,
         ...destination });
@@ -208,8 +209,7 @@ export function CodexChats({ workspaceId, sessionId, query, initial, showHeading
         response.kind === 'sent' ? response.text || msg('暂无最终回复。', 'No final reply yet.') :
         response.kind === 'unknown' && response.code === 'interaction_required' ? msg('该轮需要权限或用户输入，请在原 Codex 会话查看。', 'This turn needs permission or input. Open the original Codex chat.') :
         response.kind === 'unknown' ? msg('发送结果待核实。请先在原 Codex 会话查看该轮，再决定是否重新发送。', 'Delivery is unconfirmed. Check the turn in the original Codex chat before resending.') :
-        reasons()[response.code] || msg('无法连接可接收追问的本机 Codex 服务。请在原会话继续。', 'Could not connect to a local Codex service that accepts follow-ups. Continue in the original chat.')),
-      response.kind === 'unavailable' && draft ? h('button', { type: 'button', className: 'pg-button', onClick: async () => {
-        try { await navigator.clipboard.writeText(draft); setCopied(true); } catch { setCopied(false); }
-      } }, copied ? msg('已复制', 'Copied') : msg('复制追问', 'Copy follow-up')) : null) : null);
+        reasons()[response.code] || msg('无法连接可接收追问的本机 Codex 服务。请在原会话继续。', 'Could not connect to a local Codex service that accepts follow-ups. Continue in the original chat.'))) : null,
+    response?.kind === 'unavailable' && draft ? copyButton({ label: msg('复制追问', 'Copy follow-up'),
+      copied: feedback?.status === 'copied', manual: feedback?.status === 'fallback', onClick: () => copyText(draft) }) : null);
 }

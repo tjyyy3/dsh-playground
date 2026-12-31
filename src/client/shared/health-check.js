@@ -3,6 +3,7 @@ import { DEFAULT_HOST_MINIMUM, sanitizeHostVersion } from '../../../lib/host/com
 import { msg, usePluginLanguage } from './preferences.js';
 import { h } from './react.js';
 import { useRequestScope } from './request-scope.js';
+import { copyButton, useCopyFeedback } from './clipboard.js';
 import { subagentCheck } from './subagent-check.js';
 import { visibleCliAdvisory } from '../settings/cli.js';
 import { healthCheckCss } from './health-check-styles.js';
@@ -698,39 +699,14 @@ function statusGlyph(status) {
 }
 
 export function useCliInstallCopy(installCopy) {
-  const copyScope = useRequestScope([]);
-  const [copyState, setCopyState] = React.useState(null);
-
-  const copyInstallCommand = async () => {
-    const request = copyScope.begin('copy-install');
-    if (!request) return;
-    const command = installCopy?.command;
-    if (!command) {
-      request.finish();
-      return;
-    }
-    setCopyState(null);
-    try {
-      if (!globalThis.navigator?.clipboard?.writeText) throw new Error('clipboard unavailable');
-      await globalThis.navigator.clipboard.writeText(command);
-      if (request.isCurrent()) setCopyState({ status: 'copied' });
-    } catch {
-      if (request.isCurrent()) setCopyState({ status: 'fallback', value: command });
-    } finally {
-      request.finish();
-    }
-  };
-
-  return { copyState, copyInstallCommand };
+  const command = installCopy?.command;
+  const { feedback, copyText } = useCopyFeedback([command]);
+  return { copyState: feedback, copyInstallCommand: () => command && copyText(command) };
 }
 
 export function HealthCheckCopyFeedback({ item, copyState } = {}) {
   if (!item || (item.actionKind !== 'install_cli' && item.actionKind !== 'install_cli_recheck')) {
     return null;
-  }
-  if (copyState?.status === 'copied') {
-    return h('span', { className: 'pg-health-copy-status', role: 'status' },
-      msg('已复制到剪贴板', 'Copied to clipboard'));
   }
   if (copyState?.status === 'fallback') {
     return h('code', { className: 'pg-health-copy-fallback', role: 'status' }, copyState.value);
@@ -836,8 +812,8 @@ export function HealthCheckActions({
         msg('重新检测', 'Re-check')));
     }
     if (onCopyInstall && installCopy) {
-      controls.push(h('button', { key: 'copy-cli', type: 'button', className: buttonClass, onClick: onCopyInstall },
-        copyState?.status === 'copied' ? msg('已复制', 'Copied') : installCopy.buttonLabel));
+      controls.push(copyButton({ key: 'copy-cli', className: buttonClass, onClick: onCopyInstall,
+        label: installCopy.buttonLabel, copied: copyState?.status === 'copied' }));
     }
     if (includeGuide) {
       controls.push(h('a', { key: 'guide', className: buttonClass, href: CLI_GUIDE_URL, target: '_blank', rel: 'noopener noreferrer' },

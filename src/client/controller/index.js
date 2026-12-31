@@ -3,6 +3,7 @@ import { ChallengeActionBar } from './solution-picker.js';
 import { msg, usePluginLanguage, useThemeClass } from '../shared/preferences.js';
 import { resolveText } from '../shared/locale.js';
 import * as React from 'react';
+import { copyButton, useCopyFeedback } from '../shared/clipboard.js';
 import { PlaygroundIcon } from '../shared/brand-icon.js';
 import { h } from '../shared/react.js';
 import { workspaceOptions } from '../shared/workspaces.js';
@@ -94,7 +95,7 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
   const trajectoryAvailable = useControllerTrajectory?.((value) => value) ?? false;
   const viewRequest = useStore?.((value) => value.viewRequest);
   const [localStage, setLocalStage] = React.useState(null);
-  const [copiedPending, setCopiedPending] = React.useState(null);
+  const { feedback, copyText } = useCopyFeedback([sessionId, pendingDraft?.id]);
   const requested = stage ?? (localStage?.sessionId === sessionId ? localStage.view : 'chat');
   const setStage = onStageChange ?? ((view) => setLocalStage({ sessionId, view }));
   const showTrajectory = trajectoryAvailable;
@@ -111,10 +112,9 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
     const result = initializeDraft(sessionId, pendingDraft.prompt);
     onPendingDraftResult?.(pendingDraft.id, result);
   }, [pendingDraft?.id, pendingDraft?.fallback, displayed, phase, sessionId, expectedId, initializeDraft]);
-  const revealedPending = Boolean(pendingDraft?.fallback && copiedPending?.id === pendingDraft.id && copiedPending.status === 'failed');
+  const revealedPending = feedback?.status === 'fallback';
   const pendingDraftFallback = pendingDraft?.fallback ? h('div', {
     className: 'pg-controller-delegation-notice',
-    role: 'status',
     'data-revealed': revealedPending ? 'true' : undefined,
   },
     h('strong', null, pendingDraft.kind === 'revisit'
@@ -122,22 +122,11 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
       : pendingDraft.kind === 'optimization'
         ? msg('提分提示词已就绪', 'Optimization prompt ready')
         : msg('分析指令已就绪', 'Analysis prompt ready')),
-    h('span', { title: pendingDraft.prompt }, revealedPending
+    h('span', { role: 'status', title: pendingDraft.prompt }, revealedPending
       ? pendingDraft.prompt
       : msg('输入框暂不可自动预填，可复制后粘贴发送给主控。', 'Could not prefill the composer. Copy and paste the prompt to the controller.')),
-    h('button', { type: 'button', className: 'pg-button', onClick: async () => {
-      try {
-        if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
-        await navigator.clipboard.writeText(pendingDraft.prompt);
-        setCopiedPending({ id: pendingDraft.id, status: 'copied' });
-      } catch {
-        setCopiedPending({ id: pendingDraft.id, status: 'failed' });
-      }
-    } }, copiedPending?.id === pendingDraft.id && copiedPending.status === 'copied'
-      ? msg('✓ 已复制', '✓ Copied')
-      : revealedPending
-        ? msg('请选中复制', 'Select to copy')
-        : msg('复制提示词', 'Copy prompt')),
+    copyButton({ label: msg('复制提示词', 'Copy prompt'), copied: feedback?.status === 'copied',
+      copiedLabel: msg('✓ 已复制', '✓ Copied'), manual: revealedPending, onClick: () => copyText(pendingDraft.prompt) }),
     h('button', { type: 'button', className: 'pg-controller-icon', 'aria-label': msg('关闭提示', 'Dismiss notice'),
       onClick: () => onDismissPendingDraft?.() }, lineIcon('M4 4l8 8M12 4l-8 8'))) : null;
   const view = displayed === 'trajectory' ? trajectoryView : chatView;
@@ -633,9 +622,15 @@ function ControllerPanel(props) {
   workspaceIdRef.current = workspaceId;
   const pendingTargetRef = React.useRef(null);
   const controllerGeneration = React.useRef(0);
-  React.useEffect(() => () => {
+  React.useLayoutEffect(() => () => {
     controllerGeneration.current += 1;
   }, []);
+  const invalidateControllerContext = () => {
+    controllerGeneration.current += 1;
+    dispatchControls.busy = false;
+    setDispatchState(null);
+    setBusy(false);
+  };
   const beginControllerMutation = (targetWorkspaceId) => {
     pendingTargetRef.current = null;
     const generation = ++controllerGeneration.current;
@@ -644,9 +639,8 @@ function ControllerPanel(props) {
   };
   const selectWorkspace = (id, { preserveTarget = false } = {}) => {
     if (id === workspaceId) return;
-    controllerGeneration.current += 1;
+    invalidateControllerContext();
     workspaceIdRef.current = id;
-    setBusy(false);
     autoLandingRef.current.pending = false;
     props.retainControllerDraft?.(expectedId);
     props.controllerSelection.workspaceId = id;
@@ -679,8 +673,7 @@ function ControllerPanel(props) {
     if (switchingWorkspace) {
       selectWorkspace(targetWorkspaceId, { preserveTarget: Boolean(requestedSessionId) });
     } else {
-      controllerGeneration.current += 1;
-      setBusy(false);
+      invalidateControllerContext();
       if (requestedSessionId) props.controllerSelection.sessionId = requestedSessionId;
       if (requestedSessionId !== expectedId) setRetry((value) => value + 1);
     }
@@ -971,9 +964,10 @@ function ControllerPanel(props) {
       ...(dispatchState.coordination && { coordination: dispatchState.coordination, workspaceId, showDialog: true }) });
     setRetry(retry + 1);
   };
-  const openHandoffChat = async (state) => {
+  const openHandoffChat = async (state, isCurrent) => {
     try {
       await openControllerChat(state.sessionId);
+      if (!isCurrent()) return;
       selectController(state.sessionId);
       const challenge = { ...state.challenge, baseUrl: webRootOf(state.context?.webBase || configuredBase) };
       setStageSelection({ sessionId: state.sessionId, view: 'chat', challenge });
@@ -986,6 +980,7 @@ function ControllerPanel(props) {
       }
       if (state.linked) {
         const value = await controllerChallengeTasks?.({ workspaceId: state.workspaceId, sessionId: state.sessionId, challengeId: state.challenge.id }).catch(() => undefined);
+        if (!isCurrent()) return;
         if (value?.kind !== 'ready' || value.missingLinkedChildren || !value.linkedChildIds?.length || !state.childIds.every((id) => value.linkedChildIds.includes(id))) {
           setDispatchState({ ...state, phase: 'error', code: 'linked_task_unavailable' });
           return;
@@ -1002,18 +997,20 @@ function ControllerPanel(props) {
       setDispatchState(null);
       setView('controller');
     } catch {
-      setDispatchState({ ...state, phase: 'accepted' });
+      if (isCurrent()) setDispatchState({ ...state, phase: 'accepted' });
     }
   };
   const retryOpenHandoff = async (state) => {
-    if (dispatchControls.busy) return;
+    if (busy || dispatchControls.busy || state.workspaceId !== workspaceIdRef.current) return;
+    const isCurrent = beginControllerMutation(state.workspaceId);
     dispatchControls.busy = true;
     setDispatchState({ ...state, phase: 'opening', showDialog: true });
-    try { await openHandoffChat(state); }
-    finally { dispatchControls.busy = false; }
+    try { await openHandoffChat(state, isCurrent); }
+    finally { if (isCurrent()) dispatchControls.busy = false; }
   };
   const runHandoff = async (state, target, initialize = false) => {
-    if (busy || dispatchControls.busy || !selectedWorkspace || target.workspaceId !== workspaceId) return;
+    if (busy || dispatchControls.busy || !selectedWorkspace || target.workspaceId !== workspaceIdRef.current) return;
+    const isCurrent = beginControllerMutation(target.workspaceId);
     dispatchControls.busy = true;
     const initializing = initialize || state.initialize === true;
     const revisit = state.context?.revisit;
@@ -1026,6 +1023,7 @@ function ControllerPanel(props) {
       if (initializing && !state.prepared) {
         const opened = await openController({ workspaceId: target.workspaceId, createIfMissing: true,
           expectedSessionId: target.sessionId || null, deferWelcome: true });
+        if (!isCurrent()) return;
         if (opened.kind !== 'opened') {
           setDispatchState({ ...attempt, phase: 'error', code: opened.code, message: opened.reason });
           return;
@@ -1035,7 +1033,7 @@ function ControllerPanel(props) {
         setDispatchState(attempt);
       }
       if (revisit) {
-        await openHandoffChat(attempt);
+        await openHandoffChat(attempt, isCurrent);
         return;
       }
       const notice = state.coordination?.notice;
@@ -1045,8 +1043,9 @@ function ControllerPanel(props) {
         ...(initializing && { initialize: true }),
         ...(notice && { notice: { scope: notice.scope, key: notice.key } }),
         ...(optimization && { optimization }) });
+      if (!isCurrent()) return;
       if ((result.kind === 'accepted' || result.kind === 'linked') && result.sessionId === attempt.sessionId) {
-        await openHandoffChat({ ...attempt, linked: result.kind === 'linked', childIds: result.childIds, noticeKey: result.noticeKey });
+        await openHandoffChat({ ...attempt, linked: result.kind === 'linked', childIds: result.childIds, noticeKey: result.noticeKey }, isCurrent);
       } else {
         setDispatchState({
           ...attempt,
@@ -1061,9 +1060,9 @@ function ControllerPanel(props) {
         });
       }
     } catch (failure) {
-      setDispatchState({ ...attempt, showDialog: true, phase: 'error', message: failure.message || '无法交给主控，请重试。' });
+      if (isCurrent()) setDispatchState({ ...attempt, showDialog: true, phase: 'error', message: failure.message || '无法交给主控，请重试。' });
     } finally {
-      dispatchControls.busy = false;
+      if (isCurrent()) dispatchControls.busy = false;
     }
   };
   const startHandoff = ({ revisit, optimization, ...challenge }, coordination, context, options = {}) => {
@@ -1112,11 +1111,11 @@ function ControllerPanel(props) {
     start: (challenge, options) => startHandoff(challenge, undefined, { webBase: configuredBase }, options),
   };
   const selectHandoffWorkspace = (id) => {
+    selectWorkspace(id);
     if (workspaceId !== id || dispatchState.coordination && dispatchState.workspaceId !== id) {
       setDispatchState({ phase: 'guide', challenge: dispatchState.challenge, context: dispatchState.context,
         coordination: dispatchState.coordination, workspaceId: id, showDialog: true });
     }
-    selectWorkspace(id);
   };
   const handoffBusy = ['sending', 'initializing', 'opening'].includes(dispatchState?.phase);
   const showHandoffDialog = dispatchState && (!handoffBusy || dispatchState.showDialog);
@@ -1808,7 +1807,7 @@ function ControllerPanel(props) {
         sessions, workspace: activeWorkspace, archivedSessionIds: workspaces.archivedSessionIds,
         SessionProvider: props.SessionProvider, renderSlot, retainAuthoringSession: props.retainAuthoringSession,
         authoring: props.authoring, pickAuthorDirectory: props.pickAuthorDirectory,
-        accountVerified: authStatus === 'authenticated' && Boolean(uploadAccount), uploadAccount,
+        authStatus, accountVerified: authStatus === 'authenticated' && Boolean(uploadAccount), uploadAccount,
         accountIdentityMissing: authStatus === 'authenticated' && !uploadAccount }) : null,
        showTaskPane || hasExternalCodexChats ? h(React.Fragment, null,
          showTaskPane && railVisible ? h('div', { className: 'pg-controller-resize', role: 'separator', tabIndex: 0, 'aria-label': msg('调整任务侧栏宽度', 'Resize task sidebar'), 'aria-orientation': 'vertical', 'aria-valuemin': 300, 'aria-valuemax': 520, 'aria-valuenow': taskWidth,

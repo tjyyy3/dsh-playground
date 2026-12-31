@@ -2,7 +2,7 @@ import * as React from 'react';
 import { useDrawerFocus } from './drawer.js';
 import { getPreference, msg, usePluginLanguage } from './preferences.js';
 import { h } from './react.js';
-import { useRequestScope } from './request-scope.js';
+import { useCopyFeedback } from './clipboard.js';
 import { canvasToPngBlob, copyCanvasAsPng, downloadCanvasAsPng, resolveShareTheme } from './share-image.js';
 
 export const shareModalCss = `
@@ -98,29 +98,20 @@ export function ShareCardModal({
   const language = usePluginLanguage();
   const titleId = React.useId();
   const [theme, setTheme] = React.useState(() => resolveShareTheme(getPreference('theme') ?? undefined));
-  const [copyResult, setCopyResult] = React.useState({});
-  const [shareResult, setShareResult] = React.useState({});
-  const exportTimer = React.useRef();
   const preencodedRef = React.useRef({ canvas: null, blob: null });
   const resolvedSummaryText = React.useMemo(
     () => (typeof getSummaryText === 'function' ? getSummaryText() : summaryText),
     [getSummaryText, summaryText, renderKey, language],
   );
-  const scope = useRequestScope([renderKey, filename, resolvedSummaryText, theme, language]);
+  const { feedback, copyText, begin, reset } = useCopyFeedback([renderKey, filename, resolvedSummaryText, theme, language]);
   const focus = useDrawerFocus();
 
   const close = () => {
-    clearTimeout(exportTimer.current);
-    scope.abort('export');
+    reset();
     focus.restore();
     onClose?.();
   };
   focus.dismiss = close;
-
-  React.useEffect(() => () => {
-    scope.abort('export');
-    clearTimeout(exportTimer.current);
-  }, [scope]);
 
   // Render poster canvas live whenever data, theme, or language updates.
   const rendered = React.useMemo(() => {
@@ -156,39 +147,14 @@ export function ShareCardModal({
     return () => { active = false; };
   }, [rendered.canvas]);
 
-  const copied = copyResult.scope === scope && copyResult.copied === true;
-  const manualSummary = copyResult.scope === scope ? copyResult.value : '';
-  const currentShare = shareResult.scope === scope ? shareResult : {};
-
-  const copySummary = async () => {
-    const read = scope.begin('export');
-    if (!read) return;
-    clearTimeout(exportTimer.current);
-    setCopyResult({});
-    setShareResult({});
-    try {
-      await globalThis.navigator.clipboard.writeText(resolvedSummaryText);
-      if (read.isCurrent()) {
-        setCopyResult({ scope, copied: true });
-        exportTimer.current = setTimeout(() => { if (scope.isCurrent()) setCopyResult({}); }, 2500);
-      }
-    } catch {
-      if (read.isCurrent()) setCopyResult({ scope, value: resolvedSummaryText });
-    } finally {
-      read.finish();
-    }
-  };
+  const copied = feedback?.status === 'copied';
+  const manualSummary = feedback?.value;
+  const currentShare = feedback ?? {};
+  const copySummary = () => copyText(resolvedSummaryText);
 
   const runImageExport = async (mode) => {
-    const read = scope.begin('export');
-    if (!read) return;
-    clearTimeout(exportTimer.current);
-    setCopyResult({});
-    const targetKind = mode === 'copy' ? 'copied' : 'downloaded';
-    setShareResult((prev) => (prev.scope === scope && prev.kind === targetKind ? prev : {}));
-    const scheduleClear = (ms) => {
-      exportTimer.current = setTimeout(() => { if (scope.isCurrent()) setShareResult({}); }, ms);
-    };
+    const publish = begin();
+    if (!publish) return;
     try {
       let canvas = rendered.canvas;
       if (!canvas && typeof renderCanvas === 'function') {
@@ -198,49 +164,33 @@ export function ShareCardModal({
       const preencodedBlob = preencodedRef.current.canvas === canvas ? preencodedRef.current.blob : null;
       if (mode === 'copy') {
         const outcome = await copyCanvasAsPng(canvas, { preencodedBlob });
-        if (!read.isCurrent()) return;
         if (outcome.ok) {
-          setShareResult({ scope, kind: 'copied', tone: 'success', message: msg('已复制分享图', 'Share image copied') });
-          scheduleClear(2500);
+          publish({ kind: 'copied', tone: 'success', message: msg('已复制分享图', 'Share image copied') }, 2500);
         } else if (outcome.reason === 'clipboard_unsupported') {
-          setShareResult({ scope, kind: 'fallback', tone: 'warning', message: msg('剪贴板不支持图片，请点下载 PNG', 'Clipboard does not support images. Click Download PNG.') });
-          scheduleClear(4500);
+          publish({ kind: 'fallback', tone: 'warning', message: msg('剪贴板不支持图片，请点下载 PNG', 'Clipboard does not support images. Click Download PNG.') }, 4500);
         } else if (outcome.reason === 'clipboard_denied') {
-          setShareResult({ scope, kind: 'fallback', tone: 'warning', message: msg('剪贴板权限被拒绝，请允许写入或点下载 PNG', 'Clipboard permission was denied. Allow access or click Download PNG.') });
-          scheduleClear(4500);
+          publish({ kind: 'fallback', tone: 'warning', message: msg('剪贴板权限被拒绝，请允许写入或点下载 PNG', 'Clipboard permission was denied. Allow access or click Download PNG.') }, 4500);
         } else if (outcome.reason === 'encode_failed') {
-          setShareResult({ scope, kind: 'error', tone: 'error', message: msg('分享图编码失败，请稍后重试。', 'Could not encode the share image. Please try again.') });
-          scheduleClear(4500);
+          publish({ kind: 'error', tone: 'error', message: msg('分享图编码失败，请稍后重试。', 'Could not encode the share image. Please try again.') }, 4500);
         } else {
-          setShareResult({ scope, kind: 'fallback', tone: 'warning', message: msg('图片写入剪贴板失败，请点下载 PNG', 'Could not write the image to the clipboard. Click Download PNG.') });
-          scheduleClear(4500);
+          publish({ kind: 'fallback', tone: 'warning', message: msg('图片写入剪贴板失败，请点下载 PNG', 'Could not write the image to the clipboard. Click Download PNG.') }, 4500);
         }
       } else {
         const outcome = await downloadCanvasAsPng(canvas, filename, { preencodedBlob });
-        if (!read.isCurrent()) return;
         if (outcome.ok) {
-          setShareResult({ scope, kind: 'downloaded', tone: 'success', message: msg('已保存 PNG', 'PNG saved') });
-          scheduleClear(2500);
+          publish({ kind: 'downloaded', tone: 'success', message: msg('已保存 PNG', 'PNG saved') }, 2500);
         } else if (outcome.reason === 'encode_failed') {
-          setShareResult({ scope, kind: 'error', tone: 'error', message: msg('分享图编码失败，请稍后重试。', 'Could not encode the share image. Please try again.') });
-          scheduleClear(4500);
+          publish({ kind: 'error', tone: 'error', message: msg('分享图编码失败，请稍后重试。', 'Could not encode the share image. Please try again.') }, 4500);
         } else {
-          setShareResult({ scope, kind: 'error', tone: 'error', message: msg('无法导出分享图。', 'Could not export share image.') });
-          scheduleClear(4500);
+          publish({ kind: 'error', tone: 'error', message: msg('无法导出分享图。', 'Could not export share image.') }, 4500);
         }
       }
     } catch {
-      if (read.isCurrent()) {
-        setShareResult({
-          scope,
-          kind: 'error',
-          tone: 'error',
-          message: msg('分享图生成失败，请稍后重试。', 'Could not generate the share image. Please try again.'),
-        });
-        scheduleClear(4500);
-      }
-    } finally {
-      read.finish();
+      publish({
+        kind: 'error',
+        tone: 'error',
+        message: msg('分享图生成失败，请稍后重试。', 'Could not generate the share image. Please try again.'),
+      }, 4500);
     }
   };
 

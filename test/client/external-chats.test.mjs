@@ -254,6 +254,16 @@ test('Codex summary reply goes back to its selected source and retains the draft
   assert.equal(calls[0].threadId, source.threadId);
   tree = f.render(card.type, card.props);
   assert.equal(f.find(tree, (n) => n.type === 'textarea').props.value, 'Follow up');
+  const message = f.find(tree, (node) => node.props?.role === 'status');
+  assert.match(text(message), /无法连接/);
+  assert.equal(buttonLabeled(f, message, '复制追问'), undefined);
+  const copied = [];
+  t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { writeText: (value) => copied.push(value) } }));
+  await buttonLabeled(f, tree, '复制追问').props.onClick();
+  assert.deepEqual(copied, ['Follow up']);
+  const feedback = buttonLabeled(f, f.render(card.type, card.props), '已复制');
+  assert.equal(feedback.props['data-copy-label'], '复制追问');
+  assert.equal(feedback.props['aria-live'], 'polite');
 });
 
 test('sending to the sole displayed Codex chat uses its ID even if another chat takes its title', async (t) => {

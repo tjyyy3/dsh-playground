@@ -10,30 +10,131 @@ import {
   text,
 } from './harness.mjs';
 
-test('[review-139] diagnostics include a rejected token preview using fixed text', async (t) => {
-  const token = 'pg_synthetic_preview_fixture_only';
-  const privatePath = '/home/fixture/private-preview.txt';
-  let copied;
-  const h = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } } });
-  const element = h.f.find(h.render(), (node) => node.type?.name === 'AuthStatusPanel');
-  const props = { ...element.props, query: async () => ({
-    authenticated: true, tokenSource: 'dsh', user: { id: 'original' },
-  }), previewToken: async (value) => {
-    assert.equal(value, token);
-    return { authenticated: false, reason: 'rejected', message: token + ' ' + privatePath };
-  }, saveToken: () => assert.fail('a rejected token must not be saved') };
-  const auth = () => h.f.render(element.type, props);
-  await h.f.mount({ ...element, props });
-  h.f.find(auth(), (node) => node.type === 'input' && node.props.type === 'password').props.onChange({ target: { value: token } });
-  const form = h.f.find(auth(), (node) => node.type === 'form' && node.props['aria-label'] === '切换账号');
-  await form.props.onSubmit({ preventDefault() {} });
-  assert.match(text(auth()), /Playground 拒绝了新令牌/);
-  auth();
+test('copy feedback ignores out-of-order writes and stale timers, including after unmount', async (t) => {
+  const pending = deferred();
+  const clipboard = { writeText: () => pending.promise };
+  const h = await diagnosticsFixture(t, { clipboard });
+  const timers = [];
+  const { setTimeout, clearTimeout } = globalThis;
+  t.mock.method(globalThis, 'setTimeout', (run, delay, ...args) => {
+    if (delay !== 2500) return setTimeout(run, delay, ...args);
+    const timer = { run, cleared: false };
+    timers.push(timer);
+    return timer;
+  });
+  t.mock.method(globalThis, 'clearTimeout', (timer) => {
+    if (timers.includes(timer)) timer.cleared = true;
+    else clearTimeout(timer);
+  });
+  const first = h.copy();
+  clipboard.writeText = async () => {};
   await h.copy();
-  assert.match(copied, /最近错误：\n- .*登录检测 · 凭据被拒绝/);
-  assert.equal(h.store.recent().length, 1);
-  assert.equal(copied.includes(token), false);
-  assert.equal(copied.includes(privatePath), false);
+  pending.reject(new Error('late denial'));
+  await first;
+  assert.equal(text(h.copyButton()), '已复制');
+  await h.copy();
+  assert.equal(timers.length, 2);
+  assert.ok(timers[0].cleared);
+  timers[0].run();
+  assert.equal(text(h.copyButton()), '已复制');
+  timers[1].run();
+  assert.equal(text(h.copyButton()), '复制诊断信息');
+  await h.copy();
+  h.f.unmount(h.component().type);
+  assert.ok(timers[2].cleared);
+  const writes = h.f.stateWrites.length;
+  timers[2].run();
+  assert.equal(h.f.stateWrites.length, writes);
+});
+
+test('copy feedback offers manual fallback without a clipboard and ignores writes resolved after unmount', async (t) => {
+  const clipboard = {};
+  const h = await diagnosticsFixture(t, { clipboard });
+  await h.copy();
+  assert.match(text(h.panel()), /手动复制/);
+  const pending = deferred();
+  clipboard.writeText = () => pending.promise;
+  const copy = h.copy();
+  h.f.unmount(h.component().type);
+  const writes = h.f.stateWrites.length;
+  pending.resolve();
+  await copy;
+  assert.equal(h.f.stateWrites.length, writes);
+});
+
+for (const denied of [false, true]) {
+  test(`[review-139] first diagnostics ${denied ? 'manual fallback' : 'copy'} includes a sibling token rejection`, async (t) => {
+    const token = 'pg_synthetic_preview_fixture_only';
+    const privatePath = '/home/fixture/private-preview.txt';
+    let panel, copied;
+    const h = await diagnosticsFixture(t, {
+      onStoreChange: () => { if (panel) panel = h.panel(); },
+      clipboard: { writeText(value) {
+        copied = value;
+        if (denied) throw new Error('clipboard denied');
+      } },
+    });
+    const element = h.f.find(h.render(), (node) => node.type?.name === 'AuthStatusPanel');
+    const props = { ...element.props, query: async () => ({
+      authenticated: true, tokenSource: 'dsh', user: { id: 'original' },
+    }), previewToken: async (value) => {
+      assert.equal(value, token);
+      return { authenticated: false, reason: 'rejected', message: token + ' ' + privatePath };
+    }, saveToken: () => assert.fail('a rejected token must not be saved') };
+    const auth = () => h.f.render(element.type, props);
+    await h.f.mount({ ...element, props });
+    h.f.find(auth(), (node) => node.type === 'input' && node.props.type === 'password').props.onChange({ target: { value: token } });
+    const form = h.f.find(auth(), (node) => node.type === 'form' && node.props['aria-label'] === '切换账号');
+    panel = h.panel();
+    const beforePanel = panel;
+    const before = h.store.getSnapshot();
+    await form.props.onSubmit({ preventDefault() {} });
+    assert.match(text(auth()), /Playground 拒绝了新令牌/);
+    assert.equal(before.length, 0);
+    assert.equal(h.store.getSnapshot().length, 1);
+    assert.notEqual(panel, beforePanel);
+
+    // Use the subscribed tree. Calling h.copy() would render the panel before clicking.
+    const clickTime = '2026-12-31T01:02:03.004Z';
+    t.mock.method(Date.prototype, 'toISOString', () => clickTime);
+    await h.copyButton(panel).props.onClick();
+    assert.equal(copied.split('\n')[0], '生成时间：' + clickTime);
+    assert.match(copied, /最近错误：\n- .*登录检测 · 凭据被拒绝/);
+    assert.equal(copied.includes(token), false);
+    assert.equal(copied.includes(privatePath), false);
+    const result = h.panel();
+    const manual = h.f.find(result, (node) => node.type === 'textarea');
+    if (denied) {
+      assert.equal(manual.props.readOnly, true);
+      assert.equal(manual.props.value, copied);
+      assert.equal(text(h.copyButton(result)), '复制诊断信息');
+    } else {
+      assert.equal(manual, undefined);
+      assert.equal(text(h.copyButton(result)), '已复制');
+    }
+  });
+}
+
+test('[settings-diagnostics] a new error invalidates a pending copy and unmount stops updates', async (t) => {
+  const pending = deferred();
+  let panel;
+  const h = await diagnosticsFixture(t, {
+    onStoreChange: () => { if (panel) panel = h.panel(); },
+    clipboard: { writeText: () => pending.promise },
+  });
+  const component = h.component().type;
+  panel = h.panel();
+  const copying = h.copyButton(panel).props.onClick();
+  h.store.recordDetail('releases', 'Connection failed');
+  const writes = h.f.stateWrites.length;
+  pending.resolve();
+  await copying;
+  assert.equal(h.f.stateWrites.length, writes);
+  assert.equal(text(h.copyButton(panel)), '复制诊断信息');
+  h.f.unmount(component);
+  const lastPanel = panel;
+  h.store.recordDetail('auth', 'Credentials rejected');
+  assert.equal(panel, lastPanel);
 });
 
 test('[settings-diagnostics] copies runtime, installed version, source, channel, system and UTC time', async (t) => {
@@ -114,22 +215,56 @@ test('[settings-diagnostics] places Environment health & diagnostics right below
   assert.deepEqual(events, [{ preventScroll: true }, { block: 'start', behavior: 'instant' }]);
 });
 
-test('[settings-diagnostics] announces clipboard success and renders the same read-only text on failure', async (t) => {
-  let copied, fail;
-  const h = await diagnosticsFixture(t, { clipboard: { async writeText(value) {
-    copied = value;
-    if (fail) throw new Error('clipboard denied');
-  } } });
-  const status = () => h.f.find(h.panel(), (node) => node.props?.role === 'status' && text(node) === '已复制诊断信息');
-  await h.copy();
-  assert.equal(text(status()), '已复制诊断信息');
-  fail = true;
-  await h.copy();
-  const manual = h.f.find(h.panel(), (node) => node.type === 'textarea');
-  assert.equal(manual.props.readOnly, true);
-  assert.equal(manual.props.value, copied);
-  assert.doesNotMatch(text(status()), /已复制诊断信息/);
-});
+for (const [language, label, success] of [['zh', '复制诊断信息', '已复制'], ['en', 'Copy diagnostics', 'Copied']]) {
+  test(`[settings-diagnostics] shows success on the button and manual copy only on failure in ${language}`, async (t) => {
+    let copied, fail;
+    const h = await diagnosticsFixture(t, { language, clipboard: { async writeText(value) {
+      copied = value;
+      if (fail) throw new Error('clipboard denied');
+    } } });
+    assert.equal(text(h.copyButton()), label);
+    await h.copy();
+    const button = h.copyButton();
+    assert.equal(text(button), success);
+    assert.equal(button.props['aria-live'], 'polite');
+    assert.equal(button.props['data-copied'], 'true');
+    assert.equal(button.props['data-copy-label'], label);
+    assert.equal(h.f.find(h.panel(), (node) => node.type === 'textarea'), undefined);
+    assert.equal(h.f.find(h.panel(), (node) => node.props?.role === 'status' && /已复制|copied/i.test(text(node))), undefined);
+    assert.doesNotMatch(text(h.panel()), /已复制诊断信息|Diagnostics copied/);
+    fail = true;
+    await h.copy();
+    const manual = h.f.find(h.panel(), (node) => node.type === 'textarea');
+    assert.equal(manual.props.readOnly, true);
+    assert.equal(manual.props.value, copied);
+    assert.equal(text(h.copyButton()), label);
+    assert.equal(h.copyButton().props['data-copied'], undefined);
+  });
+}
+
+for (const change of ['sign-out', 'language', 'release']) {
+  test(`[settings-diagnostics] ignores pending clipboard feedback after a ${change} change`, async (t) => {
+    const pending = deferred();
+    const h = await diagnosticsFixture(t, { clipboard: { writeText: () => pending.promise } });
+    const copying = h.copy();
+    const node = h.component();
+    if (change === 'language') {
+      const language = h.f.find(h.render(), (n) => n.type?.name === 'PreferenceSetting' && n.props.kind === 'language');
+      h.f.find(h.f.render(language.type, language.props), (n) => n.type === 'button' && text(n) === 'English').props.onClick();
+    }
+    const render = () => h.f.render(node.type, { ...node.props,
+      authStatus: change === 'sign-out' ? 'unauthenticated' : 'authenticated',
+      releaseInfo: change === 'release' ? { currentVersion: '1.0.0' } : undefined });
+    render();
+    const writes = h.f.stateWrites.length;
+    pending.resolve();
+    await copying;
+    assert.equal(h.f.stateWrites.length, writes);
+    const button = h.f.find(render(), (n) => n.type === 'button' && n.props['data-copy-label']);
+    assert.equal(text(button), change === 'language' ? 'Copy diagnostics' : '复制诊断信息');
+    assert.equal(button.props['data-copied'], undefined);
+  });
+}
 
 test('[settings-diagnostics] ignores the previous copy and completion after unmount', async (t) => {
   const first = deferred(), last = deferred();
@@ -139,7 +274,7 @@ test('[settings-diagnostics] ignores the previous copy and completion after unmo
   await h.copy();
   first.reject(new Error('late'));
   await previous;
-  assert.match(text(h.panel()), /已复制诊断信息/);
+  assert.equal(text(h.copyButton()), '已复制');
   assert.equal(h.f.find(h.panel(), (node) => node.type === 'textarea'), undefined);
 
   const latest = h.copy();
@@ -243,6 +378,9 @@ test('[settings-diagnostics] displays unified 4-item health check on demand in z
   assert.match(text(cliItem), /未检测到本机 CLI/);
   await h.f.find(cliItem, (node) => node.type === 'button' && text(node) === '复制安装命令').props.onClick();
   assert.equal(copied, 'curl -fsSL https://play.bohrium.com/install.sh | bash');
+  const copiedCli = h.f.find(renderWithQuery(), (node) => node.props?.['data-check'] === 'cli');
+  assert.equal(text(h.f.find(copiedCli, (node) => node.props?.['data-copy-label'] === '复制安装命令')), '已复制');
+  assert.doesNotMatch(text(copiedCli), /已复制到剪贴板/);
   assert.equal(copied.includes('@paper2arm/playground-cli'), false);
 
   // Explicitly incompatible host marks host check as fail and reflects incompatibility in copied diagnostics.
@@ -250,7 +388,7 @@ test('[settings-diagnostics] displays unified 4-item health check on demand in z
   await h.f.find(renderWithQuery(), (node) => node.type === 'button' && text(node) === '重新体检').props.onClick();
   const badHost = renderWithQuery();
   assert.equal(h.f.find(badHost, (node) => node.props?.['data-check'] === 'host').props['data-status'], 'fail');
-  await h.f.find(badHost, (node) => node.type === 'button' && text(node) === '复制诊断信息').props.onClick();
+  await h.copyButton(badHost).props.onClick();
   assert.ok(copied.split('\n').includes('DSH 版本：0.1.9（不兼容，要求 >=0.2.1-rc.5）'));
 
   // Unverified hostCompatible: null with a known old version MUST stay optional/unverified, never pass or "Meets minimum".
@@ -262,7 +400,7 @@ test('[settings-diagnostics] displays unified 4-item health check on demand in z
   assert.match(text(unverifiedHostItem), /未核实/);
   assert.match(text(unverifiedHostItem), /0\.1\.9/);
   assert.doesNotMatch(text(unverifiedHostItem), /已满足最低要求/);
-  await h.f.find(unverifiedOld, (node) => node.type === 'button' && text(node) === '复制诊断信息').props.onClick();
+  await h.copyButton(unverifiedOld).props.onClick();
   assert.ok(copied.split('\n').includes('DSH 版本：0.1.9（未核实，最低要求 >=0.2.1-rc.5）'));
 
   // A failed diagnostics query preserves previously detected prop-supplied credentialDrift and reports transport failure without falsely blaming the CLI.

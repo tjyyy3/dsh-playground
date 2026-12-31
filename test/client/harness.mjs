@@ -1028,8 +1028,13 @@ function renderWithEffects(f, element, render = f.renderElement) {
   };
 }
 
-async function settingsPageFixture(t, { version = null, cliUpdate, configuredBase, view = 'controller', language } = {}) {
-  const f = await clientFixture(t, {}, language ? { localStorage: { getItem: (key) => key === 'dsh-playground.ui-language' ? language : null } } : {});
+async function settingsPageFixture(t, { version = null, cliUpdate, configuredBase, view = 'controller', language, onStoreChange } = {}) {
+  const events = new EventTarget();
+  const f = await clientFixture(t, {}, {
+    ...(language && { localStorage: { getItem: (key) => key === 'dsh-playground.ui-language' ? language : null } }),
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+  }, onStoreChange);
   const main = f.registrations.get('main');
   const props = { ...main.definition.inject(), controllerSelection: { view },
     useControllerTarget: (fn) => fn(null), useWorkspaces: (fn) => fn({ phase: 'ready', items: [] }),
@@ -1064,17 +1069,19 @@ async function settingsPageFixture(t, { version = null, cliUpdate, configuredBas
 }
 
 async function diagnosticsFixture(t, { clipboard, configuredBase = 'https://play.bohrium.com', authStatus = 'authenticated',
-  releaseInfo, browserPlatform = 'Linux x86_64', language } = {}) {
+  releaseInfo, browserPlatform = 'Linux x86_64', language, onStoreChange } = {}) {
   t.mock.getter(globalThis, 'navigator', () => ({ clipboard, platform: browserPlatform }));
-  const h = await settingsPageFixture(t, { configuredBase, language });
+  const h = await settingsPageFixture(t, { configuredBase, language, onStoreChange });
   const component = () => h.f.find(h.render(), (node) => node.type?.name === 'DiagnosticsPanel');
   const render = () => {
     const node = component();
     assert.ok(node, 'settings contains the diagnostics panel');
     return h.f.render(node.type, { ...node.props, authStatus, releaseInfo });
   };
-  const copy = () => buttonLabeled(h.f, render(), '复制诊断信息').props.onClick();
-  return { ...h, component, copy, panel: render, store: h.props.diagnostics };
+  const copyButton = (tree = render()) => h.f.find(tree, (node) => node.type === 'button'
+    && node.props['data-copy-label'] === (language === 'en' ? 'Copy diagnostics' : '复制诊断信息'));
+  const copy = () => copyButton().props.onClick();
+  return { ...h, component, copy, copyButton, panel: render, store: h.props.diagnostics };
 }
 
 const railAccount = 'rail-account';

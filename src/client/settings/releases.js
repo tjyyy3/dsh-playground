@@ -3,6 +3,7 @@ import * as React from 'react';
 import { openableWebUrl } from '../shared/display.js';
 import { h } from '../shared/react.js';
 import { useRequestScope } from '../shared/request-scope.js';
+import { copyButton, useCopyFeedback } from '../shared/clipboard.js';
 import { useDisplayedDiagnostic } from './diagnostics.js';
 import { isEligibleReleaseUpgrade, pinnedReleaseSpec } from './release-checks.js';
 
@@ -74,13 +75,11 @@ function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, 
   const scope = useRequestScope([query]);
   const [info, setInfo] = React.useState(null);
   const [release, setRelease] = React.useState({ status: 'loading' });
-  const [copyStatus, setCopyStatus] = React.useState('');
   const [channelState, setChannelState] = React.useState({ status: 'idle', channel: null });
   const load = async (check, { channel: targetChannel } = {}) => {
     const request = scope.begin('release');
     if (!request) return;
-    scope.abort('copy');
-    setCopyStatus('');
+    resetCopy();
     const timeout = new AbortController();
     const signal = AbortSignal.any([request.signal, timeout.signal]);
     setRelease((current) => ({
@@ -163,7 +162,15 @@ function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, 
   const registryReady = status === 'ready' && release.registry?.status === 'ready';
   const registryUpgrade = registrySource && registryReady && target && comparison === 'upgrade'
     && release.compatible !== false && !release.restartRequired && !release.incomplete;
-  const installSpec = gitSource ? gitSpec : registrySource && registryReady && target && release.compatible !== false ? `dsh-playground@${target.version}` : null;
+  const npmSpec = registryReady && target && release.compatible !== false ? `dsh-playground@${target.version}` : null;
+  const installSpec = gitSource ? gitSpec : registrySource ? npmSpec : null;
+  const showStableRollback = status === 'ready' && comparison === 'downgrade' && target && info?.channel === 'stable' && !target.prerelease;
+  const rollbackSpec = showStableRollback && release.compatible !== false ? (gitSource ? gitSpec : npmSpec) : null;
+  const registryUnverified = status === 'ready' && target && !registryReady
+    && ((registrySource && comparison === 'upgrade') || (showStableRollback && !gitSource));
+  const { feedback, copyText: copySpec, reset: resetCopy } = useCopyFeedback([scope, installSpec, rollbackSpec]);
+  const installCopy = feedback?.key === 'install' ? feedback.status : null;
+  const rollbackCopy = feedback?.key === 'rollback' ? feedback.status : null;
   const specLabel = gitSource ? 'Git spec' : 'npm spec';
   const rateLimited = release.error === 'rate_limited';
   const errorText = {
@@ -180,7 +187,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, 
     unchecked: msg('尚未检查更新。', 'Updates have not been checked yet.'),
     checking: msg('正在检查发布版本…', 'Checking releases…'),
     unavailable: errorText,
-    ready: target && comparison === 'upgrade' && registrySource && !registryReady
+    ready: registryUnverified
       ? release.registry?.status === 'pending'
         ? msg(`npm 已标记 ${targetLabel}，${release.registry.stage === 'tarball' ? '安装包' : '版本元数据'}尚未就绪（404）。请稍后再次检查更新。`, `npm lists ${targetLabel}, but its ${release.registry.stage === "tarball" ? "package" : "version metadata"} is unavailable (404). Check again later.`)
         : msg(`npm 已标记 ${targetLabel}，无法确认版本及安装包是否就绪${release.registry?.error === 'timeout' ? '（检查超时）' : ''}。请检查网络后重试。`, `npm lists ${targetLabel}. Could not verify version and package availability${release.registry?.error === "timeout" ? " (check timed out)" : ""}. Check the network and try again.`)
@@ -188,7 +195,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, 
       : target ? {
       current: msg(`当前已运行此版本（${targetChannel}）。`, `You are running this version (${targetChannel}).`),
       upgrade: msg(`可升级至 ${targetLabel}。`, `Update available: ${targetLabel}.`),
-      downgrade: info?.channel === 'stable' && !target.prerelease
+      downgrade: rollbackSpec
         ? msg(`此渠道最新版本 ${targetLabel} 早于运行版本，DSH 不支持原地降级。降级前请核对兼容性，需退回请先卸载再用右侧命令重装（配置保留）；不操作则待新正式版发布时自动更新。`,
           `The newest release on this channel (${targetLabel}) is older than your running version; DSH does not downgrade in place. Check compatibility first, remove this plugin and reinstall with the button above (settings kept), or stay here until a newer stable release ships.`)
         : msg(`此渠道最新版本 ${targetLabel} 早于运行版本。降级前请核对兼容性；DSH 更新操作不接受旧版本。`, `The newest release on this channel (${targetLabel}) is older than your running version. Check compatibility before downgrading. DSH updates require a newer version.`),
@@ -198,30 +205,20 @@ function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, 
 
   const showTarget = status === 'ready' && comparison === 'upgrade' && target && release.compatible !== false
     && !info?.restartRequired && (!registrySource || registryReady);
-  const showStableRollback = status === 'ready' && comparison === 'downgrade' && target && info?.channel === 'stable' && !target.prerelease;
-  const rollbackSpec = showStableRollback && release.compatible !== false
-    ? (gitSource ? gitSpec : `dsh-playground@${target.version}`) : null;
   const npmRegistryTip = msg(
     '提示：如果 DSH 使用了自定义 npm 镜像源，刚发布的版本可能存在同步延迟；可稍后检查，或改用官方源 https://registry.npmjs.org。',
     'Tip: Custom npm mirror registries may lag behind newly published versions. Try again later or use the official registry (https://registry.npmjs.org).',
   );
   const showRegistryFailureTip = registrySource && (
-    (status === 'ready' && comparison === 'upgrade' && !registryReady)
+    registryUnverified
     || (status === 'unavailable' && ['failed', 'timeout'].includes(release.error))
     || ['failed', 'unavailable'].includes(installState)
   );
   const showManualRegistryTip = !showRegistryFailureTip && (
     (registryUpgrade && !release.canInstall)
-    || (showStableRollback && !gitSource)
+    || (rollbackSpec && !gitSource)
   );
-  const copySpec = async (spec) => {
-    const request = scope.begin('copy');
-    if (!request) return;
-    try { await navigator.clipboard.writeText(spec); if (request.isCurrent()) setCopyStatus('copied'); }
-    catch { if (request.isCurrent()) setCopyStatus('failed'); }
-    finally { request.finish(); }
-  };
-  const visibleFailure = status === 'unavailable' || (status === 'ready' && comparison === 'upgrade' && target && registrySource && !registryReady);
+  const visibleFailure = status === 'unavailable' || registryUnverified;
   useDisplayedDiagnostic(diagnostics, 'releases', visibleFailure ? statusText : '', release);
   React.useLayoutEffect(() => { onDiagnosticRelease?.({ info, status }); }, [info, status, onDiagnosticRelease]);
   const updateAvailable = status === 'ready' ? isEligibleReleaseUpgrade(release) : null;
@@ -285,8 +282,12 @@ function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, 
             h('div', { className: 'pg-release-version pg-release-target' }, h('small', null, showTarget ? msg('可更新至', 'Available version') : showStableRollback ? msg('最新正式版', 'Latest stable') : msg('上次检查', 'Last checked')), h('strong', null, target.version))) : null),
         h('div', { className: 'pg-release-actions' },
           canReadNotes ? h('a', { className: 'pg-button', href: notesUrl, target: '_blank', rel: 'noopener noreferrer' }, msg('发布说明', 'Release notes')) : null,
-          rollbackSpec ? h('button', { type: 'button', className: 'pg-button', onClick: () => copySpec(rollbackSpec) },
-            copyStatus === 'copied' ? msg('✓ 已复制正式版命令', '✓ Copied stable spec') : msg('复制正式版安装命令', 'Copy stable install spec')) : null,
+          rollbackSpec ? copyButton({ label: msg('复制正式版安装命令', 'Copy stable install spec'),
+            copied: rollbackCopy === 'copied', copiedLabel: msg('✓ 已复制正式版命令', '✓ Copied stable spec'),
+            onClick: () => copySpec(rollbackSpec, 'rollback') }) : null,
+          rollbackCopy === 'fallback' ? h('span', { role: 'status', className: 'pg-note' },
+            msg('无法复制，请手动复制正式版安装命令。', 'Could not copy. Select and copy the stable install spec manually.'),
+            ' ', h('code', { className: 'pg-release-spec' }, rollbackSpec)) : null,
           registryUpgrade && release.canInstall
             ? h('button', { type: 'button', className: 'pg-button pg-primary', disabled: scope.pending('install') || ['restart-required', 'applied'].includes(installState),
               onClick: async () => {
@@ -359,7 +360,9 @@ function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, 
       }[info.source] || info.sourceHint)) : null,
       installSpec ? h(React.Fragment, null,
         h('code', { className: 'pg-release-spec' }, installSpec),
-        h('button', { type: 'button', className: 'pg-button', onClick: () => copySpec(installSpec) }, msg(`复制 ${specLabel}`, `Copy ${specLabel}`)), h('span', { role: 'status', className: 'pg-note'  }, copyStatus === 'copied' ? msg(`已复制 ${specLabel}`, `Copied ${specLabel}`) : copyStatus === 'failed' ? msg(`无法复制，请选择上方 ${specLabel} 后复制。`, `Could not copy. Select the ${specLabel} above and copy it manually.`) : '')) : null,
+        copyButton({ label: msg(`复制 ${specLabel}`, `Copy ${specLabel}`), copied: installCopy === 'copied', onClick: () => copySpec(installSpec, 'install') }),
+        h('span', { role: 'status', className: 'pg-note' }, installCopy === 'fallback'
+          ? msg(`无法复制，请选择上方 ${specLabel} 后复制。`, `Could not copy. Select the ${specLabel} above and copy it manually.`) : '')) : null,
       registryUpgrade && !release.canInstall ? h('p', { className: 'pg-note' }, msg('npm 版本及公开安装包已就绪。手动更新时，先在 DSH 插件管理器卸载本插件，再使用上方 npm spec 重新安装，可能提示重启。插件配置会保留。', 'The npm version and public package are ready. To update manually, remove this plugin and reinstall with the npm spec above. Restart if prompted. Your plugin settings are retained.')) : null,
       showManualRegistryTip ? h('p', { className: 'pg-note pg-release-registry-tip' }, npmRegistryTip) : null,
       target && gitSource && !gitSpec ? h('p', { className: 'pg-note' }, msg('此 Release 未提供完整 commit SHA，无法生成固定 Git spec。', 'This release lacks a full commit SHA, so a pinned Git spec is unavailable.')) : null));

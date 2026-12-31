@@ -352,6 +352,7 @@ function myWork({ readinessId, workspace, health, diagnostics, checking, canChec
   const { finalScore, referenceScore, scoring } = attemptScore(latest);
   const score = formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax);
   const signedIn = authStatus === 'authenticated';
+  const heatmapStatus = !activity ? 'loading' : activity.failed ? 'error' : activity.partial ? 'partial' : 'ready';
   const latestText = latest
     ? '#' + latest.id + (Number.isFinite(finalScore) ? ' · ' + score
       : referenceScore !== undefined ? msg(' · 参考分 ', ' · Reference score ') + score : '')
@@ -378,13 +379,14 @@ function myWork({ readinessId, workspace, health, diagnostics, checking, canChec
           h('div', null, h('dt', null, msg('累计提交', 'Submissions')), h('dd', null, subValue)),
           h('div', null, h('dt', null, msg('派出的任务', 'Dispatched tasks')),
             h('dd', { title: workspace?.title || workspace?.workspaceId }, taskValue))),
+        signedIn
+          ? h(ContributionHeatmap, { days: activity?.days, status: heatmapStatus,
+            now, onOpenStarfield: actions.submissions })
+          : h('p', { className: 'pg-note pg-home-heatmap-signed-out' },
+            msg('登录 Playground 后展示近 26 周解题热力图。', 'Sign in to Playground to see your 26-week activity heatmap.')),
         latestText ? h('p', { className: 'pg-home-work-latest' },
           h('span', null, msg('最近提交', 'Latest submission')),
           h('strong', null, latestText)) : null,
-        signedIn
-          ? h(ContributionHeatmap, { days: activity && !activity.failed ? activity.days : null, now, onOpenStarfield: actions.submissions })
-          : h('p', { className: 'pg-note pg-home-heatmap-signed-out' },
-            msg('登录 Playground 后展示近 26 周解题热力图。', 'Sign in to Playground to see your 26-week activity heatmap.')),
         h(MyWorkHealth, {
           summary: health,
           diagnostics,
@@ -492,7 +494,9 @@ export function HomePanel({ active = true, sections, revision = 0, query, accoun
       if (!abort.signal.aborted) {
         setAttempt({ account, webBase, value: latestAttempt(result, account), activity: personalActivity(result, account, webBase) });
       }
-    }).catch(() => {});
+    }).catch(() => {
+      if (!abort.signal.aborted) setAttempt({ account, webBase, activity: { failed: true } });
+    });
     return () => abort.abort();
   }, [active, query, controllerId, authStatus, account, webBase, revision]);
 
@@ -547,7 +551,7 @@ export function HomePanel({ active = true, sections, revision = 0, query, accoun
       myWork({ readinessId, workspace, health, diagnostics, checking, canCheck, runCheck, checkCli, copyState, copyInstallCommand,
         controllerId, taskRows, authStatus, now,
         latest: authStatus === 'authenticated' && attempt?.account === account && attempt?.webBase === webBase ? attempt?.value : undefined,
-        activity: authStatus === 'authenticated' && attempt?.account === account && attempt?.webBase === webBase ? attempt?.activity : undefined,
+        activity: account == null ? { failed: true } : attempt?.account === account && attempt.webBase === webBase ? attempt.activity : undefined,
         actions, savedList })),
     competitionsSection(sections.competitions, now, actions),
     latestSection || feedSection ? h('div', { className: 'pg-home-lists' }, latestSection, feedSection) : null,

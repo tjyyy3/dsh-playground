@@ -215,10 +215,50 @@ test('release settings display running and disk versions and copy the pinned Git
   assert.deepEqual(copied, [target.gitSpec]);
   assert.deepEqual(panel.calls.map(({ method, input }) => [method, input.check]), [['playgroundQueries/query', false], ['playgroundQueries/query', true]]);
   assert.equal(panel.writes.length, 1);
-  assert.match(text(panel.render()), /已复制 Git spec/);
+  assert.ok(buttonLabeled(panel, panel.render(), '已复制'));
   await panel.check();
   assert.ok(text(panel.render()).includes(nextTarget.gitSpec));
-  assert.doesNotMatch(text(panel.render()), /已复制 Git spec/);
+  assert.doesNotMatch(text(panel.render()), /已复制/);
+});
+
+test('Git copy feedback follows the exact SHA and button across a pending refresh', async (t) => {
+  const first = releaseTarget('0.4.4');
+  const replacement = releaseTarget(first.version, { gitSpec: `github:tjyyy3/dsh-playground#${'b'.repeat(40)}` });
+  const refresh = deferred();
+  const write = deferred();
+  const copied = [];
+  t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { writeText: (value) => {
+    copied.push(value);
+    return write.promise;
+  } } }));
+  let checks = 0;
+  const panel = await releasePanel(t, (input) => {
+    if (!input.check) return releaseReply(input);
+    if (++checks === 1) return releaseReply(input, { target: first, comparison: 'downgrade' });
+    return refresh.promise;
+  });
+  await panel.check();
+  const checking = panel.check();
+  const copying = buttonLabeled(panel, panel.render(), '复制 Git spec').props.onClick();
+  assert.deepEqual(copied, [first.gitSpec]);
+  refresh.resolve(releaseReply({ check: true }, { target: replacement, comparison: 'downgrade' }));
+  await checking;
+  assert.ok(text(panel.render()).includes(replacement.gitSpec));
+  const writes = panel.stateWrites.length;
+  write.resolve();
+  await copying;
+  assert.equal(panel.stateWrites.length, writes);
+  const tree = panel.render();
+  assert.ok(buttonLabeled(panel, tree, '复制 Git spec'));
+  assert.ok(buttonLabeled(panel, tree, '复制正式版安装命令'));
+  assert.doesNotMatch(text(tree), /已复制/);
+  await buttonLabeled(panel, tree, '复制 Git spec').props.onClick();
+  assert.equal(buttonLabeled(panel, panel.render(), '已复制').props['data-copy-label'], '复制 Git spec');
+  assert.ok(buttonLabeled(panel, panel.render(), '复制正式版安装命令'));
+  await buttonLabeled(panel, panel.render(), '复制正式版安装命令').props.onClick();
+  assert.ok(buttonLabeled(panel, panel.render(), '✓ 已复制正式版命令'));
+  assert.ok(buttonLabeled(panel, panel.render(), '复制 Git spec'));
+  assert.deepEqual(copied, [first.gitSpec, replacement.gitSpec, replacement.gitSpec]);
 });
 
 test('release settings copy only the confirmed exact npm version for a registry install', async (t) => {
@@ -237,7 +277,7 @@ test('release settings copy only the confirmed exact npm version for a registry 
   assert.match(text(panel.render()), /公开安装包已就绪.*先在 DSH 插件管理器卸载.*配置会保留/);
   await panel.find(panel.render(), (node) => node.type === 'button' && text(node) === '复制 npm spec').props.onClick();
   assert.deepEqual(copied, ['dsh-playground@0.6.0-beta.2']);
-  assert.match(text(panel.render()), /已复制 npm spec/);
+  assert.equal(buttonLabeled(panel, panel.render(), '已复制').props['data-copy-label'], '复制 npm spec');
   await panel.check();
   const stable = findAll(panel.render(), (node) => node.type === 'code').map(text);
   assert.deepEqual(stable, ['dsh-playground@0.6.0']);
@@ -290,7 +330,9 @@ test('registry settings recommend manual reinstallation only for an upgrade that
     restartRequired: false, ...(input.check ? { registry: { status: 'ready' }, compatible: true, canInstall: false, ...cases.shift() } : {}) }));
   const recommendations = [];
   while (cases.length) {
+    const current = cases[0].comparison === 'current';
     await panel.check();
+    if (current) assert.ok(buttonLabeled(panel, panel.render(), '复制 npm spec'));
     recommendations.push(/先在 DSH 插件管理器卸载/.test(text(panel.render())));
   }
   assert.deepEqual(recommendations, [false, false, false, false, true]);
@@ -427,7 +469,7 @@ test('switching a beta install to stable checks the latest stable release, offer
       return { ok: true, value: { ok: true, channel } };
     }
     return releaseReply(input, { channel, source: 'registry', currentVersion: '0.8.0-beta.1',
-      ...(input.check ? { target: stableTarget, comparison: 'downgrade', compatible: true } : {}) });
+      ...(input.check ? { target: stableTarget, comparison: 'downgrade', compatible: true, registry: { status: 'ready' } } : {}) });
   });
   await buttonLabeled(panel, panel.render(), '正式版').props.onClick();
   const tree = panel.render();
@@ -435,9 +477,38 @@ test('switching a beta install to stable checks the latest stable release, offer
   assert.match(text(tree), /最新正式版\s*0\.7\.0/);
   assert.match(text(tree), /早于运行版本.*不支持原地降级.*卸载再用右侧命令重装/);
   assert.doesNotMatch(text(tree), /正在重载配置|正在按新渠道检查更新/);
-  await buttonLabeled(panel, tree, '复制正式版安装命令').props.onClick();
+  const rollback = buttonLabeled(panel, tree, '复制正式版安装命令');
+  assert.equal(rollback.props['aria-live'], 'polite');
+  assert.equal(rollback.props['data-copy-label'], '复制正式版安装命令');
+  await rollback.props.onClick();
   assert.equal(copied, 'dsh-playground@0.7.0');
-  assert.ok(buttonLabeled(panel, panel.render(), '✓ 已复制正式版命令'));
+  const success = buttonLabeled(panel, panel.render(), '✓ 已复制正式版命令');
+  assert.equal(success.props['data-copy-label'], rollback.props['data-copy-label']);
+  assert.equal(success.props['data-copied'], 'true');
+  assert.equal(success.props['aria-live'], 'polite');
+});
+
+test('npm rollback requires a verified registry package and shows denied copy beside the rollback button', async (t) => {
+  t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { writeText: async () => { throw new Error('denied'); } } }));
+  let registry;
+  const panel = await releasePanel(t, (input) => releaseReply(input, {
+    source: 'registry', channel: 'stable', currentVersion: '0.8.0-beta.1', restartRequired: false,
+    ...(input.check ? { target: releaseTarget('0.7.0'), comparison: 'downgrade', compatible: true, registry } : {}),
+  }));
+  for (registry of [undefined, { status: 'pending', stage: 'version' }, { status: 'error', stage: 'tarball' }]) {
+    await panel.check();
+    assert.doesNotMatch(text(panel.render()), /复制正式版安装命令|复制 npm spec|dsh-playground@|卸载再用/);
+  }
+  assert.match(text(panel.render()), /无法确认版本及安装包/);
+  registry = { status: 'ready' };
+  await panel.check();
+  await buttonLabeled(panel, panel.render(), '复制正式版安装命令').props.onClick();
+  const tree = panel.render();
+  const actions = panel.find(tree, (node) => node.props?.className === 'pg-release-actions');
+  const fallback = panel.find(actions, (node) => node.props?.role === 'status');
+  assert.match(text(fallback), /无法复制.*手动复制/);
+  assert.equal(text(panel.find(fallback, (node) => node.type === 'code')), 'dsh-playground@0.7.0');
+  assert.doesNotMatch(text(panel.find(tree, (node) => node.type === 'details')), /无法复制|已复制/);
 });
 
 test('the channel switch preserves config saving intent on a transport loss', async (t) => {

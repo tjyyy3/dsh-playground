@@ -843,7 +843,7 @@ test('[onboarding] copying the upgrade request leaves execution in the user’s 
   const h = await settingsPageFixture(t);
   const section = h.renderCli;
   const guide = () => h.f.find(section(), (node) => node.props?.className === 'pg-settings-cli-guide');
-  const copy = () => h.f.find(guide(), buttonLabelled('复制请求'));
+  const copy = () => h.f.find(guide(), (node) => node.type === 'button' && node.props['data-copy-label'] === '复制请求');
   const copyStatus = () => h.f.find(guide(), (node) => node.props?.role === 'status');
   const guidance = /粘贴到助手对话.*按本机安装方式拟定方案.*等你确认后再执行/;
   h.props.query = () => assert.fail('Copying the request must not call the Host');
@@ -868,15 +868,21 @@ test('[onboarding] copying the upgrade request leaves execution in the user’s 
   assert.match(copied, /等我确认后再升级/);
   assert.match(copied, /playground --version/);
   assert.match(copied, /guide\/reference\.md#install-or-update-the-playground-cli/);
-  assert.match(text(copyStatus()), /已复制.*✓/);
+  assert.equal(text(copy()), '已复制');
+  assert.equal(text(copyStatus()), '');
+  const manual = () => h.f.find(section(), (node) => node.type === 'textarea');
+  assert.equal(manual(), undefined);
 
   denied = true;
   await copy().props.onClick();
-  assert.match(text(section()), /无法复制，可打开安装或更新说明/);
+  assert.match(text(section()), /无法复制，请手动复制下方请求/);
+  assert.equal(manual().props.readOnly, true);
+  assert.equal(manual().props.value, copied);
   assert.doesNotMatch(text(section()), /已复制/);
 
   denied = false;
   await copy().props.onClick();
+  assert.equal(manual(), undefined);
   h.getPage().props.onBack();
   h.render();
   h.open();
@@ -899,6 +905,21 @@ test('[onboarding] copying the upgrade request leaves execution in the user’s 
   assert.equal(copy(), undefined);
 });
 
+test('English CLI copy denial preserves the entire upgrade request for manual copying', async (t) => {
+  let attempted;
+  t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { writeText(value) {
+    attempted = value;
+    throw new Error('denied');
+  } } }));
+  const h = await settingsPageFixture(t, { language: 'en', cliUpdate: { current: '1.0.0', latest: '1.0.1' } });
+  await buttonLabeled(h.f, h.renderCli(), 'Copy the request').props.onClick();
+  const fallback = h.f.find(h.renderCli(), (node) => node.type === 'textarea');
+  assert.equal(fallback.props.readOnly, true);
+  assert.equal(fallback.props.value, attempted);
+  assert.match(attempted, /^Help me upgrade.*playground --version.*\nhttps:.*#install-or-update-the-playground-cli$/);
+  assert.doesNotMatch(text(h.renderCli()) + attempted, /\p{Script=Han}/u);
+});
+
 test('[onboarding] a pending CLI check leaves the current advisory and copy result visible', async (t) => {
   const clipboard = deferred();
   const probe = deferred();
@@ -906,12 +927,12 @@ test('[onboarding] a pending CLI check leaves the current advisory and copy resu
   const h = await settingsPageFixture(t, { cliUpdate: { current: '1.0.0', latest: '1.0.1' } });
   h.props.query = () => probe.promise;
   const section = h.renderCli;
-  const copying = h.f.find(section(), buttonLabelled('复制请求')).props.onClick();
+  const copying = buttonLabeled(h.f, section(), '复制请求').props.onClick();
   const checking = h.checkLocalCli();
   assert.match(text(section()), /正在检测.*CLI 需更新.*复制请求/);
   clipboard.resolve();
   await copying;
-  assert.match(text(section()), /再执行。.*已复制/);
+  assert.match(text(section()), /已复制.*再执行。/);
   probe.resolve({ status: 'runnable', version: '1.0.0' });
   await checking;
   assert.match(text(section()), /可运行.*CLI 需更新.*已复制/);

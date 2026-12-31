@@ -212,7 +212,7 @@ test('controller starters only fill on selection and can copy without altering t
   const render = () => f.renderScoped(provider(), dock, { sessionId: 'A', input });
   const overlay = (sessionId = 'A') => f.renderScoped(provider(), preview, { sessionId });
   const renderPreview = (sessionId = 'A') => f.find(overlay(sessionId), (node) => node.props?.['data-visible'] === true);
-  const button = (label) => f.find(render(), buttonLabelled(label));
+  const button = (label) => f.find(render(), (node) => node.type === 'button' && text(node) === label);
   const click = (label) => button(label).props.onClick();
   assert.equal(findAll(render(), (node) => node.type === 'button').length, 2);
   assert.deepEqual(requests, []);
@@ -242,14 +242,14 @@ test('controller starters only fill on selection and can copy without altering t
   const prompt = requests[0][1];
   assert.match(prompt, /\[challenge ID\].*Wait for my confirmation/);
   assert.match(text(render()), /Edit it before sending/);
-  assert.equal(f.find(render(), buttonLabelled('Copy suggestion')), undefined);
+  assert.equal(button('Copy suggestion'), undefined);
   click('Assign baseline run');
   assert.match(requests.at(-1)[1], /\[challenge ID\].*registered workspace/i);
   input = { draft: requests.at(-1)[1] };
   result = 'replaced';
   click('Explain & plan validation');
   assert.match(requests.at(-1)[1], /\[challenge ID\].*validation plan/);
-  assert.equal(f.find(render(), buttonLabelled('Copy suggestion')), undefined);
+  assert.equal(button('Copy suggestion'), undefined);
   const copied = [];
   let denied = false;
   t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { async writeText(value) {
@@ -271,18 +271,18 @@ test('controller starters only fill on selection and can copy without altering t
   assert.deepEqual(copied, [prompt, prompt]);
   input = { draft: prompt, attachmentIds: [] };
   click('Explain & plan validation');
-  assert.equal(f.find(render(), buttonLabelled('Copy suggestion')), undefined);
+  assert.equal(button('Copy suggestion'), undefined);
   copied.length = 0;
   for (const fallback of ['preserved', 'blocked', 'stale']) {
     result = fallback;
     click('Explain & plan validation');
-    assert.ok(f.find(render(), buttonLabelled('Copy suggestion')));
+    assert.ok(button('Copy suggestion'));
   }
   assert.deepEqual(copied, []);
   await click('Copy suggestion');
   assert.deepEqual(copied, [prompt]);
   denied = true;
-  await click('Copy suggestion');
+  await click('Copied');
   assert.ok(text(render()).includes(prompt));
   assert.equal(requests.length, 11);
   assert.ok(requests.every(([id]) => id === 'A'));
@@ -949,6 +949,80 @@ test('an explicit controller result changes the selected workspace in the mounte
   assert.equal(expectedSession(), 'main-one');
 });
 
+for (const phase of ['dispatch', 'navigation', 'retry', 'linked tasks']) {
+  test(`handoff ignores late ${phase} after another workspace opens`, async (t) => {
+    const pending = deferred();
+    let navigating = false;
+    let attempts = 0;
+    const h = await controllerHandoffHarness(t, {
+      workspaceId: 'one',
+      inspections: { one: existingController('main-one'), two: existingController('main-two') },
+      dispatch: (input) => phase === 'dispatch' ? pending.promise : phase === 'linked tasks'
+        ? { kind: 'linked', sessionId: input.sessionId, childIds: ['child'] } : admittedController(input),
+      navigate: async (id) => {
+        if (!navigating || id !== 'main-one') return;
+        if (phase === 'retry' && attempts++ === 0) throw new Error('retry');
+        if (phase === 'navigation' || phase === 'retry') return pending.promise;
+      },
+      controllerChallengeTasks: () => pending.promise,
+    });
+    h.cardButton().props.onClick();
+    navigating = true;
+    let sending = h.modalButton('确认交给主控').props.onClick();
+    if (phase === 'retry') {
+      await sending;
+      sending = h.modalButton('打开主控对话').props.onClick();
+    }
+    await settle();
+    const tool = h.f.registrations.get('playground_open_controller');
+    const result = h.f.render(tool.Component, { ...tool.definition.inject(), phase: 'result',
+      toolName: 'playground_open_controller', t: (key) => key,
+      block: { meta: { playground: { ok: true, sessionId: 'main-two', workspaceId: 'two' } } } });
+    h.f.find(result, buttonLabelled('打开主控对话')).props.onClick();
+    await h.refresh();
+    await h.refresh();
+    assert.equal(h.modal(), undefined);
+    const writes = h.f.stateWrites.length;
+    const calls = h.calls.length;
+    if (phase === 'retry') pending.reject(new Error('late failure'));
+    else pending.resolve(admittedController({ sessionId: 'main-one' }));
+    await sending;
+    assert.equal(h.calls.length, calls);
+    assert.equal(h.f.stateWrites.length, writes);
+    assert.equal(h.f.find(h.view(), (node) => node.props?.name === 'playground.controller.session').props.data.expectedId, 'main-two');
+    assert.equal(h.modal(), undefined);
+  });
+}
+
+test('handoff dispatch completion after unmount cannot open a controller or update state', async (t) => {
+  const pending = deferred();
+  const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController('main-one') },
+    dispatch: () => pending.promise });
+  h.cardButton().props.onClick();
+  const sending = h.modalButton('确认交给主控').props.onClick();
+  h.f.unmount(h.f.registrations.get('main').Component);
+  const writes = h.f.stateWrites.length;
+  pending.resolve(admittedController({ sessionId: 'main-one' }));
+  await sending;
+  assert.equal(h.f.stateWrites.length, writes);
+  assert.equal(h.calls.some(([name]) => name === 'open'), false);
+});
+
+test('AuthoringPanel receives the live auth status including transient checks', async (t) => {
+  const f = await clientFixture(t);
+  const main = f.registrations.get('main');
+  const props = { ...main.definition.inject(), controllerSelection: { view: 'author' },
+    useControllerTarget: (select) => select(null),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [] }),
+    useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null };
+  const panel = (name) => f.find(f.render(main.Component, props), (node) => node.type?.name === name).props;
+  assert.equal(panel('AuthoringPanel').authStatus, 'checking');
+  for (const status of ['authenticated', 'checking', 'unavailable', 'unauthenticated']) {
+    panel('AuthStatusPanel').onStatusChange(status, status === 'authenticated' ? { id: 'author' } : undefined, noticeScope);
+    assert.equal(panel('AuthoringPanel').authStatus, status);
+  }
+});
+
 test('catalog confirms the selected workspace controller before handing off and opening the conversation tab', async (t) => {
   let admit;
   const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController('main-one') },
@@ -1503,11 +1577,17 @@ for (const result of ['blocked', 'stale']) {
     assert.equal(id, 'main-one');
     assert.match(prompt, /Optics.*optics.*1 local task.*reuse existing.*latest attempt and scoring feedback.*No submissions.*My goal/s);
     assert.doesNotMatch(prompt, /Best score|SOTA|Known submissions|Latest attempt #|undefined|null|NaN|[\u4e00-\u9fff]/);
-    const notice = h.f.find(fallback, (node) => node.props?.role === 'status' && text(node).includes('Could not prefill'));
+    const notice = h.f.find(fallback, (node) => node.props?.className === 'pg-controller-delegation-notice' && text(node).includes('Could not prefill'));
+    const message = h.f.find(notice, (node) => node.props?.role === 'status');
+    assert.match(text(message), /Could not prefill/);
+    assert.equal(buttonLabeled(h.f, message, 'Copy prompt'), undefined);
     assert.doesNotMatch(text(notice), /[\u4e00-\u9fff]/);
     assert.deepEqual(copied, []);
     await buttonLabeled(h.f, notice, 'Copy prompt').props.onClick();
     assert.deepEqual(copied, [prompt]);
+    const success = buttonLabeled(h.f, h.f.render(Component, content().props), '✓ Copied');
+    assert.equal(success.props['data-copy-label'], 'Copy prompt');
+    assert.equal(success.props['aria-live'], 'polite');
     h.f.find(notice, (node) => node.props?.['aria-label'] === 'Dismiss notice').props.onClick();
     assert.equal(content().props.pendingDraft, null);
     assert.deepEqual(h.dispatchCalls(), []);

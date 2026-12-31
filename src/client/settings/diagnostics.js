@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store';
 import { cleanDetail } from '../../../lib/redaction.js';
 import { useFeedbackLink } from '../shared/feedback.js';
 import {
@@ -15,7 +16,7 @@ import {
 } from '../shared/health-check.js';
 import { currentLanguage, msg } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
-import { useRequestScope } from '../shared/request-scope.js';
+import { copyButton, useCopyFeedback } from '../shared/clipboard.js';
 import { webRootOf } from '../shared/web-address.js';
 
 const sourceLabels = {
@@ -34,8 +35,10 @@ const failureReasons = [
 const conventionalFiles = ['bundle.zip', 'arm_manifest.json'];
 
 export function createDiagnostics() {
-  const errors = [];
+  const errors = createSnapshotStore([]);
   return {
+    subscribe: errors.subscribe,
+    getSnapshot: errors.getSnapshot,
     recordDetail(source, displayedText) {
       if (!Object.hasOwn(sourceLabels, source)) return;
       const cleaned = cleanDetail(displayedText);
@@ -46,10 +49,10 @@ export function createDiagnostics() {
       const files = (cleaned.match(/(?<![\w./\\-])[\w.-]+\.(?:zip|json)(?![\w./\\-])/g) ?? [])
         .filter((name) => conventionalFiles.includes(name));
       const detail = (label) => Array.from([label, ...new Set(files)].join(' · ')).slice(0, 200).join('');
-      errors.unshift({ time: new Date().toISOString(), source, detail: [detail(zh), detail(en)] });
-      if (errors.length > 5) errors.pop();
+      const entry = { time: new Date().toISOString(), source, detail: [detail(zh), detail(en)] };
+      errors.set([entry, ...errors.getSnapshot().slice(0, 4)]);
     },
-    recent() { return errors.slice(); },
+    recent() { return errors.getSnapshot().slice(); },
   };
 }
 
@@ -64,7 +67,7 @@ export function useDisplayedDiagnostic(diagnostics, source, description, event) 
 
 const valueFor = (labels, key) => Object.hasOwn(labels, key) ? labels[key] : undefined;
 
-function summary({ diagnostics, releaseInfo, releaseStatus, configuredBase, authStatus, browser, cliDiag, credentialDrift, envDiag }) {
+function summary({ recent, releaseInfo, releaseStatus, configuredBase, authStatus, browser, cliDiag, credentialDrift, envDiag }) {
   const missing = msg('未提供', 'Not provided');
   const releaseMissing = !releaseInfo && (!releaseStatus || releaseStatus === 'loading' || releaseStatus === 'checking')
     ? msg('读取中', 'Loading') : missing;
@@ -73,11 +76,9 @@ function summary({ diagnostics, releaseInfo, releaseStatus, configuredBase, auth
     git_unpinned: msg('Git（未固定提交）', 'Git (unpinned)'),
     file: msg('本地文件或安装包', 'Local file or archive'), link: msg('本地链接', 'Local link'),
   };
-  const recent = diagnostics?.recent() ?? [];
   const cliText = cliDiag ? cliVersionLabel(cliDiag, { forSummary: true }) : undefined;
   const driftText = driftStatusLabel(credentialDrift);
   return [
-    [msg('生成时间', 'Generated at'), new Date().toISOString()],
     [msg('界面语言', 'Interface language'), currentLanguage()],
     [msg('系统', 'System'), browserSystem(browser) ?? missing],
     [msg('DSH 版本', 'DSH version'), hostVersionSummary(envDiag)],
@@ -100,12 +101,11 @@ function summary({ diagnostics, releaseInfo, releaseStatus, configuredBase, auth
 
 export function DiagnosticsPanel(props) {
   const {
-    query, cliResult, cliUpdate, checkCli, credentialDrift, authStatus, authReason,
+    diagnostics, query, cliResult, cliUpdate, checkCli, credentialDrift, authStatus, authReason,
     workspace, inspection, diagnosticsResult, diagnosticsChecking, onRunDiagnostics, diagnosticsQuery, onDiagnosticsResult,
     onOpenAccount, onOpenUpdates, onSelectWorkspace, onRecheckSubagent,
   } = props;
-  const scope = useRequestScope([]);
-  const [copyResult, setCopyResult] = React.useState(null);
+  const recent = React.useSyncExternalStore(diagnostics.subscribe, diagnostics.getSnapshot, diagnostics.getSnapshot);
   const feedback = useFeedbackLink({ copyOnOpenFailure: false });
   const { diagnostics: envDiag, checking: checkingDiag, runCheck } = useEnvironmentDiagnostics({
     query,
@@ -128,28 +128,18 @@ export function DiagnosticsPanel(props) {
     credentialDrift,
   });
 
-  const copy = async () => {
-    const request = scope.begin('copy');
-    if (!request) return;
-    const browser = globalThis.navigator;
-    const value = summary({
-      ...props,
-      authStatus: health.effectiveAuthStatus,
-      browser,
-      cliDiag: health.cliDiag,
-      credentialDrift: health.effectiveDrift,
-      envDiag,
-    });
-    setCopyResult(null);
-    try {
-      await browser.clipboard.writeText(value);
-      if (request.isCurrent()) setCopyResult({ copied: true });
-    } catch {
-      if (request.isCurrent()) setCopyResult({ value });
-    } finally {
-      request.finish();
-    }
-  };
+  const report = summary({
+    ...props,
+    recent,
+    authStatus: health.effectiveAuthStatus,
+    browser: globalThis.navigator,
+    cliDiag: health.cliDiag,
+    credentialDrift: health.effectiveDrift,
+    envDiag,
+  });
+  // The timestamp belongs to the click, not the identity of the current report.
+  const { feedback: copyResult, copyText } = useCopyFeedback([authStatus, report]);
+  const copy = () => copyText(msg('生成时间：', 'Generated at: ') + new Date().toISOString() + '\n' + report);
 
   const label = msg('诊断信息', 'Diagnostics');
   return h(React.Fragment, null,
@@ -176,12 +166,11 @@ export function DiagnosticsPanel(props) {
             idleLabel: msg('检测环境', 'Run check'),
             checkingLabel: msg('正在检测…', 'Checking…'),
           }),
-          h('button', { type: 'button', className: 'pg-button', onClick: copy }, msg('复制诊断信息', 'Copy diagnostics')),
+          copyButton({ label: msg('复制诊断信息', 'Copy diagnostics'), copied: copyResult?.status === 'copied', onClick: copy }),
           feedback.link)),
       feedback.fallback),
-    copyResult?.copied ? h('p', { className: 'pg-note', role: 'status' }, msg('已复制诊断信息', 'Diagnostics copied')) : null,
-    copyResult?.value ? h('label', { className: 'pg-settings-field' },
+    copyResult?.status === 'fallback' ? h('label', { className: 'pg-settings-field' },
       msg('无法访问剪贴板。请选中文本手动复制。', 'Clipboard access failed. Select and copy the text manually.'),
-      h('textarea', { className: 'pg-input pg-settings-diagnostics-text', rows: 8, 'aria-label': label,
+      h('textarea', { className: 'pg-input pg-settings-copy-text', rows: 8, 'aria-label': label,
         value: copyResult.value, readOnly: true })) : null);
 }
