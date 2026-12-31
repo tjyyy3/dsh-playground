@@ -708,6 +708,19 @@ test('v1 state and wire schemas preserve partial archived checks, receipts and e
   }
 });
 
+test('v1 state and wire schemas preserve legacy new-submission arguments and reject empty receipt IDs', () => {
+  for (const attempt_id of [0, '']) {
+    const state = { ...workflowProjection.init(), prepared: { args: { challenge_id: 'a', attempt_id } } };
+    assert.deepEqual(workflowProjection.stateSchema.parse(state), state);
+    const view = workflowProjection.wire.view(state);
+    assert.deepEqual(workflowProjection.wire.viewSchema.parse(view), view);
+
+    const invalid = { ...workflowProjection.init(), receipt: { attemptId: attempt_id } };
+    assert.equal(workflowProjection.stateSchema.safeParse(invalid).success, false);
+    assert.equal(workflowProjection.wire.viewSchema.safeParse(workflowProjection.wire.view(invalid)).success, false);
+  }
+});
+
 test('v1 state schema round-trips a replayed handoff, recovery and per-challenge receipt', () => {
   const challengeId = 'a';
   const materials = { outputs_path: 'outputs', manifest_path: 'manifest.json', future: ['extra'] };
