@@ -352,6 +352,7 @@ function myWork({ readinessId, workspace, health, diagnostics, checking, canChec
   const { finalScore, referenceScore, scoring } = attemptScore(latest);
   const score = formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax);
   const signedIn = authStatus === 'authenticated';
+  const heatmapStatus = !activity ? 'loading' : activity.failed ? 'error' : activity.partial ? 'partial' : 'ready';
   const latestText = latest
     ? '#' + latest.id + (Number.isFinite(finalScore) ? ' · ' + score
       : referenceScore !== undefined ? msg(' · 参考分 ', ' · Reference score ') + score : '')
@@ -382,7 +383,7 @@ function myWork({ readinessId, workspace, health, diagnostics, checking, canChec
           h('span', null, msg('最近提交', 'Latest submission')),
           h('strong', null, latestText)) : null,
         signedIn
-          ? h(ContributionHeatmap, { days: activity?.days, status: !activity ? 'loading' : activity.failed ? 'error' : 'ready',
+          ? h(ContributionHeatmap, { days: activity?.days, status: heatmapStatus,
             now, onOpenStarfield: actions.submissions })
           : h('p', { className: 'pg-note pg-home-heatmap-signed-out' },
             msg('登录 Playground 后展示近 26 周解题热力图。', 'Sign in to Playground to see your 26-week activity heatmap.')),

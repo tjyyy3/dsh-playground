@@ -13,11 +13,13 @@ const EN_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep'
 export function ContributionHeatmap({ days, status, now, onOpenStarfield }) {
   const language = currentLanguage();
   const cal = React.useMemo(() => buildContributionCalendar(days, now, HEATMAP_WEEKS), [days, now]);
-  const notice = status === 'loading'
-    ? msg(`正在加载近 ${cal.weeks} 周的提交记录…`, `Loading submissions for the last ${cal.weeks} weeks…`)
-    : status === 'error'
-      ? msg(`无法加载近 ${cal.weeks} 周的提交记录。`, `Could not load submissions for the last ${cal.weeks} weeks.`)
-      : null;
+  const notice = {
+    loading: msg(`正在加载近 ${cal.weeks} 周的提交记录…`, `Loading submissions for the last ${cal.weeks} weeks…`),
+    error: msg(`无法加载近 ${cal.weeks} 周的提交记录。`, `Could not load submissions for the last ${cal.weeks} weeks.`),
+    partial: msg(`近 ${cal.weeks} 周的提交记录不完整，仅显示日期已知的提交。`,
+      `Submission history for the last ${cal.weeks} weeks is incomplete. Only dated submissions are shown.`),
+  }[status];
+  const cells = status === 'partial' ? cal.cells.filter((cell) => cell.count > 0) : notice ? [] : cal.cells;
   const width = AXIS_W + cal.weeks * STEP - GAP;
   const height = HEAD_H + 7 * STEP - GAP;
   const monthText = (m) => (language === 'en' ? EN_MONTHS[m] : `${m + 1}月`);
@@ -53,7 +55,7 @@ export function ContributionHeatmap({ days, status, now, onOpenStarfield }) {
         y: HEAD_H + row * STEP + CELL - 1.5,
         className: 'pg-hm-label',
       }, label)),
-      !notice && cal.cells.map((cell) => {
+      cells.map((cell) => {
         const tip = cell.count > 0
           ? msg(`${cell.date} · ${cell.count} 次提交`, `${cell.date} · ${cell.count} ${cell.count === 1 ? 'submission' : 'submissions'}`)
           : msg(`${cell.date} · 无提交`, `${cell.date} · No submissions`);

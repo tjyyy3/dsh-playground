@@ -838,7 +838,7 @@ test('[home-heatmap] adaptiveHeatmapLevel scales levels cleanly for empty, spars
 });
 
 for (const language of ['zh', 'en']) {
-  test(`[home-heatmap] loading, failed and empty history have distinct titles and accessible labels in ${language}`, async (t) => {
+  test(`[home-heatmap] loading, failed, partial and empty history have distinct titles and accessible labels in ${language}`, async (t) => {
     const page = await homeFixture(t);
     if (language === 'en') {
       const menu = () => renderPreferenceMenu(page.f, page.render(), 'language');
@@ -849,15 +849,18 @@ for (const language of ['zh', 'en']) {
     let history = pending.promise;
     const props = { authStatus: 'authenticated', account: 'me', controllerId: 'controller', revision: 0,
       query: (input) => input.action === 'my_attempts_summary' ? history : homeSectionReply(homeReply, input) };
-    const check = (pattern, ready = false) => {
+    const check = (pattern, { complete = false, dated = false } = {}) => {
       const heatmap = page.f.find(page.renderHome(props), (node) => node.type?.name === 'ContributionHeatmap');
       const tree = page.f.render(heatmap.type, heatmap.props);
       const title = text(page.f.find(tree, (node) => node.props?.className === 'pg-home-heatmap-title'));
       const label = page.f.find(tree, (node) => node.type === 'svg').props['aria-label'];
       assert.match(title, pattern);
       assert.match(label, pattern);
-      assert.equal(Boolean(page.f.find(tree, (node) => node.type === 'rect')), ready);
-      if (!ready) assert.doesNotMatch(text(tree) + label, /0 次提交|0 submissions|无提交|No submissions/);
+      assert.equal(Boolean(page.f.find(tree, (node) => node.type === 'rect')), complete || dated);
+      if (!complete) {
+        assert.equal(title, label);
+        assert.doesNotMatch(text(tree) + label, /0 次提交|0 submissions|无提交|No submissions/);
+      }
       if (language === 'en') assert.doesNotMatch(text(tree) + label, /\p{Script=Han}/u);
     };
     await page.mount(props);
@@ -869,10 +872,20 @@ for (const language of ['zh', 'en']) {
     props.revision++;
     await page.mount(props);
     check(language === 'en' ? /Could not load/ : /无法加载/);
+    const items = [{ id: 1, authorId: 'me' }];
+    history = { ok: true, byId: { challenge: { items, submissionCounts: { partialReasons: ['time_unknown'] } } } };
+    const incomplete = language === 'en' ? /incomplete.*dated submissions/ : /不完整.*日期已知/;
+    props.revision++;
+    await page.mount(props);
+    check(incomplete);
+    items.push({ id: 2, authorId: 'me', createdAt: new Date().toISOString() });
+    props.revision++;
+    await page.mount(props);
+    check(incomplete, { dated: true });
     history = { ok: true, byId: {} };
     props.revision++;
     await page.mount(props);
-    check(language === 'en' ? /0 submissions/ : /0 次提交/, true);
+    check(language === 'en' ? /0 submissions/ : /0 次提交/, { complete: true });
   });
 }
 
