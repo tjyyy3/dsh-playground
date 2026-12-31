@@ -1,6 +1,6 @@
 {
   "name": "dsh-playground",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "license": "MIT",
   "type": "module",
   "description": "DSH plugin for Playground challenges: browse challenges, dispatch tasks to Agents, and track submissions and scores.",
@@ -8,7 +8,13 @@
     "dsh",
     "dsh-plugin",
     "deepseek-harness",
-    "playground"
+    "playground",
+    "bohrium",
+    "科研",
+    "科研赛",
+    "竞赛",
+    "提交",
+    "查分"
   ],
   "homepage": "https://github.com/tjyyy3/dsh-playground#readme",
   "bugs": {

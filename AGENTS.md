@@ -131,7 +131,7 @@ title or description uses another language.
 
 ## Current state
 
-Version `0.6.0` was the first stable release, `0.9.0` is the latest stable release on npm under the `latest` dist-tag, and `0.9.0-beta.3` was the last beta release on `beta`. Version `0.6.0-beta.1` was the first version published to npm as `dsh-playground`.
+Version `0.6.0` was the first stable release, `0.9.1` is the latest stable release on npm under the `latest` dist-tag, and `0.9.0-beta.3` was the last beta release on `beta`. Version `0.6.0-beta.1` was the first version published to npm as `dsh-playground`.
 
 The workbench dispatches submission requests to each task's existing Agent,
 passes known material references, and tracks verified attempt IDs and results.
