@@ -215,10 +215,10 @@ test('release settings display running and disk versions and copy the pinned Git
   assert.deepEqual(copied, [target.gitSpec]);
   assert.deepEqual(panel.calls.map(({ method, input }) => [method, input.check]), [['playgroundQueries/query', false], ['playgroundQueries/query', true]]);
   assert.equal(panel.writes.length, 1);
-  assert.match(text(panel.render()), /已复制 Git spec/);
+  assert.ok(buttonLabeled(panel, panel.render(), '已复制'));
   await panel.check();
   assert.ok(text(panel.render()).includes(nextTarget.gitSpec));
-  assert.doesNotMatch(text(panel.render()), /已复制 Git spec/);
+  assert.doesNotMatch(text(panel.render()), /已复制/);
 });
 
 test('Git copy feedback follows the exact SHA and button across a pending refresh', async (t) => {
@@ -253,11 +253,11 @@ test('Git copy feedback follows the exact SHA and button across a pending refres
   assert.ok(buttonLabeled(panel, tree, '复制正式版安装命令'));
   assert.doesNotMatch(text(tree), /已复制/);
   await buttonLabeled(panel, tree, '复制 Git spec').props.onClick();
-  assert.match(text(panel.render()), /已复制 Git spec/);
+  assert.equal(buttonLabeled(panel, panel.render(), '已复制').props['data-copy-label'], '复制 Git spec');
   assert.ok(buttonLabeled(panel, panel.render(), '复制正式版安装命令'));
   await buttonLabeled(panel, panel.render(), '复制正式版安装命令').props.onClick();
   assert.ok(buttonLabeled(panel, panel.render(), '✓ 已复制正式版命令'));
-  assert.doesNotMatch(text(panel.render()), /已复制 Git spec/);
+  assert.ok(buttonLabeled(panel, panel.render(), '复制 Git spec'));
   assert.deepEqual(copied, [first.gitSpec, replacement.gitSpec, replacement.gitSpec]);
 });
 
@@ -277,7 +277,7 @@ test('release settings copy only the confirmed exact npm version for a registry 
   assert.match(text(panel.render()), /公开安装包已就绪.*先在 DSH 插件管理器卸载.*配置会保留/);
   await panel.find(panel.render(), (node) => node.type === 'button' && text(node) === '复制 npm spec').props.onClick();
   assert.deepEqual(copied, ['dsh-playground@0.6.0-beta.2']);
-  assert.match(text(panel.render()), /已复制 npm spec/);
+  assert.equal(buttonLabeled(panel, panel.render(), '已复制').props['data-copy-label'], '复制 npm spec');
   await panel.check();
   const stable = findAll(panel.render(), (node) => node.type === 'code').map(text);
   assert.deepEqual(stable, ['dsh-playground@0.6.0']);
@@ -330,7 +330,9 @@ test('registry settings recommend manual reinstallation only for an upgrade that
     restartRequired: false, ...(input.check ? { registry: { status: 'ready' }, compatible: true, canInstall: false, ...cases.shift() } : {}) }));
   const recommendations = [];
   while (cases.length) {
+    const current = cases[0].comparison === 'current';
     await panel.check();
+    if (current) assert.ok(buttonLabeled(panel, panel.render(), '复制 npm spec'));
     recommendations.push(/先在 DSH 插件管理器卸载/.test(text(panel.render())));
   }
   assert.deepEqual(recommendations, [false, false, false, false, true]);

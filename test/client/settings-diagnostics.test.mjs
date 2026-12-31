@@ -31,14 +31,14 @@ test('copy feedback ignores out-of-order writes and stale timers, including afte
   await h.copy();
   pending.reject(new Error('late denial'));
   await first;
-  assert.match(text(h.panel()), /已复制诊断信息/);
+  assert.equal(text(h.copyButton()), '已复制');
   await h.copy();
   assert.equal(timers.length, 2);
   assert.ok(timers[0].cleared);
   timers[0].run();
-  assert.match(text(h.panel()), /已复制诊断信息/);
+  assert.equal(text(h.copyButton()), '已复制');
   timers[1].run();
-  assert.doesNotMatch(text(h.panel()), /已复制诊断信息/);
+  assert.equal(text(h.copyButton()), '复制诊断信息');
   await h.copy();
   h.f.unmount(h.component().type);
   assert.ok(timers[2].cleared);
@@ -166,22 +166,32 @@ test('[settings-diagnostics] places Environment health & diagnostics right below
   assert.deepEqual(events, [{ preventScroll: true }, { block: 'start', behavior: 'instant' }]);
 });
 
-test('[settings-diagnostics] announces clipboard success and renders the same read-only text on failure', async (t) => {
-  let copied, fail;
-  const h = await diagnosticsFixture(t, { clipboard: { async writeText(value) {
-    copied = value;
-    if (fail) throw new Error('clipboard denied');
-  } } });
-  const status = () => h.f.find(h.panel(), (node) => node.props?.role === 'status' && text(node) === '已复制诊断信息');
-  await h.copy();
-  assert.equal(text(status()), '已复制诊断信息');
-  fail = true;
-  await h.copy();
-  const manual = h.f.find(h.panel(), (node) => node.type === 'textarea');
-  assert.equal(manual.props.readOnly, true);
-  assert.equal(manual.props.value, copied);
-  assert.doesNotMatch(text(status()), /已复制诊断信息/);
-});
+for (const [language, label, success] of [['zh', '复制诊断信息', '已复制'], ['en', 'Copy diagnostics', 'Copied']]) {
+  test(`[settings-diagnostics] shows success on the button and manual copy only on failure in ${language}`, async (t) => {
+    let copied, fail;
+    const h = await diagnosticsFixture(t, { language, clipboard: { async writeText(value) {
+      copied = value;
+      if (fail) throw new Error('clipboard denied');
+    } } });
+    assert.equal(text(h.copyButton()), label);
+    await h.copy();
+    const button = h.copyButton();
+    assert.equal(text(button), success);
+    assert.equal(button.props['aria-live'], 'polite');
+    assert.equal(button.props['data-copied'], 'true');
+    assert.equal(button.props['data-copy-label'], label);
+    assert.equal(h.f.find(h.panel(), (node) => node.type === 'textarea'), undefined);
+    assert.equal(h.f.find(h.panel(), (node) => node.props?.role === 'status' && /已复制|copied/i.test(text(node))), undefined);
+    assert.doesNotMatch(text(h.panel()), /已复制诊断信息|Diagnostics copied/);
+    fail = true;
+    await h.copy();
+    const manual = h.f.find(h.panel(), (node) => node.type === 'textarea');
+    assert.equal(manual.props.readOnly, true);
+    assert.equal(manual.props.value, copied);
+    assert.equal(text(h.copyButton()), label);
+    assert.equal(h.copyButton().props['data-copied'], undefined);
+  });
+}
 
 test('[settings-diagnostics] ignores the previous copy and completion after unmount', async (t) => {
   const first = deferred(), last = deferred();
@@ -191,7 +201,7 @@ test('[settings-diagnostics] ignores the previous copy and completion after unmo
   await h.copy();
   first.reject(new Error('late'));
   await previous;
-  assert.match(text(h.panel()), /已复制诊断信息/);
+  assert.equal(text(h.copyButton()), '已复制');
   assert.equal(h.f.find(h.panel(), (node) => node.type === 'textarea'), undefined);
 
   const latest = h.copy();
@@ -295,6 +305,9 @@ test('[settings-diagnostics] displays unified 4-item health check on demand in z
   assert.match(text(cliItem), /未检测到本机 CLI/);
   await h.f.find(cliItem, (node) => node.type === 'button' && text(node) === '复制安装命令').props.onClick();
   assert.equal(copied, 'curl -fsSL https://play.bohrium.com/install.sh | bash');
+  const copiedCli = h.f.find(renderWithQuery(), (node) => node.props?.['data-check'] === 'cli');
+  assert.equal(text(h.f.find(copiedCli, (node) => node.props?.['data-copy-label'] === '复制安装命令')), '已复制');
+  assert.doesNotMatch(text(copiedCli), /已复制到剪贴板/);
   assert.equal(copied.includes('@paper2arm/playground-cli'), false);
 
   // Explicitly incompatible host marks host check as fail and reflects incompatibility in copied diagnostics.
@@ -302,7 +315,7 @@ test('[settings-diagnostics] displays unified 4-item health check on demand in z
   await h.f.find(renderWithQuery(), (node) => node.type === 'button' && text(node) === '重新体检').props.onClick();
   const badHost = renderWithQuery();
   assert.equal(h.f.find(badHost, (node) => node.props?.['data-check'] === 'host').props['data-status'], 'fail');
-  await h.f.find(badHost, (node) => node.type === 'button' && text(node) === '复制诊断信息').props.onClick();
+  await h.copyButton(badHost).props.onClick();
   assert.ok(copied.split('\n').includes('DSH 版本：0.1.9（不兼容，要求 >=0.2.1-rc.5）'));
 
   // Unverified hostCompatible: null with a known old version MUST stay optional/unverified, never pass or "Meets minimum".
@@ -314,7 +327,7 @@ test('[settings-diagnostics] displays unified 4-item health check on demand in z
   assert.match(text(unverifiedHostItem), /未核实/);
   assert.match(text(unverifiedHostItem), /0\.1\.9/);
   assert.doesNotMatch(text(unverifiedHostItem), /已满足最低要求/);
-  await h.f.find(unverifiedOld, (node) => node.type === 'button' && text(node) === '复制诊断信息').props.onClick();
+  await h.copyButton(unverifiedOld).props.onClick();
   assert.ok(copied.split('\n').includes('DSH 版本：0.1.9（未核实，最低要求 >=0.2.1-rc.5）'));
 
   // A failed diagnostics query preserves previously detected prop-supplied credentialDrift and reports transport failure without falsely blaming the CLI.

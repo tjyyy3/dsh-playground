@@ -15,7 +15,7 @@ import {
 } from '../shared/health-check.js';
 import { currentLanguage, msg } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
-import { useCopyFeedback } from '../shared/clipboard.js';
+import { copyButton, useCopyFeedback } from '../shared/clipboard.js';
 import { webRootOf } from '../shared/web-address.js';
 
 const sourceLabels = {
@@ -161,11 +161,10 @@ export function DiagnosticsPanel(props) {
             idleLabel: msg('检测环境', 'Run check'),
             checkingLabel: msg('正在检测…', 'Checking…'),
           }),
-          h('button', { type: 'button', className: 'pg-button', onClick: copy }, msg('复制诊断信息', 'Copy diagnostics')),
+          copyButton({ label: msg('复制诊断信息', 'Copy diagnostics'), copied: copyResult?.status === 'copied', onClick: copy }),
           feedback.link)),
       feedback.fallback),
-    copyResult?.status === 'copied' ? h('p', { className: 'pg-note', role: 'status' }, msg('已复制诊断信息', 'Diagnostics copied')) : null,
-    copyResult?.value ? h('label', { className: 'pg-settings-field' },
+    copyResult?.status === 'fallback' ? h('label', { className: 'pg-settings-field' },
       msg('无法访问剪贴板。请选中文本手动复制。', 'Clipboard access failed. Select and copy the text manually.'),
       h('textarea', { className: 'pg-input pg-settings-diagnostics-text', rows: 8, 'aria-label': label,
         value: copyResult.value, readOnly: true })) : null);

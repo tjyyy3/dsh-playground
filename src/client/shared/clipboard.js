@@ -1,4 +1,13 @@
 import * as React from 'react';
+import { msg } from './preferences.js';
+import { h } from './react.js';
+
+export function copyButton({ label, copied, className = 'pg-button', ...props }) {
+  return h('button', {
+    type: 'button', className: `${className} pg-copy-button`, ...props,
+    'data-copy-label': label, 'data-copied': copied ? 'true' : undefined, 'aria-live': 'polite',
+  }, h('span', null, copied ? msg('已复制', 'Copied') : label));
+}
 
 // Text, image and download actions in one view compete for the same feedback.
 export function useCopyFeedback(dependencies = []) {

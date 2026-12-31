@@ -849,22 +849,37 @@ for (const language of ['zh', 'en']) {
     let history = pending.promise;
     const props = { authStatus: 'authenticated', account: 'me', controllerId: 'controller', revision: 0,
       query: (input) => input.action === 'my_attempts_summary' ? history : homeSectionReply(homeReply, input) };
-    const check = (pattern, { complete = false, dated = false } = {}) => {
+    const check = (pattern, { loading = false, complete = false, dated = false } = {}) => {
       const heatmap = page.f.find(page.renderHome(props), (node) => node.type?.name === 'ContributionHeatmap');
       const tree = page.f.render(heatmap.type, heatmap.props);
-      const title = text(page.f.find(tree, (node) => node.props?.className === 'pg-home-heatmap-title'));
-      const label = page.f.find(tree, (node) => node.type === 'svg').props['aria-label'];
+      const heading = page.f.find(tree, (node) => node.props?.className === 'pg-home-heatmap-title');
+      const title = text(heading);
+      assert.match(heading.props['data-loading-label'], language === 'en' ? /Loading/ : /正在加载/);
+      const svg = page.f.find(tree, (node) => node.type === 'svg');
+      const label = svg.props['aria-label'];
       assert.match(title, pattern);
       assert.match(label, pattern);
-      assert.equal(Boolean(page.f.find(tree, (node) => node.type === 'rect')), complete || dated);
+      const skeleton = page.f.find(svg, (node) => node.props?.className === 'pg-hm-skeleton');
+      assert.equal(Boolean(skeleton), loading);
+      assert.equal(Boolean(page.f.find(svg, (node) => node.props?.className === 'pg-hm-cell')), complete || dated);
+      if (loading) {
+        assert.equal(skeleton.props['aria-hidden'], 'true');
+        const placeholders = findAll(skeleton, (node) => node.type === 'rect');
+        assert.equal(placeholders.length, 26 * 7);
+        assert.equal(new Set(placeholders.map(({ props }) => props.x)).size, 26);
+        assert.equal(new Set(placeholders.map(({ props }) => props.y)).size, 7);
+        assert.ok(placeholders.every(({ props }) => props['data-count'] == null && props['data-date'] == null));
+        assert.equal(page.f.find(skeleton, (node) => node.type === 'title'), undefined);
+      }
       if (!complete) {
         assert.equal(title, label);
         assert.doesNotMatch(text(tree) + label, /0 次提交|0 submissions|无提交|No submissions/);
       }
       if (language === 'en') assert.doesNotMatch(text(tree) + label, /\p{Script=Han}/u);
+      return svg;
     };
     await page.mount(props);
-    check(language === 'en' ? /Loading/ : /正在加载/);
+    const loading = check(language === 'en' ? /Loading/ : /正在加载/, { loading: true });
     pending.reject(new Error('请求失败'));
     await settle();
     check(language === 'en' ? /Could not load/ : /无法加载/);
@@ -885,7 +900,12 @@ for (const language of ['zh', 'en']) {
     history = { ok: true, byId: {} };
     props.revision++;
     await page.mount(props);
-    check(language === 'en' ? /0 submissions/ : /0 次提交/, { complete: true });
+    const empty = check(language === 'en' ? /0 submissions/ : /0 次提交/, { complete: true });
+    assert.equal(loading.props.viewBox, empty.props.viewBox);
+    const geometry = (svg) => findAll(svg, (node) => node.type === 'rect')
+      .map(({ props: { x, y, width, height, rx, ry } }) => [x, y, width, height, rx, ry]);
+    const actual = geometry(empty);
+    assert.deepEqual(geometry(loading).slice(0, actual.length), actual);
   });
 }
 

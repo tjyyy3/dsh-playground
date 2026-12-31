@@ -1073,8 +1073,10 @@ async function diagnosticsFixture(t, { clipboard, configuredBase = 'https://play
     assert.ok(node, 'settings contains the diagnostics panel');
     return h.f.render(node.type, { ...node.props, authStatus, releaseInfo });
   };
-  const copy = () => buttonLabeled(h.f, render(), '复制诊断信息').props.onClick();
-  return { ...h, component, copy, panel: render, store: h.props.diagnostics };
+  const copyButton = (tree = render()) => h.f.find(tree, (node) => node.type === 'button'
+    && node.props['data-copy-label'] === (language === 'en' ? 'Copy diagnostics' : '复制诊断信息'));
+  const copy = () => copyButton().props.onClick();
+  return { ...h, component, copy, copyButton, panel: render, store: h.props.diagnostics };
 }
 
 const railAccount = 'rail-account';

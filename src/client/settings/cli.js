@@ -1,7 +1,7 @@
 import { Fragment, useId } from 'react';
 import { msg } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
-import { useCopyFeedback } from '../shared/clipboard.js';
+import { copyButton, useCopyFeedback } from '../shared/clipboard.js';
 
 const cliGuide = 'https://github.com/tjyyy3/dsh-playground/blob/main/guide/reference.md#install-or-update-the-playground-cli';
 
@@ -49,13 +49,12 @@ export function CliSettings({ advisory, result, check }) {
             h('code', null, advisory.current, ' → ', advisory.latest)) : null),
         advisory ? h('p', { className: 'pg-settings-cli-guide' },
           msg('想请助手升级？', 'Want help upgrading? '),
-          h('button', { type: 'button', className: 'pg-settings-cli-copy', onClick: copy, 'aria-describedby': descriptionId },
-            msg('复制请求', 'Copy the request')),
+          copyButton({ label: msg('复制请求', 'Copy the request'), copied: feedback?.status === 'copied',
+            className: 'pg-settings-cli-copy', onClick: copy, 'aria-describedby': descriptionId }),
           h('span', { id: descriptionId }, msg('并粘贴到助手对话。助手会按本机安装方式拟定方案，等你确认后再执行。',
             ' and paste it into an assistant chat. The assistant will propose a plan based on your CLI installation and wait for your confirmation.')),
-          h('span', { className: 'pg-settings-cli-copy-status', role: 'status' }, feedback ?
-            feedback.status === 'copied' ? h(Fragment, null, msg('已复制', 'Copied'), h('span', { 'aria-hidden': true }, ' ✓'))
-              : msg('无法复制，可打开安装或更新说明。', 'Could not copy. Open the installation and update instructions.') : null)) : null),
+          h('span', { className: 'pg-settings-cli-copy-status', role: 'status' }, feedback?.status === 'fallback'
+            ? msg('无法复制，可打开安装或更新说明。', 'Could not copy. Open the installation and update instructions.') : null)) : null),
       h('div', { className: 'pg-settings-cli-actions' },
         h('button', { type: 'button', className: 'pg-button', onClick: check, disabled: result?.status === 'checking' },
           result && !['checking', 'runnable', 'not_found'].includes(result.status)

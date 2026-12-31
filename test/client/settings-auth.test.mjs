@@ -992,7 +992,7 @@ test('[settings-diagnostics] puts the issue link with the diagnostics copy actio
   const clipboard = [];
   const h = await diagnosticsFixture(t, { clipboard: { async writeText(value) { clipboard.push(value); } } });
   const actions = h.f.find(h.panel(), (node) => node.props?.className === 'pg-settings-diagnostics-actions');
-  assert.ok(h.f.find(actions, buttonLabelled('复制诊断信息')));
+  assert.equal(text(h.copyButton(actions)), '复制诊断信息');
   const feedback = h.f.find(actions, (node) => node.type === 'a');
   assert.match(text(feedback), /反馈问题/);
   assert.equal(feedback.props.href, 'https://github.com/tjyyy3/dsh-playground/issues');

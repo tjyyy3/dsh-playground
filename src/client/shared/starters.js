@@ -1,7 +1,7 @@
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { h } from './react.js';
 import { msg, usePluginLanguage } from './preferences.js';
-import { useCopyFeedback } from './clipboard.js';
+import { copyButton, useCopyFeedback } from './clipboard.js';
 
 const StarterContext = createContext(null);
 
@@ -137,8 +137,8 @@ export function StarterDock({ sessionId, input }) {
         } }, label))),
     h('span', { className: fallback ? undefined : 'pg-sr-only', role: 'status' }, selection && status[selection.result]),
     offerCopy && h('div', { className: 'pg-starter-copy' },
-      h('button', { type: 'button', className: 'pg-starter-button pg-starter-copy-button', onClick: () => copyText(selection.prompt) }, msg('复制建议', 'Copy suggestion')),
-      h('span', { role: 'status' }, copy?.status === 'copied' ? msg('已复制。', 'Copied.')
-        : copy?.status === 'fallback' ? msg('请选中建议文字复制。', 'Select the suggestion text and copy it.') : null),
+      copyButton({ label: msg('复制建议', 'Copy suggestion'), copied: copy?.status === 'copied',
+        className: 'pg-starter-button pg-starter-copy-button', onClick: () => copyText(selection.prompt) }),
+      h('span', { role: 'status' }, copy?.status === 'fallback' ? msg('请选中建议文字复制。', 'Select the suggestion text and copy it.') : null),
       copy?.status === 'fallback' ? h('span', { className: 'pg-starter-copy-text' }, selection.prompt) : null)));
 }

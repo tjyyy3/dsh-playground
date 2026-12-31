@@ -3,7 +3,7 @@ import * as React from 'react';
 import { openableWebUrl } from '../shared/display.js';
 import { h } from '../shared/react.js';
 import { useRequestScope } from '../shared/request-scope.js';
-import { useCopyFeedback } from '../shared/clipboard.js';
+import { copyButton, useCopyFeedback } from '../shared/clipboard.js';
 import { useDisplayedDiagnostic } from './diagnostics.js';
 import { isEligibleReleaseUpgrade, pinnedReleaseSpec } from './release-checks.js';
 
@@ -359,9 +359,9 @@ function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, 
       }[info.source] || info.sourceHint)) : null,
       installSpec ? h(React.Fragment, null,
         h('code', { className: 'pg-release-spec' }, installSpec),
-        h('button', { type: 'button', className: 'pg-button', onClick: () => copySpec(installSpec, 'install') }, msg(`复制 ${specLabel}`, `Copy ${specLabel}`)),
-        h('span', { role: 'status', className: 'pg-note' }, installCopy === 'copied' ? msg(`已复制 ${specLabel}`, `Copied ${specLabel}`)
-          : installCopy === 'fallback' ? msg(`无法复制，请选择上方 ${specLabel} 后复制。`, `Could not copy. Select the ${specLabel} above and copy it manually.`) : '')) : null,
+        copyButton({ label: msg(`复制 ${specLabel}`, `Copy ${specLabel}`), copied: installCopy === 'copied', onClick: () => copySpec(installSpec, 'install') }),
+        h('span', { role: 'status', className: 'pg-note' }, installCopy === 'fallback'
+          ? msg(`无法复制，请选择上方 ${specLabel} 后复制。`, `Could not copy. Select the ${specLabel} above and copy it manually.`) : '')) : null,
       registryUpgrade && !release.canInstall ? h('p', { className: 'pg-note' }, msg('npm 版本及公开安装包已就绪。手动更新时，先在 DSH 插件管理器卸载本插件，再使用上方 npm spec 重新安装，可能提示重启。插件配置会保留。', 'The npm version and public package are ready. To update manually, remove this plugin and reinstall with the npm spec above. Restart if prompted. Your plugin settings are retained.')) : null,
       showManualRegistryTip ? h('p', { className: 'pg-note pg-release-registry-tip' }, npmRegistryTip) : null,
       target && gitSource && !gitSpec ? h('p', { className: 'pg-note' }, msg('此 Release 未提供完整 commit SHA，无法生成固定 Git spec。', 'This release lacks a full commit SHA, so a pinned Git spec is unavailable.')) : null));

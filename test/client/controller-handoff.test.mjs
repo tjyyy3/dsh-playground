@@ -212,7 +212,7 @@ test('controller starters only fill on selection and can copy without altering t
   const render = () => f.renderScoped(provider(), dock, { sessionId: 'A', input });
   const overlay = (sessionId = 'A') => f.renderScoped(provider(), preview, { sessionId });
   const renderPreview = (sessionId = 'A') => f.find(overlay(sessionId), (node) => node.props?.['data-visible'] === true);
-  const button = (label) => f.find(render(), buttonLabelled(label));
+  const button = (label) => f.find(render(), (node) => node.type === 'button' && text(node) === label);
   const click = (label) => button(label).props.onClick();
   assert.equal(findAll(render(), (node) => node.type === 'button').length, 2);
   assert.deepEqual(requests, []);
@@ -242,14 +242,14 @@ test('controller starters only fill on selection and can copy without altering t
   const prompt = requests[0][1];
   assert.match(prompt, /\[challenge ID\].*Wait for my confirmation/);
   assert.match(text(render()), /Edit it before sending/);
-  assert.equal(f.find(render(), buttonLabelled('Copy suggestion')), undefined);
+  assert.equal(button('Copy suggestion'), undefined);
   click('Assign baseline run');
   assert.match(requests.at(-1)[1], /\[challenge ID\].*registered workspace/i);
   input = { draft: requests.at(-1)[1] };
   result = 'replaced';
   click('Explain & plan validation');
   assert.match(requests.at(-1)[1], /\[challenge ID\].*validation plan/);
-  assert.equal(f.find(render(), buttonLabelled('Copy suggestion')), undefined);
+  assert.equal(button('Copy suggestion'), undefined);
   const copied = [];
   let denied = false;
   t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { async writeText(value) {
@@ -271,18 +271,18 @@ test('controller starters only fill on selection and can copy without altering t
   assert.deepEqual(copied, [prompt, prompt]);
   input = { draft: prompt, attachmentIds: [] };
   click('Explain & plan validation');
-  assert.equal(f.find(render(), buttonLabelled('Copy suggestion')), undefined);
+  assert.equal(button('Copy suggestion'), undefined);
   copied.length = 0;
   for (const fallback of ['preserved', 'blocked', 'stale']) {
     result = fallback;
     click('Explain & plan validation');
-    assert.ok(f.find(render(), buttonLabelled('Copy suggestion')));
+    assert.ok(button('Copy suggestion'));
   }
   assert.deepEqual(copied, []);
   await click('Copy suggestion');
   assert.deepEqual(copied, [prompt]);
   denied = true;
-  await click('Copy suggestion');
+  await click('Copied');
   assert.ok(text(render()).includes(prompt));
   assert.equal(requests.length, 11);
   assert.ok(requests.every(([id]) => id === 'A'));
