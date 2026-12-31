@@ -477,9 +477,15 @@ test('switching a beta install to stable checks the latest stable release, offer
   assert.match(text(tree), /最新正式版\s*0\.7\.0/);
   assert.match(text(tree), /早于运行版本.*不支持原地降级.*卸载再用右侧命令重装/);
   assert.doesNotMatch(text(tree), /正在重载配置|正在按新渠道检查更新/);
-  await buttonLabeled(panel, tree, '复制正式版安装命令').props.onClick();
+  const rollback = buttonLabeled(panel, tree, '复制正式版安装命令');
+  assert.equal(rollback.props['aria-live'], 'polite');
+  assert.equal(rollback.props['data-copy-label'], '复制正式版安装命令');
+  await rollback.props.onClick();
   assert.equal(copied, 'dsh-playground@0.7.0');
-  assert.ok(buttonLabeled(panel, panel.render(), '✓ 已复制正式版命令'));
+  const success = buttonLabeled(panel, panel.render(), '✓ 已复制正式版命令');
+  assert.equal(success.props['data-copy-label'], rollback.props['data-copy-label']);
+  assert.equal(success.props['data-copied'], 'true');
+  assert.equal(success.props['aria-live'], 'polite');
 });
 
 test('npm rollback requires a verified registry package and shows denied copy beside the rollback button', async (t) => {

@@ -77,7 +77,6 @@ function summary({ diagnostics, releaseInfo, releaseStatus, configuredBase, auth
   const cliText = cliDiag ? cliVersionLabel(cliDiag, { forSummary: true }) : undefined;
   const driftText = driftStatusLabel(credentialDrift);
   return [
-    [msg('生成时间', 'Generated at'), new Date().toISOString()],
     [msg('界面语言', 'Interface language'), currentLanguage()],
     [msg('系统', 'System'), browserSystem(browser) ?? missing],
     [msg('DSH 版本', 'DSH version'), hostVersionSummary(envDiag)],
@@ -104,7 +103,6 @@ export function DiagnosticsPanel(props) {
     workspace, inspection, diagnosticsResult, diagnosticsChecking, onRunDiagnostics, diagnosticsQuery, onDiagnosticsResult,
     onOpenAccount, onOpenUpdates, onSelectWorkspace, onRecheckSubagent,
   } = props;
-  const { feedback: copyResult, copyText } = useCopyFeedback();
   const feedback = useFeedbackLink({ copyOnOpenFailure: false });
   const { diagnostics: envDiag, checking: checkingDiag, runCheck } = useEnvironmentDiagnostics({
     query,
@@ -127,14 +125,17 @@ export function DiagnosticsPanel(props) {
     credentialDrift,
   });
 
-  const copy = () => copyText(summary({
+  const report = summary({
     ...props,
     authStatus: health.effectiveAuthStatus,
     browser: globalThis.navigator,
     cliDiag: health.cliDiag,
     credentialDrift: health.effectiveDrift,
     envDiag,
-  }));
+  });
+  // The timestamp belongs to the click, not the identity of the current report.
+  const { feedback: copyResult, copyText } = useCopyFeedback([authStatus, report]);
+  const copy = () => copyText(msg('生成时间：', 'Generated at: ') + new Date().toISOString() + '\n' + report);
 
   const label = msg('诊断信息', 'Diagnostics');
   return h(React.Fragment, null,
@@ -166,6 +167,6 @@ export function DiagnosticsPanel(props) {
       feedback.fallback),
     copyResult?.status === 'fallback' ? h('label', { className: 'pg-settings-field' },
       msg('无法访问剪贴板。请选中文本手动复制。', 'Clipboard access failed. Select and copy the text manually.'),
-      h('textarea', { className: 'pg-input pg-settings-diagnostics-text', rows: 8, 'aria-label': label,
+      h('textarea', { className: 'pg-input pg-settings-copy-text', rows: 8, 'aria-label': label,
         value: copyResult.value, readOnly: true })) : null);
 }

@@ -1,5 +1,5 @@
 import { Fragment, useId } from 'react';
-import { msg } from '../shared/preferences.js';
+import { currentLanguage, msg } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
 import { copyButton, useCopyFeedback } from '../shared/clipboard.js';
 
@@ -30,7 +30,7 @@ export function visibleCliAdvisory(advisory, result) {
 
 export function CliSettings({ advisory, result, check }) {
   const descriptionId = useId();
-  const { feedback, copyText } = useCopyFeedback([advisory]);
+  const { feedback, copyText } = useCopyFeedback([advisory, currentLanguage()]);
   const copy = () => {
     const request = msg(
       '请帮我升级本机的 Playground CLI。先确认正在使用的 CLI 路径、版本和安装方式，参考官方安装或更新说明。执行前列出拟执行的命令和会修改的位置，等我确认后再升级。完成后用 playground --version 核对版本。\n',
@@ -54,13 +54,15 @@ export function CliSettings({ advisory, result, check }) {
           h('span', { id: descriptionId }, msg('并粘贴到助手对话。助手会按本机安装方式拟定方案，等你确认后再执行。',
             ' and paste it into an assistant chat. The assistant will propose a plan based on your CLI installation and wait for your confirmation.')),
           h('span', { className: 'pg-settings-cli-copy-status', role: 'status' }, feedback?.status === 'fallback'
-            ? msg('无法复制，可打开安装或更新说明。', 'Could not copy. Open the installation and update instructions.') : null)) : null),
+            ? msg('无法复制，请手动复制下方请求。', 'Could not copy. Select and copy the request below.') : null)) : null),
       h('div', { className: 'pg-settings-cli-actions' },
         h('button', { type: 'button', className: 'pg-button', onClick: check, disabled: result?.status === 'checking' },
           result && !['checking', 'runnable', 'not_found'].includes(result.status)
             ? msg('重试', 'Retry') : msg('检测本机 CLI', 'Check local CLI')),
         h('a', { className: 'pg-button', href: cliGuide, target: '_blank', rel: 'noopener noreferrer' },
           msg('查看安装或更新说明', 'Installation and update instructions')))),
+    feedback?.status === 'fallback' ? h('textarea', { className: 'pg-input pg-settings-copy-text', rows: 6,
+      'aria-label': msg('CLI 升级请求', 'CLI upgrade request'), value: feedback.value, readOnly: true }) : null,
     h('p', { className: 'pg-note' }, msg('浏览公开赛题和用 API 令牌登录都不需要 CLI。这里保存的令牌只供 DSH 使用。插件配置和 DSH 均未提供令牌时，工作台可使用 CLI 已登录的凭据。',
       'Browsing public challenges and signing in with an API token work without the CLI. Tokens saved here are for DSH. When neither the plugin configuration nor DSH supplies a token, the workbench can use the CLI login.')));
 }

@@ -1582,6 +1582,9 @@ for (const result of ['blocked', 'stale']) {
     assert.deepEqual(copied, []);
     await buttonLabeled(h.f, notice, 'Copy prompt').props.onClick();
     assert.deepEqual(copied, [prompt]);
+    const success = buttonLabeled(h.f, h.f.render(Component, content().props), '✓ Copied');
+    assert.equal(success.props['data-copy-label'], 'Copy prompt');
+    assert.equal(success.props['aria-live'], 'polite');
     h.f.find(notice, (node) => node.props?.['aria-label'] === 'Dismiss notice').props.onClick();
     assert.equal(content().props.pendingDraft, null);
     assert.deepEqual(h.dispatchCalls(), []);

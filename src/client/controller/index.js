@@ -3,7 +3,7 @@ import { ChallengeActionBar } from './solution-picker.js';
 import { msg, usePluginLanguage, useThemeClass } from '../shared/preferences.js';
 import { resolveText } from '../shared/locale.js';
 import * as React from 'react';
-import { useCopyFeedback } from '../shared/clipboard.js';
+import { copyButton, useCopyFeedback } from '../shared/clipboard.js';
 import { PlaygroundIcon } from '../shared/brand-icon.js';
 import { h } from '../shared/react.js';
 import { workspaceOptions } from '../shared/workspaces.js';
@@ -126,11 +126,8 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
     h('span', { title: pendingDraft.prompt }, revealedPending
       ? pendingDraft.prompt
       : msg('输入框暂不可自动预填，可复制后粘贴发送给主控。', 'Could not prefill the composer. Copy and paste the prompt to the controller.')),
-    h('button', { type: 'button', className: 'pg-button', onClick: () => copyText(pendingDraft.prompt) }, feedback?.status === 'copied'
-      ? msg('✓ 已复制', '✓ Copied')
-      : revealedPending
-        ? msg('请选中复制', 'Select to copy')
-        : msg('复制提示词', 'Copy prompt')),
+    copyButton({ label: msg('复制提示词', 'Copy prompt'), copied: feedback?.status === 'copied',
+      copiedLabel: msg('✓ 已复制', '✓ Copied'), manual: revealedPending, onClick: () => copyText(pendingDraft.prompt) }),
     h('button', { type: 'button', className: 'pg-controller-icon', 'aria-label': msg('关闭提示', 'Dismiss notice'),
       onClick: () => onDismissPendingDraft?.() }, lineIcon('M4 4l8 8M12 4l-8 8'))) : null;
   const view = displayed === 'trajectory' ? trajectoryView : chatView;

@@ -59,7 +59,8 @@ const css = instrumentCss + `
   .pg-button{min-height:var(--pg-h36);font:inherit;font-size:13px;line-height:1.4;padding:6px 14px;border-radius:var(--pg-r8);border:1px solid var(--pg-line-strong);background:transparent;color:var(--pg-text);cursor:pointer}
   .pg-button:hover:not(:disabled){background:var(--pg-hover);border-color:var(--pg-input-outline)}
   button.pg-copy-button[data-copy-label]{display:inline-grid;place-items:center}
-  .pg-copy-button>span,.pg-copy-button::after{grid-area:1/1}
+  .pg-copy-button>span,.pg-copy-button::before,.pg-copy-button::after{grid-area:1/1}
+  .pg-copy-button::before{content:attr(data-copy-alternate);visibility:hidden}
   .pg-copy-button::after{content:attr(data-copy-label);visibility:hidden}
   button.pg-copy-button[data-copied=true]{color:var(--pg-success)}
   .pg-button.pg-copy-button[data-copied=true]{border-color:var(--pg-success)}

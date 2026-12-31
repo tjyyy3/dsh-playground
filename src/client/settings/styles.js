@@ -48,7 +48,7 @@ export const settingsCss = `
   .pg-settings-diagnostics .pg-feedback-link { color:var(--pg-accent-strong); text-underline-offset:.18em }
   .pg-settings-diagnostics .pg-feedback-status:not(:empty) { margin-block-start:8px; color:var(--pg-muted); font-size:12.5px }
   .pg-settings-diagnostics .pg-feedback-address { width:100%; margin-block-start:6px; user-select:text }
-  .pg-settings-page .pg-settings-diagnostics-text { height:auto; min-height:8em; padding:8px 12px; resize:vertical }
+  .pg-settings-page .pg-settings-copy-text { height:auto; min-height:8em; padding:8px 12px; resize:vertical }
   .pg-settings-field { display:grid; gap:6px; color:var(--pg-muted); font-size:12.5px }
   .pg-settings-account-card { display:flex; flex-wrap:wrap; align-items:center; gap:16px; padding:18px; border:1px solid var(--pg-control-line); border-radius:12px; background:var(--pg-panel) }
   .pg-settings-avatar { flex:none; display:grid; place-items:center; width:48px; height:48px; border-radius:var(--pg-r10); background:var(--pg-accent-soft); border:1px solid var(--pg-accent-line); color:var(--pg-accent); font:15px/1 var(--pg-font-mono) }

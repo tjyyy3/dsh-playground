@@ -193,6 +193,30 @@ for (const [language, label, success] of [['zh', '复制诊断信息', '已复�
   });
 }
 
+for (const change of ['sign-out', 'language', 'release']) {
+  test(`[settings-diagnostics] ignores pending clipboard feedback after a ${change} change`, async (t) => {
+    const pending = deferred();
+    const h = await diagnosticsFixture(t, { clipboard: { writeText: () => pending.promise } });
+    const copying = h.copy();
+    const node = h.component();
+    if (change === 'language') {
+      const language = h.f.find(h.render(), (n) => n.type?.name === 'PreferenceSetting' && n.props.kind === 'language');
+      h.f.find(h.f.render(language.type, language.props), (n) => n.type === 'button' && text(n) === 'English').props.onClick();
+    }
+    const render = () => h.f.render(node.type, { ...node.props,
+      authStatus: change === 'sign-out' ? 'unauthenticated' : 'authenticated',
+      releaseInfo: change === 'release' ? { currentVersion: '1.0.0' } : undefined });
+    render();
+    const writes = h.f.stateWrites.length;
+    pending.resolve();
+    await copying;
+    assert.equal(h.f.stateWrites.length, writes);
+    const button = h.f.find(render(), (n) => n.type === 'button' && n.props['data-copy-label']);
+    assert.equal(text(button), change === 'language' ? 'Copy diagnostics' : '复制诊断信息');
+    assert.equal(button.props['data-copied'], undefined);
+  });
+}
+
 test('[settings-diagnostics] ignores the previous copy and completion after unmount', async (t) => {
   const first = deferred(), last = deferred();
   const pending = [first.promise, Promise.resolve(), last.promise];

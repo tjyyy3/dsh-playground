@@ -909,6 +909,25 @@ for (const language of ['zh', 'en']) {
   });
 }
 
+test('[home-heatmap] populated history keeps the same rows above the grid as the loading state', async (t) => {
+  const page = await homeFixture(t);
+  const history = deferred();
+  const props = { authStatus: 'authenticated', account: 'me', controllerId: 'controller',
+    query: (input) => input.action === 'my_attempts_summary' ? history.promise : homeSectionReply(homeReply, input) };
+  const rows = () => findAll(page.renderHome(props), (node) => node.type?.name === 'ContributionHeatmap'
+    || ['pg-home-work-head', 'pg-home-work-kpis', 'pg-home-work-latest'].includes(node.props?.className));
+  await page.mount(props);
+  const before = rows();
+  assert.equal(before.at(-1).props.status, 'loading');
+  history.resolve({ ok: true, byId: { puzzle: { items: [{ id: 42, authorId: 'me', createdAt: new Date().toISOString() }] } } });
+  await settle();
+  const after = rows();
+  assert.equal(after.at(-2).props.status, 'ready');
+  assert.equal(after.at(-1).props.className, 'pg-home-work-latest');
+  assert.match(text(after.at(-1)), /最近提交.*#42/);
+  assert.deepEqual(after.slice(0, -1).map((row) => row.type), before.map((row) => row.type));
+});
+
 test('[home-heatmap] HomePanel preserves original layout and renders GitHub heatmap in My Work when signed in', async (t) => {
   const page = await homeFixture(t, undefined, {
     controllerSelection: { view: 'home', workspaceId: 'ws' },

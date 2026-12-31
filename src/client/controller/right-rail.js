@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useCopyFeedback } from '../shared/clipboard.js';
+import { copyButton, useCopyFeedback } from '../shared/clipboard.js';
 import { attemptScore, compareAttemptRevisions, refreshedAttemptFields } from '../../../lib/task/evidence.js';
 import { h } from '../shared/react.js';
 import { msg, usePluginLanguage } from '../shared/preferences.js';
@@ -195,10 +195,6 @@ export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks
   React.useEffect(() => setOpenError(''), [scope]);
   const copiedKey = feedback?.status === 'copied' ? feedback.key : '';
   const error = feedback?.status === 'fallback' ? msg('无法复制，请选择文本后复制。', 'Could not copy. Select the text to copy it.') : openError;
-  const copy = (key, value) => {
-    setOpenError('');
-    return copyText(value, key);
-  };
   const open = async () => {
     reset();
     setOpenError('');
@@ -251,12 +247,13 @@ export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks
     reason ? (row.state === 'settled' ? msg(`上次运行：${reason.detail}`, `Previous run: ${reason.detail}`) : reason.detail) : null,
     msg('本轮运行尚未核实', 'Current run unverified'),
   ].filter(Boolean).join(' · ');
-  const copyButton = (key, label, value) => h('button', {
-    type: 'button',
-    className: 'pg-button pg-inline-copy',
-    'data-copied': copiedKey === key ? 'true' : undefined,
-    onClick: () => copy(key, value),
-  }, copiedKey === key ? msg('✓ 已复制', '✓ Copied') : label);
+  const inspectorCopy = (key, label, value) => copyButton({
+    className: 'pg-button pg-inline-copy', label, copied: copiedKey === key, copiedLabel: msg('✓ 已复制', '✓ Copied'),
+    onClick: () => {
+      setOpenError('');
+      return copyText(value, key);
+    },
+  });
   return h('section', { className: 'pg-controller-inspector', 'data-rail-section': 'inspector', 'aria-label': msg('任务检查器', 'Task inspector') },
     h('header', { className: 'pg-inspector-head' },
       h('div', { className: 'pg-inspector-title-group' },
@@ -285,8 +282,8 @@ export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks
       output || historicalSummary ? h('section', { className: 'pg-controller-result' },
         h('div', { className: 'pg-controller-result-head' },
           h('h3', null, output ? msg('返回结果', 'Result') : msg('上次交付摘要', 'Last reported summary')),
-          output ? copyButton('result', msg('复制结果', 'Copy result'), output)
-            : copyButton('summary', msg('复制摘要', 'Copy summary'), historicalSummary)),
+          output ? inspectorCopy('result', msg('复制结果', 'Copy result'), output)
+            : inspectorCopy('summary', msg('复制摘要', 'Copy summary'), historicalSummary)),
         output ? h('div', { className: 'pg-controller-markdown' }, typeof renderFactorySlot === 'function'
           ? renderFactorySlot('conversation.chat.reasoning.content', { text: output, running: false }, { fallback: h('pre', null, output) }) : h('pre', null, output))
           : h(React.Fragment, null,
@@ -332,10 +329,9 @@ export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks
         h('summary', null, msg('工作目录', 'Working directory')),
         h('div', { className: 'pg-controller-directory-body' },
           h('code', null, cwd),
-          copyButton('cwd', msg('复制路径', 'Copy path'), cwd))) : null,
+          inspectorCopy('cwd', msg('复制路径', 'Copy path'), cwd))) : null,
       row.terminalText ? h('details', { className: 'pg-controller-raw' },
         h('summary', null, msg('历史原始通知', 'Notification history')), h('pre', null, row.terminalText)) : null),
-    h('span', { className: 'pg-sr-only', role: 'status', 'aria-atomic': 'true' }, copiedKey ? msg('已复制', 'Copied') : ''),
     error ? h('p', { className: 'pg-note', role: 'status' }, error) : null);
 }
 

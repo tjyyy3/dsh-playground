@@ -2,11 +2,13 @@ import * as React from 'react';
 import { msg } from './preferences.js';
 import { h } from './react.js';
 
-export function copyButton({ label, copied, className = 'pg-button', ...props }) {
+export function copyButton({ label, copied, copiedLabel = msg('已复制', 'Copied'), manual, className = 'pg-button', ...props }) {
+  const manualLabel = manual === undefined ? undefined : msg('请选中复制', 'Select to copy');
   return h('button', {
     type: 'button', className: `${className} pg-copy-button`, ...props,
-    'data-copy-label': label, 'data-copied': copied ? 'true' : undefined, 'aria-live': 'polite',
-  }, h('span', null, copied ? msg('已复制', 'Copied') : label));
+    'data-copy-label': label, 'data-copy-alternate': manualLabel ?? copiedLabel,
+    'data-copied': copied ? 'true' : undefined, 'aria-live': 'polite',
+  }, h('span', null, copied ? copiedLabel : manual ? manualLabel : label));
 }
 
 // Text, image and download actions in one view compete for the same feedback.

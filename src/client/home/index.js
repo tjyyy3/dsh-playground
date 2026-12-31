@@ -379,14 +379,14 @@ function myWork({ readinessId, workspace, health, diagnostics, checking, canChec
           h('div', null, h('dt', null, msg('累计提交', 'Submissions')), h('dd', null, subValue)),
           h('div', null, h('dt', null, msg('派出的任务', 'Dispatched tasks')),
             h('dd', { title: workspace?.title || workspace?.workspaceId }, taskValue))),
-        latestText ? h('p', { className: 'pg-home-work-latest' },
-          h('span', null, msg('最近提交', 'Latest submission')),
-          h('strong', null, latestText)) : null,
         signedIn
           ? h(ContributionHeatmap, { days: activity?.days, status: heatmapStatus,
             now, onOpenStarfield: actions.submissions })
           : h('p', { className: 'pg-note pg-home-heatmap-signed-out' },
             msg('登录 Playground 后展示近 26 周解题热力图。', 'Sign in to Playground to see your 26-week activity heatmap.')),
+        latestText ? h('p', { className: 'pg-home-work-latest' },
+          h('span', null, msg('最近提交', 'Latest submission')),
+          h('strong', null, latestText)) : null,
         h(MyWorkHealth, {
           summary: health,
           diagnostics,
