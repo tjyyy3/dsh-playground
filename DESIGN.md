@@ -24,9 +24,9 @@ Markdown through DSH’s content factory so lists and code remain readable.
 
 ## Layout
 
-Keep workspace selection, the 对话 / 赛题 / 提交 tabs, connection settings and
-the task toggle in one compact header. Put 添加工作区 in the workspace selector.
-Keep visited pages mounted so switching tabs preserves drafts and filters.
+Keep workspace selection, the five primary tabs (`首页` / `主控` / `赛题` / `提交` / `出题 Beta`),
+Settings and preference controls, and the task toggle in one compact header. Put `添加工作区` in the
+workspace selector. Keep visited pages mounted so switching tabs preserves drafts and filters.
 
 The conversation takes the available width. The task pane defaults to 380 px
 and can be resized from 300 to 520 px by pointer or keyboard. When the content
@@ -61,7 +61,7 @@ Chat and Map remain mounted;
 Map hides the native conversation without discarding its draft. The native
 Trajectory option appears when available.
 
-The map groups tasks by challenge. A compact toolbar holds the challenge title, ID, verified best score, statement, official validation, submission request and refresh actions. The controller switch offers Chat, Map and the native Trajectory when available. Leaderboard comparison is a compact best-versus-public-SOTA strip in the challenge overview; there is no global frontier stage or leaderboard table. Counts describe agent tasks linked to the
+The map groups tasks by challenge. A compact toolbar holds the challenge title, ID, verified best score, statement, official validation, submission request and refresh actions. The controller switch offers Chat, Map and the native Trajectory when available. In the controller challenge overview, leaderboard comparison is a compact best-versus-public-SOTA strip (account-wide Starfield and full submission scorecards live under the `提交` tab). Counts describe agent tasks linked to the
 current workspace controller, not platform submissions. One task may have
 multiple submissions; account history stays in Submission history & scores.
 Without collaboration metadata it connects
