@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, copyFile, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, copyFile, cp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -923,6 +923,7 @@ test('importing the release module never reads the package version or fails on a
   await mkdir(join(directory, 'lib', 'task'), { recursive: true });
   await writeFile(join(directory, 'package.json'), '{"type":"module","version":"broken"}');
   for (const file of ['releases.js', 'release-versions.js', 'api.js', 'redaction.js', 'timestamp.js', 'task/evidence.js']) await copyFile(new URL(`../lib/${file}`, import.meta.url), join(directory, 'lib', file));
+  await cp(new URL('../lib/api/', import.meta.url), join(directory, 'lib', 'api'), { recursive: true });
   const imported = await import(pathToFileURL(join(directory, 'lib/releases.js')).href);
   const importedApi = await import(pathToFileURL(join(directory, 'lib/api.js')).href);
   await writeFile(join(directory, 'package.json'), '{"type":"module","version":"1.0.0"}');
