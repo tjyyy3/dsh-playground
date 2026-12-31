@@ -12,6 +12,7 @@ import {
   homeFixture,
   homeReply,
   homeSectionReply,
+  renderPreferenceMenu,
   renderWithEffects,
   settle,
   text,
@@ -835,6 +836,45 @@ test('[home-heatmap] adaptiveHeatmapLevel scales levels cleanly for empty, spars
   assert.equal(cal.cells.find((c) => c.date === '2026-12-10').level, 1);
   assert.ok(cal.months.length >= 4);
 });
+
+for (const language of ['zh', 'en']) {
+  test(`[home-heatmap] loading, failed and empty history have distinct titles and accessible labels in ${language}`, async (t) => {
+    const page = await homeFixture(t);
+    if (language === 'en') {
+      const menu = () => renderPreferenceMenu(page.f, page.render(), 'language');
+      page.f.find(menu(), (node) => node.props?.['aria-label'] === '界面语言').props.onClick();
+      page.f.find(menu(), (node) => node.props?.role === 'menuitemradio' && /English/.test(text(node))).props.onClick();
+    }
+    const pending = deferred();
+    let history = pending.promise;
+    const props = { authStatus: 'authenticated', account: 'me', controllerId: 'controller', revision: 0,
+      query: (input) => input.action === 'my_attempts_summary' ? history : homeSectionReply(homeReply, input) };
+    const check = (pattern, ready = false) => {
+      const heatmap = page.f.find(page.renderHome(props), (node) => node.type?.name === 'ContributionHeatmap');
+      const tree = page.f.render(heatmap.type, heatmap.props);
+      const title = text(page.f.find(tree, (node) => node.props?.className === 'pg-home-heatmap-title'));
+      const label = page.f.find(tree, (node) => node.type === 'svg').props['aria-label'];
+      assert.match(title, pattern);
+      assert.match(label, pattern);
+      assert.equal(Boolean(page.f.find(tree, (node) => node.type === 'rect')), ready);
+      if (!ready) assert.doesNotMatch(text(tree) + label, /0 次提交|0 submissions|无提交|No submissions/);
+      if (language === 'en') assert.doesNotMatch(text(tree) + label, /\p{Script=Han}/u);
+    };
+    await page.mount(props);
+    check(language === 'en' ? /Loading/ : /正在加载/);
+    pending.reject(new Error('请求失败'));
+    await settle();
+    check(language === 'en' ? /Could not load/ : /无法加载/);
+    history = { ok: false };
+    props.revision++;
+    await page.mount(props);
+    check(language === 'en' ? /Could not load/ : /无法加载/);
+    history = { ok: true, byId: {} };
+    props.revision++;
+    await page.mount(props);
+    check(language === 'en' ? /0 submissions/ : /0 次提交/, true);
+  });
+}
 
 test('[home-heatmap] HomePanel preserves original layout and renders GitHub heatmap in My Work when signed in', async (t) => {
   const page = await homeFixture(t, undefined, {

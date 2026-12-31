@@ -949,6 +949,80 @@ test('an explicit controller result changes the selected workspace in the mounte
   assert.equal(expectedSession(), 'main-one');
 });
 
+for (const phase of ['dispatch', 'navigation', 'retry', 'linked tasks']) {
+  test(`handoff ignores late ${phase} after another workspace opens`, async (t) => {
+    const pending = deferred();
+    let navigating = false;
+    let attempts = 0;
+    const h = await controllerHandoffHarness(t, {
+      workspaceId: 'one',
+      inspections: { one: existingController('main-one'), two: existingController('main-two') },
+      dispatch: (input) => phase === 'dispatch' ? pending.promise : phase === 'linked tasks'
+        ? { kind: 'linked', sessionId: input.sessionId, childIds: ['child'] } : admittedController(input),
+      navigate: async (id) => {
+        if (!navigating || id !== 'main-one') return;
+        if (phase === 'retry' && attempts++ === 0) throw new Error('retry');
+        if (phase === 'navigation' || phase === 'retry') return pending.promise;
+      },
+      controllerChallengeTasks: () => pending.promise,
+    });
+    h.cardButton().props.onClick();
+    navigating = true;
+    let sending = h.modalButton('确认交给主控').props.onClick();
+    if (phase === 'retry') {
+      await sending;
+      sending = h.modalButton('打开主控对话').props.onClick();
+    }
+    await settle();
+    const tool = h.f.registrations.get('playground_open_controller');
+    const result = h.f.render(tool.Component, { ...tool.definition.inject(), phase: 'result',
+      toolName: 'playground_open_controller', t: (key) => key,
+      block: { meta: { playground: { ok: true, sessionId: 'main-two', workspaceId: 'two' } } } });
+    h.f.find(result, buttonLabelled('打开主控对话')).props.onClick();
+    await h.refresh();
+    await h.refresh();
+    assert.equal(h.modal(), undefined);
+    const writes = h.f.stateWrites.length;
+    const calls = h.calls.length;
+    if (phase === 'retry') pending.reject(new Error('late failure'));
+    else pending.resolve(admittedController({ sessionId: 'main-one' }));
+    await sending;
+    assert.equal(h.calls.length, calls);
+    assert.equal(h.f.stateWrites.length, writes);
+    assert.equal(h.f.find(h.view(), (node) => node.props?.name === 'playground.controller.session').props.data.expectedId, 'main-two');
+    assert.equal(h.modal(), undefined);
+  });
+}
+
+test('handoff dispatch completion after unmount cannot open a controller or update state', async (t) => {
+  const pending = deferred();
+  const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController('main-one') },
+    dispatch: () => pending.promise });
+  h.cardButton().props.onClick();
+  const sending = h.modalButton('确认交给主控').props.onClick();
+  h.f.unmount(h.f.registrations.get('main').Component);
+  const writes = h.f.stateWrites.length;
+  pending.resolve(admittedController({ sessionId: 'main-one' }));
+  await sending;
+  assert.equal(h.f.stateWrites.length, writes);
+  assert.equal(h.calls.some(([name]) => name === 'open'), false);
+});
+
+test('AuthoringPanel receives the live auth status including transient checks', async (t) => {
+  const f = await clientFixture(t);
+  const main = f.registrations.get('main');
+  const props = { ...main.definition.inject(), controllerSelection: { view: 'author' },
+    useControllerTarget: (select) => select(null),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [] }),
+    useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null };
+  const panel = (name) => f.find(f.render(main.Component, props), (node) => node.type?.name === name).props;
+  assert.equal(panel('AuthoringPanel').authStatus, 'checking');
+  for (const status of ['authenticated', 'checking', 'unavailable', 'unauthenticated']) {
+    panel('AuthStatusPanel').onStatusChange(status, status === 'authenticated' ? { id: 'author' } : undefined, noticeScope);
+    assert.equal(panel('AuthoringPanel').authStatus, status);
+  }
+});
+
 test('catalog confirms the selected workspace controller before handing off and opening the conversation tab', async (t) => {
   let admit;
   const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController('main-one') },

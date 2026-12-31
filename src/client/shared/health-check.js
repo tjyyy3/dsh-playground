@@ -3,6 +3,7 @@ import { DEFAULT_HOST_MINIMUM, sanitizeHostVersion } from '../../../lib/host/com
 import { msg, usePluginLanguage } from './preferences.js';
 import { h } from './react.js';
 import { useRequestScope } from './request-scope.js';
+import { useCopyFeedback } from './clipboard.js';
 import { subagentCheck } from './subagent-check.js';
 import { visibleCliAdvisory } from '../settings/cli.js';
 import { healthCheckCss } from './health-check-styles.js';
@@ -698,30 +699,9 @@ function statusGlyph(status) {
 }
 
 export function useCliInstallCopy(installCopy) {
-  const copyScope = useRequestScope([]);
-  const [copyState, setCopyState] = React.useState(null);
-
-  const copyInstallCommand = async () => {
-    const request = copyScope.begin('copy-install');
-    if (!request) return;
-    const command = installCopy?.command;
-    if (!command) {
-      request.finish();
-      return;
-    }
-    setCopyState(null);
-    try {
-      if (!globalThis.navigator?.clipboard?.writeText) throw new Error('clipboard unavailable');
-      await globalThis.navigator.clipboard.writeText(command);
-      if (request.isCurrent()) setCopyState({ status: 'copied' });
-    } catch {
-      if (request.isCurrent()) setCopyState({ status: 'fallback', value: command });
-    } finally {
-      request.finish();
-    }
-  };
-
-  return { copyState, copyInstallCommand };
+  const command = installCopy?.command;
+  const { feedback, copyText } = useCopyFeedback([command]);
+  return { copyState: feedback, copyInstallCommand: () => command && copyText(command) };
 }
 
 export function HealthCheckCopyFeedback({ item, copyState } = {}) {

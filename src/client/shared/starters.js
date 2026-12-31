@@ -1,7 +1,7 @@
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { h } from './react.js';
 import { msg, usePluginLanguage } from './preferences.js';
-import { useRequestScope } from './request-scope.js';
+import { useCopyFeedback } from './clipboard.js';
 
 const StarterContext = createContext(null);
 
@@ -64,8 +64,8 @@ export function StarterPreview({ sessionId }) {
 export function StarterDock({ sessionId, input }) {
   usePluginLanguage();
   const scope = useContext(StarterContext);
-  const requestScope = useRequestScope([scope?.identity, sessionId]);
   const [feedback, setFeedback] = useState(null);
+  const { feedback: copy, copyText } = useCopyFeedback([scope?.identity, sessionId, feedback]);
   const dock = useRef(null);
   const matchesSession = Boolean(scope && scope.sessionId === sessionId);
   const previewing = matchesSession && Boolean(scope.preview);
@@ -122,18 +122,6 @@ export function StarterDock({ sessionId, input }) {
   ]);
   const hidePreview = (label, source) => scope.setPreviews((current) =>
     current.filter((item) => item.source !== source || item.identity !== scope.identity || item.label !== label));
-  const copySuggestion = async () => {
-    const request = requestScope.begin('copy');
-    if (!request) return;
-    try {
-      await navigator.clipboard.writeText(selection.prompt);
-      if (request.isCurrent()) setFeedback((current) => current === selection ? { ...selection, copied: true } : current);
-    } catch {
-      if (request.isCurrent()) setFeedback((current) => current === selection ? { ...selection, copied: false } : current);
-    } finally {
-      request.finish();
-    }
-  };
   return h('div', { className: 'pg-starter-seat' }, h('div', { ref: dock, className: 'pg-controller-starters' },
     h('div', { className: 'pg-starter-options', role: 'group', 'aria-label': scope.groupLabel || msg('起步语句', 'Conversation starters') },
       scope.suggestions.map(([label, prompt]) => h('button', { key: label, type: 'button', className: 'pg-starter-button', 'aria-description': prompt,
@@ -142,7 +130,6 @@ export function StarterDock({ sessionId, input }) {
         onFocus: (event) => { if (event.currentTarget.matches(':focus-visible')) showPreview(label, 'keyboard'); },
         onBlur: () => hidePreview(label, 'keyboard'),
         onClick: () => {
-          requestScope.abort('copy');
           scope.setPreviews([]);
           const result = scope.initializeDraft(sessionId, prompt);
           const copyAvailable = Boolean(input?.attachmentIds?.length) || result === 'appended' || result === 'unchanged-with-copy';
@@ -150,8 +137,8 @@ export function StarterDock({ sessionId, input }) {
         } }, label))),
     h('span', { className: fallback ? undefined : 'pg-sr-only', role: 'status' }, selection && status[selection.result]),
     offerCopy && h('div', { className: 'pg-starter-copy' },
-      h('button', { type: 'button', className: 'pg-starter-button pg-starter-copy-button', onClick: copySuggestion }, msg('复制建议', 'Copy suggestion')),
-      h('span', { role: 'status' }, selection.copied === true ? msg('已复制。', 'Copied.')
-        : selection.copied === false ? msg('请选中建议文字复制。', 'Select the suggestion text and copy it.') : null),
-      selection.copied === false ? h('span', { className: 'pg-starter-copy-text' }, selection.prompt) : null)));
+      h('button', { type: 'button', className: 'pg-starter-button pg-starter-copy-button', onClick: () => copyText(selection.prompt) }, msg('复制建议', 'Copy suggestion')),
+      h('span', { role: 'status' }, copy?.status === 'copied' ? msg('已复制。', 'Copied.')
+        : copy?.status === 'fallback' ? msg('请选中建议文字复制。', 'Select the suggestion text and copy it.') : null),
+      copy?.status === 'fallback' ? h('span', { className: 'pg-starter-copy-text' }, selection.prompt) : null)));
 }

@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useCopyFeedback } from '../shared/clipboard.js';
 import { attemptScore, compareAttemptRevisions, refreshedAttemptFields } from '../../../lib/task/evidence.js';
 import { h } from '../shared/react.js';
 import { msg, usePluginLanguage } from '../shared/preferences.js';
@@ -188,41 +189,23 @@ function challengeOptionLabel(challenge) {
 
 export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks, cwd, openConversation, openHistory, onClose, headingRef, renderFactorySlot, availableChallenges = [], onHideAutoStandalone, onReassignAutoStandalone, showOwnerControllerTag = false, onFollowUpInActive }) {
   const language = usePluginLanguage();
-  const [copyError, setCopyError] = React.useState('');
-  const [copiedKey, setCopiedKey] = React.useState('');
-  const copyTimer = React.useRef(null);
   const scope = useRequestScope([row?.childId, row?.liveEnd, row?.terminalText]);
-  React.useEffect(() => () => { clearTimeout(copyTimer.current); }, []);
-  React.useEffect(() => {
-    clearTimeout(copyTimer.current);
-    setCopiedKey('');
-    setCopyError('');
-  }, [scope]);
-  const copy = async (key, value) => {
-    clearTimeout(copyTimer.current);
-    setCopiedKey('');
-    setCopyError('');
-    try {
-      await navigator.clipboard.writeText(value);
-      if (scope.isCurrent()) {
-        setCopiedKey(key);
-        copyTimer.current = setTimeout(() => {
-          if (scope.isCurrent()) setCopiedKey((previous) => previous === key ? '' : previous);
-        }, 2500);
-      }
-    } catch {
-      if (scope.isCurrent()) {
-        setCopiedKey('');
-        setCopyError(msg('无法复制，请选择文本后复制。', 'Could not copy. Select the text to copy it.'));
-      }
-    }
+  const { feedback, copyText, reset } = useCopyFeedback([scope]);
+  const [openError, setOpenError] = React.useState('');
+  React.useEffect(() => setOpenError(''), [scope]);
+  const copiedKey = feedback?.status === 'copied' ? feedback.key : '';
+  const error = feedback?.status === 'fallback' ? msg('无法复制，请选择文本后复制。', 'Could not copy. Select the text to copy it.') : openError;
+  const copy = (key, value) => {
+    setOpenError('');
+    return copyText(value, key);
   };
   const open = async () => {
-    setCopyError('');
+    reset();
+    setOpenError('');
     try { await openConversation(); }
     catch {
       if (scope.isCurrent()) {
-        setCopyError(row?.source === 'standalone'
+        setOpenError(row?.source === 'standalone'
           ? msg('无法打开独立对话，请重试。', 'Could not open the standalone chat. Try again.')
           : msg('无法打开子智能体对话，请重试。', 'Could not open the subagent chat. Try again.'));
       }
@@ -353,7 +336,7 @@ export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks
       row.terminalText ? h('details', { className: 'pg-controller-raw' },
         h('summary', null, msg('历史原始通知', 'Notification history')), h('pre', null, row.terminalText)) : null),
     h('span', { className: 'pg-sr-only', role: 'status', 'aria-atomic': 'true' }, copiedKey ? msg('已复制', 'Copied') : ''),
-    copyError ? h('p', { className: 'pg-note', role: 'status' }, copyError) : null);
+    error ? h('p', { className: 'pg-note', role: 'status' }, error) : null);
 }
 
 function challengeName(row) {

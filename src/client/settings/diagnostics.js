@@ -15,7 +15,7 @@ import {
 } from '../shared/health-check.js';
 import { currentLanguage, msg } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
-import { useRequestScope } from '../shared/request-scope.js';
+import { useCopyFeedback } from '../shared/clipboard.js';
 import { webRootOf } from '../shared/web-address.js';
 
 const sourceLabels = {
@@ -104,8 +104,7 @@ export function DiagnosticsPanel(props) {
     workspace, inspection, diagnosticsResult, diagnosticsChecking, onRunDiagnostics, diagnosticsQuery, onDiagnosticsResult,
     onOpenAccount, onOpenUpdates, onSelectWorkspace, onRecheckSubagent,
   } = props;
-  const scope = useRequestScope([]);
-  const [copyResult, setCopyResult] = React.useState(null);
+  const { feedback: copyResult, copyText } = useCopyFeedback();
   const feedback = useFeedbackLink({ copyOnOpenFailure: false });
   const { diagnostics: envDiag, checking: checkingDiag, runCheck } = useEnvironmentDiagnostics({
     query,
@@ -128,28 +127,14 @@ export function DiagnosticsPanel(props) {
     credentialDrift,
   });
 
-  const copy = async () => {
-    const request = scope.begin('copy');
-    if (!request) return;
-    const browser = globalThis.navigator;
-    const value = summary({
-      ...props,
-      authStatus: health.effectiveAuthStatus,
-      browser,
-      cliDiag: health.cliDiag,
-      credentialDrift: health.effectiveDrift,
-      envDiag,
-    });
-    setCopyResult(null);
-    try {
-      await browser.clipboard.writeText(value);
-      if (request.isCurrent()) setCopyResult({ copied: true });
-    } catch {
-      if (request.isCurrent()) setCopyResult({ value });
-    } finally {
-      request.finish();
-    }
-  };
+  const copy = () => copyText(summary({
+    ...props,
+    authStatus: health.effectiveAuthStatus,
+    browser: globalThis.navigator,
+    cliDiag: health.cliDiag,
+    credentialDrift: health.effectiveDrift,
+    envDiag,
+  }));
 
   const label = msg('诊断信息', 'Diagnostics');
   return h(React.Fragment, null,
@@ -179,7 +164,7 @@ export function DiagnosticsPanel(props) {
           h('button', { type: 'button', className: 'pg-button', onClick: copy }, msg('复制诊断信息', 'Copy diagnostics')),
           feedback.link)),
       feedback.fallback),
-    copyResult?.copied ? h('p', { className: 'pg-note', role: 'status' }, msg('已复制诊断信息', 'Diagnostics copied')) : null,
+    copyResult?.status === 'copied' ? h('p', { className: 'pg-note', role: 'status' }, msg('已复制诊断信息', 'Diagnostics copied')) : null,
     copyResult?.value ? h('label', { className: 'pg-settings-field' },
       msg('无法访问剪贴板。请选中文本手动复制。', 'Clipboard access failed. Select and copy the text manually.'),
       h('textarea', { className: 'pg-input pg-settings-diagnostics-text', rows: 8, 'aria-label': label,

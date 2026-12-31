@@ -10,6 +10,58 @@ import {
   text,
 } from './harness.mjs';
 
+test('copy feedback ignores out-of-order writes and stale timers, including after unmount', async (t) => {
+  const pending = deferred();
+  const clipboard = { writeText: () => pending.promise };
+  const h = await diagnosticsFixture(t, { clipboard });
+  const timers = [];
+  const { setTimeout, clearTimeout } = globalThis;
+  t.mock.method(globalThis, 'setTimeout', (run, delay, ...args) => {
+    if (delay !== 2500) return setTimeout(run, delay, ...args);
+    const timer = { run, cleared: false };
+    timers.push(timer);
+    return timer;
+  });
+  t.mock.method(globalThis, 'clearTimeout', (timer) => {
+    if (timers.includes(timer)) timer.cleared = true;
+    else clearTimeout(timer);
+  });
+  const first = h.copy();
+  clipboard.writeText = async () => {};
+  await h.copy();
+  pending.reject(new Error('late denial'));
+  await first;
+  assert.match(text(h.panel()), /已复制诊断信息/);
+  await h.copy();
+  assert.equal(timers.length, 2);
+  assert.ok(timers[0].cleared);
+  timers[0].run();
+  assert.match(text(h.panel()), /已复制诊断信息/);
+  timers[1].run();
+  assert.doesNotMatch(text(h.panel()), /已复制诊断信息/);
+  await h.copy();
+  h.f.unmount(h.component().type);
+  assert.ok(timers[2].cleared);
+  const writes = h.f.stateWrites.length;
+  timers[2].run();
+  assert.equal(h.f.stateWrites.length, writes);
+});
+
+test('copy feedback offers manual fallback without a clipboard and ignores writes resolved after unmount', async (t) => {
+  const clipboard = {};
+  const h = await diagnosticsFixture(t, { clipboard });
+  await h.copy();
+  assert.match(text(h.panel()), /手动复制/);
+  const pending = deferred();
+  clipboard.writeText = () => pending.promise;
+  const copy = h.copy();
+  h.f.unmount(h.component().type);
+  const writes = h.f.stateWrites.length;
+  pending.resolve();
+  await copy;
+  assert.equal(h.f.stateWrites.length, writes);
+});
+
 test('[review-139] diagnostics include a rejected token preview using fixed text', async (t) => {
   const token = 'pg_synthetic_preview_fixture_only';
   const privatePath = '/home/fixture/private-preview.txt';

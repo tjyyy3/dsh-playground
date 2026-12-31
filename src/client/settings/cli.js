@@ -1,7 +1,7 @@
-import { Fragment, useId, useState } from 'react';
+import { Fragment, useId } from 'react';
 import { msg } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
-import { useRequestScope } from '../shared/request-scope.js';
+import { useCopyFeedback } from '../shared/clipboard.js';
 
 const cliGuide = 'https://github.com/tjyyy3/dsh-playground/blob/main/guide/reference.md#install-or-update-the-playground-cli';
 
@@ -30,23 +30,12 @@ export function visibleCliAdvisory(advisory, result) {
 
 export function CliSettings({ advisory, result, check }) {
   const descriptionId = useId();
-  const scope = useRequestScope([advisory]);
-  const [copyResult, setCopyResult] = useState(null);
-  const copy = async () => {
-    const operation = scope.begin('copy');
-    if (!operation) return;
-    setCopyResult(null);
+  const { feedback, copyText } = useCopyFeedback([advisory]);
+  const copy = () => {
     const request = msg(
       '请帮我升级本机的 Playground CLI。先确认正在使用的 CLI 路径、版本和安装方式，参考官方安装或更新说明。执行前列出拟执行的命令和会修改的位置，等我确认后再升级。完成后用 playground --version 核对版本。\n',
       'Help me upgrade the local Playground CLI. Identify the CLI path in use, its version, and how it was installed. Follow the official installation or update instructions. Show me the proposed commands and what they will change, then wait for my confirmation. After upgrading, verify with playground --version.\n');
-    try {
-      await navigator.clipboard.writeText(request + cliGuide);
-      if (operation.isCurrent()) setCopyResult({ scope, copied: true });
-    } catch {
-      if (operation.isCurrent()) setCopyResult({ scope, copied: false });
-    } finally {
-      operation.finish();
-    }
+    return copyText(request + cliGuide);
   };
 
   return h(Fragment, null,
@@ -64,8 +53,8 @@ export function CliSettings({ advisory, result, check }) {
             msg('复制请求', 'Copy the request')),
           h('span', { id: descriptionId }, msg('并粘贴到助手对话。助手会按本机安装方式拟定方案，等你确认后再执行。',
             ' and paste it into an assistant chat. The assistant will propose a plan based on your CLI installation and wait for your confirmation.')),
-          h('span', { className: 'pg-settings-cli-copy-status', role: 'status' }, copyResult?.scope === scope ?
-            copyResult.copied ? h(Fragment, null, msg('已复制', 'Copied'), h('span', { 'aria-hidden': true }, ' ✓'))
+          h('span', { className: 'pg-settings-cli-copy-status', role: 'status' }, feedback ?
+            feedback.status === 'copied' ? h(Fragment, null, msg('已复制', 'Copied'), h('span', { 'aria-hidden': true }, ' ✓'))
               : msg('无法复制，可打开安装或更新说明。', 'Could not copy. Open the installation and update instructions.') : null)) : null),
       h('div', { className: 'pg-settings-cli-actions' },
         h('button', { type: 'button', className: 'pg-button', onClick: check, disabled: result?.status === 'checking' },

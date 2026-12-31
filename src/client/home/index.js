@@ -382,7 +382,8 @@ function myWork({ readinessId, workspace, health, diagnostics, checking, canChec
           h('span', null, msg('最近提交', 'Latest submission')),
           h('strong', null, latestText)) : null,
         signedIn
-          ? h(ContributionHeatmap, { days: activity && !activity.failed ? activity.days : null, now, onOpenStarfield: actions.submissions })
+          ? h(ContributionHeatmap, { days: activity?.days, status: !activity ? 'loading' : activity.failed ? 'error' : 'ready',
+            now, onOpenStarfield: actions.submissions })
           : h('p', { className: 'pg-note pg-home-heatmap-signed-out' },
             msg('登录 Playground 后展示近 26 周解题热力图。', 'Sign in to Playground to see your 26-week activity heatmap.')),
         h(MyWorkHealth, {
@@ -492,7 +493,9 @@ export function HomePanel({ active = true, sections, revision = 0, query, accoun
       if (!abort.signal.aborted) {
         setAttempt({ account, webBase, value: latestAttempt(result, account), activity: personalActivity(result, account, webBase) });
       }
-    }).catch(() => {});
+    }).catch(() => {
+      if (!abort.signal.aborted) setAttempt({ account, webBase, activity: { failed: true } });
+    });
     return () => abort.abort();
   }, [active, query, controllerId, authStatus, account, webBase, revision]);
 
@@ -547,7 +550,7 @@ export function HomePanel({ active = true, sections, revision = 0, query, accoun
       myWork({ readinessId, workspace, health, diagnostics, checking, canCheck, runCheck, checkCli, copyState, copyInstallCommand,
         controllerId, taskRows, authStatus, now,
         latest: authStatus === 'authenticated' && attempt?.account === account && attempt?.webBase === webBase ? attempt?.value : undefined,
-        activity: authStatus === 'authenticated' && attempt?.account === account && attempt?.webBase === webBase ? attempt?.activity : undefined,
+        activity: account == null ? { failed: true } : attempt?.account === account && attempt.webBase === webBase ? attempt.activity : undefined,
         actions, savedList })),
     competitionsSection(sections.competitions, now, actions),
     latestSection || feedSection ? h('div', { className: 'pg-home-lists' }, latestSection, feedSection) : null,

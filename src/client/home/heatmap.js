@@ -10,9 +10,14 @@ const AXIS_W = 24;
 const HEAD_H = 14;
 const EN_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-export function ContributionHeatmap({ days, now, onOpenStarfield }) {
+export function ContributionHeatmap({ days, status, now, onOpenStarfield }) {
   const language = currentLanguage();
   const cal = React.useMemo(() => buildContributionCalendar(days, now, HEATMAP_WEEKS), [days, now]);
+  const notice = status === 'loading'
+    ? msg(`正在加载近 ${cal.weeks} 周的提交记录…`, `Loading submissions for the last ${cal.weeks} weeks…`)
+    : status === 'error'
+      ? msg(`无法加载近 ${cal.weeks} 周的提交记录。`, `Could not load submissions for the last ${cal.weeks} weeks.`)
+      : null;
   const width = AXIS_W + cal.weeks * STEP - GAP;
   const height = HEAD_H + 7 * STEP - GAP;
   const monthText = (m) => (language === 'en' ? EN_MONTHS[m] : `${m + 1}月`);
@@ -23,9 +28,7 @@ export function ContributionHeatmap({ days, now, onOpenStarfield }) {
   return h('div', { className: 'pg-home-heatmap', 'data-heatmap': 'github' },
     h('div', { className: 'pg-home-heatmap-head' },
       h('span', { className: 'pg-home-heatmap-title' },
-        cal.total > 0
-          ? msg(`近 ${cal.weeks} 周共 ${cal.total} 次提交`, `${cal.total} submissions in the last ${cal.weeks} weeks`)
-          : msg(`近 ${cal.weeks} 周解题活跃度`, `${cal.weeks}-week activity`)),
+        notice ?? msg(`近 ${cal.weeks} 周共 ${cal.total} 次提交`, `${cal.total} submissions in the last ${cal.weeks} weeks`)),
       onOpenStarfield
         ? h('button', { type: 'button', className: 'pg-home-heatmap-link', onClick: onOpenStarfield }, msg('参赛星海 →', 'Starfield →'))
         : null),
@@ -36,7 +39,7 @@ export function ContributionHeatmap({ days, now, onOpenStarfield }) {
         width,
         height,
         role: 'img',
-        'aria-label': msg(`近 ${cal.weeks} 周解题热力图，共 ${cal.total} 次提交`, `${cal.weeks}-week contribution heatmap with ${cal.total} submissions`),
+        'aria-label': notice ?? msg(`近 ${cal.weeks} 周解题热力图，共 ${cal.total} 次提交`, `${cal.weeks}-week contribution heatmap with ${cal.total} submissions`),
       },
       cal.months.map(({ col, month }) => h('text', {
         key: `m-${col}`,
@@ -50,7 +53,7 @@ export function ContributionHeatmap({ days, now, onOpenStarfield }) {
         y: HEAD_H + row * STEP + CELL - 1.5,
         className: 'pg-hm-label',
       }, label)),
-      cal.cells.map((cell) => {
+      !notice && cal.cells.map((cell) => {
         const tip = cell.count > 0
           ? msg(`${cell.date} · ${cell.count} 次提交`, `${cell.date} · ${cell.count} ${cell.count === 1 ? 'submission' : 'submissions'}`)
           : msg(`${cell.date} · 无提交`, `${cell.date} · No submissions`);
