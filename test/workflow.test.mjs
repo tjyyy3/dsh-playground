@@ -685,6 +685,83 @@ const LEAKS = /Internal server error|INTERNAL SERVER ERROR|Assertion failed|asyn
 
 const workflowEvent = (change) => ({ type: 'command/done', data: { text: JSON.stringify({ playgroundWorkflow: change }) } });
 
+test('v1 state and wire schemas preserve partial archived checks, receipts and extension fields', () => {
+  const legacy = {
+    task: { challengeId: 42, mode: 'participate', extra: { archived: true } },
+    prepared: {
+      checkId: 'check', challenge: { id: 42 }, args: { challenge_id: '42', bundle_path: 'bundle.zip' },
+      files: [{ kind: 'bundle', bytes: 42, sha256: 'abc', extra: 1 }], cliPrecheck: { status: 'passed' },
+    },
+    materialAccess: { requestId: 'old', purpose: 'challenge-materials', operation: 'check',
+      scopes: [{ path: 'outputs', kind: 'directory', recursive: true }] },
+    receipt: { attemptId: '7', args: { challenge_id: '42' }, scoringState: 'queued', score: null, attempt: { custom: true } },
+    lastFailure: { reason: 'bundle_rejected', attemptId: 7, details: ['rejected'], superseded: true },
+    submissionCounts: { total: 2, counted: 1, selfTotal: 1, agentTotal: 1, partialReasons: ['agent_private_hidden'] },
+    rejectedBundles: [{ challengeId: '42', sha256: 'abc', extra: 1 }],
+    submissionLimits: [{ challengeId: '42', source: 'platform', extra: 2 }],
+    future: [null, { flag: true }],
+  };
+  for (const state of [workflowProjection.init(), legacy, { ...legacy, materialAccess: null, receipt: { ok: false } }]) {
+    assert.deepEqual(workflowProjection.stateSchema.parse(state), state);
+    const view = workflowProjection.wire.view(state);
+    assert.deepEqual(workflowProjection.wire.viewSchema.parse(view), view);
+  }
+});
+
+test('v1 state and wire schemas preserve legacy new-submission arguments and reject empty receipt IDs', () => {
+  for (const attempt_id of [0, '']) {
+    const state = { ...workflowProjection.init(), prepared: { args: { challenge_id: 'a', attempt_id } } };
+    assert.deepEqual(workflowProjection.stateSchema.parse(state), state);
+    const view = workflowProjection.wire.view(state);
+    assert.deepEqual(workflowProjection.wire.viewSchema.parse(view), view);
+
+    const invalid = { ...workflowProjection.init(), receipt: { attemptId: attempt_id } };
+    assert.equal(workflowProjection.stateSchema.safeParse(invalid).success, false);
+    assert.equal(workflowProjection.wire.viewSchema.safeParse(workflowProjection.wire.view(invalid)).success, false);
+  }
+});
+
+test('v1 state schema round-trips a replayed handoff, recovery and per-challenge receipt', () => {
+  const challengeId = 'a';
+  const materials = { outputs_path: 'outputs', manifest_path: 'manifest.json', future: ['extra'] };
+  const counts = { scope: 'current_account', total: 1, counted: null, knownCounted: 0, partial: true,
+    partialReasons: ['quota_unknown'], limits: [{ source: 'statement', limit: 3, period: 'day' }] };
+  const submission = { challengeId, status: 'dispatched', requestId: 'current', materials, counts,
+    expectedAccount: { id: 5, name: 'Test', extra: true }, policy: { askFirst: true, reasons: ['statement_limit'] },
+    recovery: { requestId: 'previous', status: 'unknown', attemptIds: [6], attemptId: 6, extra: 'saved' } };
+  const receipt = { challengeId, attemptId: 7, ok: false, submissionState: 'upload_failed', verifiedAccountId: '5',
+    scoringState: { state: 'queued', scoreIsFinal: false, extra: 1 }, agentReport: { state: 'upload_failed' },
+    error: { code: 'upload_failed' }, diagnosis: { challengeId, reason: 'submission_limit', httpStatus: 429 } };
+  const state = [
+    { kind: 'materials', challengeId, materials }, { kind: 'submission', challengeId, submission },
+    { kind: 'receipt', receipt, submissionCounts: counts },
+  ].reduce((prev, change) => workflowProjection.apply(prev, workflowEvent(change)), workflowProjection.init());
+  assert.equal(state.byChallenge.a.submission.attemptId, 7);
+  assert.deepEqual(state.byChallenge.a.receipt.diagnosis, receipt.diagnosis);
+  assert.deepEqual(workflowProjection.stateSchema.parse(state), state);
+});
+
+test('v1 state schema rejects malformed records and identifies wrong types inside challenge slices', () => {
+  const cases = [
+    [{ task: [] }, 'task'], [{ task: { challengeId: {} } }, 'task.challengeId'],
+    [{ prepared: { files: [{ bytes: '12' }] } }, 'prepared.files.0.bytes'],
+    [{ receipt: { attemptId: 'unknown' } }, 'receipt.attemptId'],
+    [{ materialAccess: { scopes: false } }, 'materialAccess.scopes'],
+    [{ materials: { bundle_path: [] } }, 'materials.bundle_path'],
+    [{ submission: { recovery: { attemptIds: [false] } } }, 'submission.recovery.attemptIds.0'],
+    [{ lastFailure: { reason: 1 } }, 'lastFailure.reason'],
+    [{ submissionCounts: { counted: '2' } }, 'submissionCounts.counted'],
+    [{ byChallenge: { a: 'bad' } }, 'byChallenge.a'],
+    [{ byChallenge: { a: { receipt: { ok: 1 } } } }, 'byChallenge.a.receipt.ok'],
+    [{ byChallenge: { a: { submission: { status: false } } } }, 'byChallenge.a.submission.status'],
+  ];
+  for (const [change, path] of cases) {
+    const result = workflowProjection.stateSchema.safeParse({ ...workflowProjection.init(), ...change });
+    assert.equal(result.success, false, path);
+    assert.equal(result.error.issues[0].path.join('.'), path);
+  }
+});
+
 test('every receipt is attributed to the task conversation while receipt stays the latest one', () => {
   let state = workflowProjection.apply(workflowProjection.init(), workflowEvent({ kind: 'task', task: { challengeId: 'challenge-a', mode: 'participate' } }));
   assert.deepEqual(state.attemptIds, []);
