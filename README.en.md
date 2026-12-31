@@ -75,7 +75,7 @@ Browsing public challenges, handing them off to a controller, and working locall
 
 Playground Workbench organizes workflows into five primary tabs (**Home**, **Controller**, **Challenges**, **Submissions**, and **Authoring Studio (Beta)**), plus **Settings** and language/theme toggles in the top bar.
 
-- **Home**: Highlights active official competitions and upcoming alerts, shows a 26-week contribution heatmap, and links directly to Controller, Submissions, Starfield, and Authoring Studio.
+- **Home**: Highlights active official competitions and upcoming alerts, includes a one-click environment health check and 26-week contribution heatmap, and links directly to Controller, Submissions, Starfield, and Authoring Studio.
 - **Controller & collaboration map**: Supports multiple controllers per workspace and renders delegated agents (Codex / DSH) and workspace chats on a zoomable, pannable collaboration canvas, with on-demand **External Codex chats** when Codex is installed locally.
 - **Challenge catalog**: Tracks live official competitions, periods, groups, disciplines, and bookmarks with a top deadline rail; the detail drawer shows top public SOTA, discussion links, and one-click handoff or revisit drafts.
 
@@ -87,7 +87,7 @@ Playground Workbench organizes workflows into five primary tabs (**Home**, **Con
 
 - **Submissions, scorecards & Starfield**:
   - **Safe submission**: Shows live quota previews and **Official precheck (no submit)** right in the drawer; passes material path references only without reading file contents, and requires explicit confirmation when limits or daily quota apply.
-  - **Scorecards**: Surfaces public SOTA gaps, per-dimension bars, queue status, redacted evaluation details, side-by-side attempt comparison, and score-driven next-round validation.
+  - **Scorecards & sharing**: Offers By-Challenge and By-Submission views with a slide-over Scorecard drawer surfacing public SOTA gaps, per-dimension bars, score trails, queue status, redacted evaluation details, active-vs-superseded anomaly filtering, a **Next-round optimization** loop, and **V3 Frontier Journal** share posters.
   - **Starfield**: A zoomable celestial atlas of your competition record with competition/period drill-down, quick search and suggestions, sorting, progress charts, and direct links to scorecards.
 
 <picture>
@@ -97,7 +97,7 @@ Playground Workbench organizes workflows into five primary tabs (**Home**, **Con
 </picture>
 
 - **Authoring Studio (Beta)**: A split-pane workbench for challenge creators combining an embedded AI authoring chat and starter templates with a collapsible **Task inspector** for Harbor preflight, packaging, and confirmed upload.
-- **Bilingual UI, themes, accounts & updates**: Follows DSH language and light/dark theme or switches independently; **Settings** handles verified account switching, DSH/CLI credential diagnostics, and Stable/Beta channel updates.
+- **Bilingual UI, themes, accounts, health checks & updates**: Follows DSH language and light/dark theme or switches independently; **Settings** handles verified account switching, one-click environment health and DSH/CLI credential diagnostics, and Stable/Beta channel updates.
 
 See the [Technical reference](guide/reference.md) for full tool contracts, caching behavior, safety boundaries, and configuration options, and the [Release guide (Chinese)](guide/releases.md) for release steps.
 

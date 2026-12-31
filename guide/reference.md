@@ -15,9 +15,12 @@ See the [README](../README.md) to install the plugin and try the workspace contr
 | `playground_open_controller` | Find a registered workspace's controller and offer to open its conversation | DSH session/workspace services |
 | `playground_set_controller` | Explicitly set the current ordinary conversation as the workspace controller | DSH session/workspace services |
 | `playground_controller_tasks` | Read the controller’s direct delegated tasks and observed results | DSH subagent services |
+| `playground_controller_task_results` | Read the official submission result of one explicitly selected controller child task | DSH projections, subagent services, and `GET /api/attempts/{id}` |
+| `playground_controller_codex_chats` | List local Codex conversations, summarize recent results, or prepare a clickable follow-up reply card in the controller workspace (opt-in via `allowControllerCodexChats`) | Local Codex App Server |
 | `playground_controller_link_task` | Associate an existing direct child with an explicitly named challenge on the configured platform | DSH projections, subagent services, and `GET /api/challenges/{id}` |
 | `playground_bind_task` | Deprecated compatibility no-op (`playground_task` accounts directly by `challenge_id` without binding) | Registered workspace check only (no writes) |
 | `playground_task` | Read task/receipt, switch working mode, refresh latest result, record material references, report progress, or `track` an official CLI or API attempt | DSH projections and `GET /api/attempts/{id}` |
+| `playground_validation` | Coordinate a user-confirmed follow-up validation plan tied to one specific prior submission | DSH projections, subagent services, and `GET /api/attempts/{id}` |
 
 The tools return structured JSON and Markdown. The task's **提交** button
 sends one explicit request to its existing Agent session. The Agent selects
@@ -93,9 +96,9 @@ than raw CLI output, credentials, account details or local paths; expanding a
 card never reruns it.
 
 **Playground** in the native left navigation opens the workbench. Choose a registered
-workspace to open or create its controller conversation. The **对话**, **赛题**,
-and **提交** tabs keep the controller available while you browse challenges and
-task submissions. Settings are accessible from the account pill or compact menu in the toolbar. The task sidebar shows
+workspace to open or create its controller conversation. The five primary tabs (**首页**, **主控**,
+**赛题**, **提交**, and **出题 Beta**) keep the controller available while you browse Home, challenges,
+submissions/Starfield, and Authoring Studio. Settings are accessible from the account pill or compact menu in the toolbar. The task sidebar shows
 delegated work and its available results; drag its divider or use the keyboard to
 resize it. An unavailable receipt does not mean the task failed.
 
@@ -153,7 +156,7 @@ and the platform's season API. The workbench computes status from each entry's
 start and end time. Challenges are selected by the tag (`追光者计划·招募赛`),
 the season (`科学骑士大师赛`, the Paper2Arm hackathons) or a fixed list of
 challenge ids (`模型部署赛` with both arena rounds, `DPA 部署赛`, `Harness 优化赛`, `Agent 赛`,
-`科研 Agent Harness 优化赛`, and the published membership of a period or PKU unit).
+`科研 Agent Harness 优化赛`, `DPA × 摩尔线程S5000 材料科研专项赛`, and the published membership of a period or PKU unit).
 The Host reads each id individually. An id that cannot be read is
 skipped and counted: the page carries `missing: n`, the screen-reader status says
 `赛题目录已更新，有 n 道赛题读取失败。`, and the competition row says
@@ -179,7 +182,8 @@ converting time zones, as the website does (`科学骑士大师赛` reads
 API's `+00:00` season times and `Z`, show the date only. The workbench query
 accepts a competition only by one of the table's ids and rejects any other.
 It accepts an optional `period` slug for competitions with periods. The weekly
-contest and Scientific Facilities use numeric slugs, and the PKU Zone uses unit
+contest accepts numeric or `YYYY-MM` slugs, Scientific Facilities and Future
+Industries (`未来产业专项赛`) use numeric slugs, and the PKU Zone uses unit
 slugs such as `science-1`. The Host checks membership against the schedule used
 for that request. Omitting `period` lists all periods of the chosen competition.
 
@@ -190,11 +194,11 @@ shared bonus challenge last as the group `bonus`. A Scientific Facilities period
 lists the website's research directions that hold its challenges, in the
 website's direction order. A PKU unit lists its own groups. `labelZh` is the
 website's Chinese name and is left out when the Host cannot read it. A group's
-`count` follows the period's opening time like its cards. In `大科学装置专项赛`
-and `科学骑士大师赛 · 北大专区`, whose challenges open at the official start, every
+`count` follows the period's opening time like its cards. In `大科学装置专项赛`,
+`科学骑士大师赛 · 北大专区`, and `未来产业专项赛`, whose challenges open at the official start, every
 group of a period that has not opened counts 0. Each period also carries
 `count`, the number of challenges that period lists at the same time. That
-count is also 0 before the start in those two contests. An announced weekly
+count is also 0 before the start in those contests. An announced weekly
 period lists and counts its challenges before it starts. A grouped period also
 carries `groupedCount`, the number of distinct challenges in its groups. One
 challenge can belong to several groups, so the group counts can add up to more
@@ -413,7 +417,7 @@ A failed read shows a fixed message and **重试**, never the raw error.
 **交给主控** in the drawer closes it and starts the same handoff as the card.
 **在网页中打开** opens the same page as the card's button.
 
-The **参赛任务** subview lists workspace challenge tasks with a short session id, workspace, and task state. `playground_task` accounts directly by `(workspace, challenge_id)` across controllers and registered workspace chats without requiring manual binding (`playground_bind_task` is retained as a deprecated compatibility no-op). The **参赛星海** (**Starfield**) subview merges account-wide submissions and local workspace tasks (with a toggle for the current workspace only), attributes challenges to live competition schedules via Host `atlas_schedules`, and provides 3-tier semantic zoom (Domain / Period / Constellation), adaptive zoom up to `5.5x` with non-overlapping nebula separation, quick-search with zero-input suggestions, 5-mode rail sorting, grouped competition+period filtering, no-SOTA score-scale ring fallback, significant-digit precision for small fractional scores, Official Progress Frontier charts, and inline clickable submission history opening the Scorecard. The Home tab also renders a 26-week Playground-themed adaptive contribution heatmap.
+The **参赛任务** subview lists workspace challenge tasks with a short session id, workspace, and task state. `playground_task` accounts directly by `(workspace, challenge_id)` across controllers and registered workspace chats without requiring manual binding (`playground_bind_task` is retained as a deprecated compatibility no-op). The **提交记录与评分** (**Submissions and scores**) subview supports **按赛题** (**By challenge**) and **按提交** (**By submission**) views with a slide-over Scorecard drawer, score trail charts, a **Next-round optimization** loop, a zero-dependency **V3 Frontier Journal** share poster modal (with consistent path/secret redaction across text and PNG exports), and active-versus-superseded anomaly filtering (an older anomaly is muted once a newer non-anomalous attempt on the same challenge receives a final score or bundle receipt). The **参赛星海** (**Starfield**) subview merges account-wide submissions and local workspace tasks (with a toggle for the current workspace only), attributes challenges to live competition schedules via Host `atlas_schedules`, and provides 3-tier semantic zoom (Domain / Period / Constellation), adaptive zoom up to `5.5x` with non-overlapping nebula separation, quick-search with zero-input suggestions, 5-mode rail sorting, grouped competition+period filtering, no-SOTA score-scale ring fallback, significant-digit precision for small fractional scores, Official Progress Frontier charts, share posters, and inline clickable submission history opening the Scorecard. The Home tab also renders a 26-week Playground-themed adaptive contribution heatmap and a compact readiness health check card.
 
 Evaluation can take several minutes, so the task list keeps itself current while
 the workbench is open and the page is visible. If a task's latest submission has
@@ -815,14 +819,21 @@ requires a new answer. A still-valid answer is not requested again.
 
 ### Verified interaction and enforcement
 
-The target compatibility baseline is DSH `0.2.1-rc.5`, as recorded in the
-AUD-003 investigation. `playgroundQueries/submission` checks the gateway
-context. `invocation.peer` must be the
-actual `connection.browserPeer` object. A command's `source.kind=user`,
-an owner label, a model boolean and an automatic `allowed-once` response
-do not satisfy that check. No generic approval result is treated as verified
-human consent. Cancellation, rejection, missing interaction and unverified peers
-never dispatch a quota-sensitive request.
+The minimum compatibility baseline is DSH `0.2.1-rc.5` (as recorded in the
+AUD-003 investigation), and the recommended Host in `compatibility.json` is
+DSH `0.3.0-rc.2` (with `0.2.2-rc.5` also supported). `lib/host/peer.js`
+(`isVerifiedBrowserPeer` / `isBrowserInvocation`) checks the gateway context for
+`playgroundQueries/submission`, solution picker, and validation actions: it
+admits both DSH 0.2.x shared `connection.browserPeer` and DSH 0.3.x
+(`>=0.3.0-rc.2`) per-login interactive owner `Peer` instances minted by
+`connection.createPeer` (`principal.kind === 'owner'`,
+`interactions === 'answer'`), while rejecting non-owners (such as LiveShare
+`share-viewer`), headless API operators (`interactions !== 'answer'`), aborted
+peers, disposed connections, missing invocations, and forged plain objects. A
+command's `source.kind=user`, an owner label, a model boolean and an automatic
+`allowed-once` response do not satisfy that check. No generic approval result is
+treated as verified human consent. Cancellation, rejection, missing interaction
+and unverified peers never dispatch a quota-sensitive request.
 
 This boundary enforces plugin-controlled dispatch. It does not control every
 terminal or HTTP tool available to the Agent. The Agent's account selection,
@@ -909,7 +920,9 @@ npm run demo:local       # fully offline mock API demo
 
 Only commit `src/client/`; the generated root `client.js` is gitignored on `main`.
 The build bundles local modules into one static entry and leaves React, DSH UI
-primitives, and the DSH snapshot store to the module loader. The factory returns
+primitives, and the DSH snapshot store to the module loader (`package.json` also
+declares `@deepseek-ai/dsh-client-ui-primitives` in `dsh.client.external` for
+DSH 0.3.x load order). The factory returns
 the plugin object directly. Its service `inject` list is independent of these
 external module dependencies.
 
@@ -947,9 +960,9 @@ Opening the controller or returning to its window checks the configured `release
 
 Host read paths (catalog lists, challenge details, competition schedules, personal submission history, and SOTA snapshots) use an account- and platform-isolated Disk SWR / Stale-If-Error cache paired with in-memory Singleflight request coalescing. Cold starts hydrate from cached snapshots immediately while refreshing in the background; disk cache cleanup validates owned cache envelopes before removing any `.json` file.
 
-### Credential drift diagnostics
+### Environment health and credential diagnostics
 
-Under **Settings**, on-demand diagnostics compare the active DSH token identity against the local Playground CLI credentials and check the installed `playground` CLI version, surfacing non-blocking warnings when they diverge.
+Both **Home** and **Settings → Environment health & diagnostics** provide one-click readiness checks covering DSH host compatibility, installed `playground` CLI version, active DSH token versus local CLI credential alignment (treating `cli_check_unavailable` as a non-blocking advisory rather than a passing check), and optional Codex/Subagents availability. Diagnostics snapshots are isolated per workspace/account/base-URL context, preserve previously verified CLI results on transient RPC transport failures, and include copyable redacted summaries.
 
 ## Scope and next steps
 
@@ -972,8 +985,8 @@ Under **Settings**, on-demand diagnostics compare the active DSH token identity 
   (`key`, `labelZh` when known, and `count`), without challenge ids. The
   controller uses this view when the user names a built-in contest or a
   period, reports `count` and `groupedCount`, and does not present the sum of
-  the group counts as the whole period. A period of `大科学装置专项赛` or
-  `科学骑士大师赛 · 北大专区` counts 0 until its official start. The text says
+  the group counts as the whole period. A period of `大科学装置专项赛`,
+  `科学骑士大师赛 · 北大专区`, or `未来产业专项赛` counts 0 until its official start. The text says
   when the seasons read failed (`seasonsUnavailable`), when a contest's
   schedule is stale (`periodsStale`), and when a contest's own groups could not
   be refreshed (`groupsStale`). A contest without periods carries its own
