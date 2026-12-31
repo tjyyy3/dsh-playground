@@ -461,6 +461,7 @@ function TaskPane({ session, archive, archiveError, openConversation, openError,
 }
 
 function LinkedTaskPane({ session, link, openConversation, openError, query, account, authStatus, authRevision, active, nav, onSelectSubmission, handoff, onAnalyzeScore }) {
+  usePluginLanguage();
   const [picked, setPicked] = React.useState(null);
   const { id: challengeId, baseUrl, title, titleZh } = link.challenge;
   const history = useHistory(query, active && authStatus === 'authenticated' && account != null,
@@ -474,7 +475,7 @@ function LinkedTaskPane({ session, link, openConversation, openError, query, acc
         button(msg('打开任务对话', 'Open task chat'), () => openConversation(session.id))),
       openError ? h('p', { className: 'pg-error', role: 'alert' }, openError) : null,
       h(TaskHistory, { history, active, tasks: [], openScore: (attempt) => { onSelectSubmission?.(); setPicked(attempt); } }),
-      picked && account != null && authStatus === 'authenticated' && !history.accountInvalid ? h(Scorecard, { key: authRevision, row: relatedRow(picked, []), query, account, active: active && authStatus === 'authenticated' && account != null && !history.accountInvalid, handoff, onAnalyzeScore, onRefresh: setPicked, invalidateReader: history.invalidateReader, challengeHistory: history.items }) : null));
+      picked && account != null && authStatus === 'authenticated' && !history.accountInvalid ? h(Scorecard, { key: authRevision, row: relatedRow(picked, []), query, account, active: active && authStatus === 'authenticated' && account != null && !history.accountInvalid, handoff, onAnalyzeScore, onRefresh: setPicked, invalidateReader: history.invalidateReader, challengeHistory: history.items, scoreHistoryPartial: Boolean(!Array.isArray(history.items) || history.partial || history.nextCursor || history.error) }) : null));
 }
 
 function detailReadError(error) {
@@ -532,7 +533,8 @@ function emptyStateIconSvg(attentionEmpty) {
       h('path', { d: 'm16 16 4 4M8.5 11h5' }));
 }
 
-function Scorecard({ externalBoard, onShare, onDetailState, hasHistoryScore = false, row, comparison, query, account, active, openTask, onRefresh, onClose, headingRef, validationFlow, openValidationController, onAnalyzeScore, handoff, openEarlier, renderFactorySlot, invalidateReader, liveMemberships, challengeHistory }) {
+function Scorecard({ externalBoard, onShare, onDetailState, hasHistoryScore = false, row, comparison, query, account, active, openTask, onRefresh, onClose, headingRef, validationFlow, openValidationController, onAnalyzeScore, handoff, openEarlier, renderFactorySlot, invalidateReader, liveMemberships, challengeHistory, scoreHistoryPartial }) {
+  const language = usePluginLanguage();
   const attempt = row.attempt;
   const scope = useRequestScope([rowKey(attempt), row.observation, active, query, row.session?.id, account, validationFlow?.scope]);
   const [detail, setDetail] = React.useState({});
@@ -624,11 +626,20 @@ function Scorecard({ externalBoard, onShare, onDetailState, hasHistoryScore = fa
   const dimensions = scorecardRedacted ? [] : scoreDimensions(fresh);
   const optimizationDimensions = feedback?.redacted === true || scorecardRedacted ? [] : dimensions;
   const competitionName = value.competitionName || stateOf(row.session)?.task?.competitionName;
-  const scoreHistory = React.useMemo(
-    () => buildScoreHistoryFromAttempts(challengeHistory, value),
-    [challengeHistory, value],
+  const fullChallengeHistory = React.useMemo(
+    () => buildScoreHistoryFromAttempts(challengeHistory, value, { partial: Boolean(scoreHistoryPartial) }),
+    [challengeHistory, value, scoreHistoryPartial],
   );
-  const shareRenderKey = JSON.stringify([rowKey(value), finalScore, scoreMax, topScore, competitionName, scoreHistory, Boolean(current.busy)]);
+  const scoreHistory = React.useMemo(
+    () => buildScoreHistoryFromAttempts(challengeHistory, value, { partial: Boolean(scoreHistoryPartial), upToCurrent: true }),
+    [challengeHistory, value, scoreHistoryPartial],
+  );
+  const isChallengeBest = React.useMemo(() => {
+    if (scoreHistoryPartial && !Array.isArray(challengeHistory)) return false;
+    const maxScore = fullChallengeHistory.reduce((best, pt) => (pt.score > best ? pt.score : best), -Infinity);
+    return !(Number.isFinite(finalScore) && Number.isFinite(maxScore) && maxScore > finalScore);
+  }, [scoreHistoryPartial, challengeHistory, fullChallengeHistory, finalScore]);
+  const shareRenderKey = JSON.stringify([rowKey(value), finalScore, scoreMax, topScore, competitionName, scoreHistory, scoreHistoryPartial, isChallengeBest, Boolean(current.busy), language]);
   const source = submissionStatus(value, row.bundleMissing);
   const missing = value.bundleNotReceived === true;
   const received = platformReceivedBundle(value);
@@ -800,6 +811,8 @@ function Scorecard({ externalBoard, onShare, onDetailState, hasHistoryScore = fa
       competitionName,
       liveMemberships,
       scoreHistory,
+      ...(scoreHistoryPartial !== undefined ? { scoreHistoryPartial } : {}),
+      isChallengeBest,
       subtitle: `${attemptChallengeTitle(value) || attemptChallengeTitle(attempt)} · #${attempt.id}`,
       loading: Boolean(current.busy),
       renderKey: shareRenderKey,
@@ -911,6 +924,7 @@ function useLateZeroGraceTick(rows, active) {
 }
 
 function ScoringPane({ history, direct = false, account, challenge, status, onResetFilters, query, attempts, tasks, owners, openTask, active, picked, pickedOpenDrawer = false, pickedFilter, setPicked, compare, setCompare, headingRef, validationFlow, openValidationController, onAnalyzeScore, handoff, onSelectSubmission, renderFactorySlot, liveMemberships }) {
+  const language = usePluginLanguage();
   const scope = useRequestScope([account, query, active, history.accountInvalid]);
   const [updates, setUpdates] = React.useState({});
   const focusScore = React.useRef(null);
@@ -1205,20 +1219,21 @@ function ScoringPane({ history, direct = false, account, challenge, status, onRe
     drawerDetailRef.current = updated;
     const activeModal = rowShareRef.current;
     const shareRelevant = activeModal.scope === scope
-      && (!next || activeModal.key === next.key || previous.key === activeModal.key);
+      && (!next || activeModal.mode === 'challenge' || activeModal.key === next.key || previous.key === activeModal.key);
     const previousFinal = Boolean(previous.attempt && Number.isFinite(attemptScore(previous.attempt).finalScore));
     const nextFinal = Boolean(updated.attempt && Number.isFinite(attemptScore(updated.attempt).finalScore));
     if (shareRelevant || (!hasBaseFinalRef.current && previousFinal !== nextFinal)) {
       setDrawerDetail(updated);
     }
   }, [scope]);
-  const openShareFor = (attempt) => {
+  const openShareFor = (attempt, { mode = 'submission' } = {}) => {
     if (!active || !scope.isCurrent() || !attempt) return;
     setRowShare({
       scope,
       key: rowKey(attempt),
       challengeKey: groupKey(attempt),
       fallbackAttempt: attempt,
+      mode,
     });
   };
   const trail = buildTrail({ rows: groupRows.map(({ attempt }) => attempt) });
@@ -1226,6 +1241,8 @@ function ScoringPane({ history, direct = false, account, challenge, status, onRe
   const [onlyScores, showScores] = React.useState(false);
   const scored = groupRows.filter(({ attempt }) => Number.isFinite(attemptScore(attempt).finalScore));
   const partial = Boolean(history.partial || history.nextCursor || history.error);
+  const historyLoaded = Array.isArray(history.items);
+  const shareHistoryPartial = partial || !historyLoaded;
   const displayed = onlyScores ? scored : groupRows;
   const latestDetail = drawerDetailRef.current.scope === scope ? drawerDetailRef.current : drawerDetail;
   const focusedDetail = focused && latestDetail.scope === scope && latestDetail.key === focusedKey
@@ -1243,13 +1260,6 @@ function ScoringPane({ history, direct = false, account, challenge, status, onRe
   const topScore = boardState.topScore;
   const activeShare = rowShare.scope === scope && focused && groupKey(focused.attempt) === rowShare.challengeKey
     ? rowShare : undefined;
-  const matchingDrawerDetail = activeShare && latestDetail.scope === scope && latestDetail.key === activeShare.key
-    ? latestDetail : undefined;
-  const rowShareRow = activeShare
-    ? (available.get(activeShare.key)
-      || (focused && rowKey(focused.attempt) === activeShare.key ? focused : undefined)
-      || observedRow(activeShare.fallbackAttempt))
-    : undefined;
   const pickFresherAttempt = (base, candidate) => {
     if (!candidate) return base;
     if (!base) return candidate;
@@ -1258,8 +1268,41 @@ function ScoringPane({ history, direct = false, account, challenge, status, onRe
     const order = compareAttemptRevisions(base, observed);
     return { ...base, ...observed, ...refreshedAttemptFields(base, observed, order) };
   };
-  let rowShareAttempt = activeShare ? available.get(activeShare.key)?.attempt : undefined;
-  if (activeShare && focused && rowKey(focused.attempt) === activeShare.key) {
+  let challengeBestAttempt;
+  let challengeBestScore = -Infinity;
+  for (const row of groupRows) {
+    const candidate = focusedDetail?.attempt && rowKey(row.attempt) === focusedDetail.key
+      ? pickFresherAttempt(row.attempt, focusedDetail.attempt)
+      : row.attempt;
+    const { finalScore } = attemptScore(candidate);
+    if (Number.isFinite(finalScore) && finalScore > challengeBestScore) {
+      challengeBestScore = finalScore;
+      challengeBestAttempt = candidate;
+    }
+  }
+  if (!challengeBestAttempt && focused) {
+    const candidate = focusedDetail?.attempt
+      ? pickFresherAttempt(focused.attempt, focusedDetail.attempt)
+      : focused.attempt;
+    if (Number.isFinite(attemptScore(candidate).finalScore)) {
+      challengeBestAttempt = candidate;
+    }
+  }
+  const rowShareIsChallenge = activeShare?.mode === 'challenge';
+  const effectiveShareKey = rowShareIsChallenge && challengeBestAttempt
+    ? rowKey(challengeBestAttempt)
+    : activeShare?.key;
+  const matchingDrawerDetail = activeShare && latestDetail.scope === scope && latestDetail.key === effectiveShareKey
+    ? latestDetail : undefined;
+  const rowShareRow = activeShare
+    ? (available.get(effectiveShareKey)
+      || (focused && rowKey(focused.attempt) === effectiveShareKey ? focused : undefined)
+      || observedRow(rowShareIsChallenge && challengeBestAttempt ? challengeBestAttempt : activeShare.fallbackAttempt))
+    : undefined;
+  let rowShareAttempt = activeShare
+    ? (rowShareIsChallenge && challengeBestAttempt ? challengeBestAttempt : available.get(effectiveShareKey)?.attempt)
+    : undefined;
+  if (activeShare && focused && rowKey(focused.attempt) === effectiveShareKey) {
     rowShareAttempt = pickFresherAttempt(rowShareAttempt, focused.attempt);
   }
   if (matchingDrawerDetail?.attempt) {
@@ -1273,7 +1316,7 @@ function ScoringPane({ history, direct = false, account, challenge, status, onRe
   React.useLayoutEffect(() => {
     if (rowShare.scope === scope && !showRowShare) setRowShare({});
   }, [rowShare, scope, showRowShare]);
-  const rowShareLoading = Boolean(boardState.sotaLoading || matchingDrawerDetail?.busy);
+  const rowShareLoading = Boolean(boardState.sotaLoading || matchingDrawerDetail?.busy || (history.busy && !historyLoaded));
   const rowShareCompetition = rowShareAttempt?.competitionName || stateOf(rowShareRow?.session)?.task?.competitionName;
   const shareChallengeRows = React.useMemo(
     () => (activeShare
@@ -1281,10 +1324,24 @@ function ScoringPane({ history, direct = false, account, challenge, status, onRe
       : []),
     [loaded, activeShare?.challengeKey],
   );
-  const rowShareHistory = React.useMemo(
-    () => (showRowShare ? buildScoreHistoryFromAttempts(shareChallengeRows, rowShareAttempt) : []),
-    [shareChallengeRows, showRowShare, rowShareAttempt],
+  const rowShareFullHistory = React.useMemo(
+    () => (showRowShare ? buildScoreHistoryFromAttempts(shareChallengeRows, rowShareAttempt, { partial: shareHistoryPartial }) : []),
+    [shareChallengeRows, showRowShare, rowShareAttempt, shareHistoryPartial],
   );
+  const rowShareHistory = React.useMemo(
+    () => (showRowShare
+      ? (rowShareIsChallenge
+        ? rowShareFullHistory
+        : buildScoreHistoryFromAttempts(shareChallengeRows, rowShareAttempt, { partial: shareHistoryPartial, upToCurrent: true }))
+      : []),
+    [showRowShare, rowShareIsChallenge, rowShareFullHistory, shareChallengeRows, rowShareAttempt, shareHistoryPartial],
+  );
+  const rowShareIsChallengeBest = React.useMemo(() => {
+    if (!showRowShare) return true;
+    if (!historyLoaded) return false;
+    const maxScore = rowShareFullHistory.reduce((best, pt) => (pt.score > best ? pt.score : best), -Infinity);
+    return !(Number.isFinite(rowShareFinalScore) && Number.isFinite(maxScore) && maxScore > rowShareFinalScore);
+  }, [showRowShare, historyLoaded, rowShareFullHistory, rowShareFinalScore]);
   const tableView = h('div', { className: 'pg-submit-table-scroll', role: 'region', tabIndex: 0,
     'aria-label': msg('提交历史表格', 'Submission history table') }, h('table', null,
     h('thead', null, h('tr', null, ...[msg('对比', 'Compare'), msg('编号', 'ID'), msg('状态', 'Status'),
@@ -1372,6 +1429,7 @@ function ScoringPane({ history, direct = false, account, challenge, status, onRe
     renderFactorySlot,
     liveMemberships,
     challengeHistory: groupRows.map((item) => item.attempt),
+    scoreHistoryPartial: shareHistoryPartial,
     onRefresh: (value) => commitAttemptUpdate(focusedAttempt, focusedObservation, value),
   }) : null;
   const groups = buildGroups((loaded || []).map((row) => row.attempt));
@@ -1510,9 +1568,16 @@ function ScoringPane({ history, direct = false, account, challenge, status, onRe
         grouped ? h('section', { className: 'pg-history-panel', ref: panel },
           button(msg('‹ 返回列表', '‹ Back to list'), goBack, { className: 'pg-button pg-history-back', ref: backButtonRef }),
           h('div', { className: 'pg-history-panel-head' },
-            h('h2', null, attemptChallengeTitle(focused.attempt)),
-            h('small', null, msg(`${groupRows.length} 次提交 · ${scored.length} 次有效评分`,
-              `${groupRows.length} submissions · ${scored.length} final scores`))),
+            h('div', { className: 'pg-history-panel-title' },
+              h('h2', null, attemptChallengeTitle(focused.attempt)),
+              h('small', null, msg(`${groupRows.length} 次提交 · ${scored.length} 次有效评分`,
+                `${groupRows.length} submissions · ${scored.length} final scores`))),
+            challengeBestAttempt ? h('button', {
+              type: 'button',
+              className: 'pg-button pg-history-challenge-share',
+              'data-action': 'challenge-share',
+              onClick: () => openShareFor(challengeBestAttempt, { mode: 'challenge' }),
+            }, shareIconSvg(), h('span', null, msg('分享本题战绩', 'Share best result'))) : null),
           h(ScoreTrail, { trail, sota: topScore, selectedId: focused.attempt.id, onSelect: (attempt) => pick(attempt, true, { openDrawer: true }), partial }),
           h('div', { className: 'pg-history-attempts-col' },
             h('div', { className: 'pg-history-actions' },
@@ -1559,6 +1624,8 @@ function ScoringPane({ history, direct = false, account, challenge, status, onRe
       competitionName: rowShareCompetition,
       liveMemberships,
       scoreHistory: rowShareHistory,
+      scoreHistoryPartial: shareHistoryPartial,
+      isChallengeBest: rowShareIsChallengeBest,
       subtitle: `${attemptChallengeTitle(rowShareAttempt)} · #${rowShareAttempt.id}`,
       loading: rowShareLoading,
       renderKey: JSON.stringify([
@@ -1568,7 +1635,10 @@ function ScoringPane({ history, direct = false, account, challenge, status, onRe
         topScore,
         rowShareCompetition,
         rowShareHistory,
+        shareHistoryPartial,
+        rowShareIsChallengeBest,
         rowShareLoading,
+        language,
       ]),
       onClose: () => setRowShare({}),
     })) : null);

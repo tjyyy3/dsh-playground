@@ -2182,8 +2182,10 @@ test('[scorecard] ScoringPane passes same-challenge scoreHistory to V3 Frontier 
   const joined = drawnTexts.join('\n');
   assert.match(joined, /未来产业专项赛/);
   assert.match(joined, /60\.67/);
+  assert.match(joined, /历史最佳验证分/);
   assert.match(joined, /2 轮迭代 · \+3\.91/);
-  assert.match(joined, /ITERATION TRAJECTORY VS SOTA HORIZON/);
+  assert.doesNotMatch(joined, /已加载/, 'complete history renders 2 轮迭代 without 已加载');
+  assert.match(joined, /迭代提分轨迹 · 对标公开 SOTA/);
   assert.match(joined, /SOTA 66\.43/);
   assert.doesNotMatch(joined, /\/\s*100\b/, 'no /100 when SOTA exists');
   assert.doesNotMatch(joined, /harbor_replay_executed|harbor_reward|harbor_score/i, 'no raw internal harbor keys on poster');

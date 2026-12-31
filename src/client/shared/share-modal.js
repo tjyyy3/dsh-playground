@@ -89,6 +89,7 @@ export function ShareCardModal({
   renderCanvas,
   filename = 'playground-scorecard.png',
   summaryText = '',
+  getSummaryText,
   loading = false,
   title,
   subtitle,
@@ -101,7 +102,11 @@ export function ShareCardModal({
   const [shareResult, setShareResult] = React.useState({});
   const exportTimer = React.useRef();
   const preencodedRef = React.useRef({ canvas: null, blob: null });
-  const scope = useRequestScope([renderKey, filename, summaryText, theme, language]);
+  const resolvedSummaryText = React.useMemo(
+    () => (typeof getSummaryText === 'function' ? getSummaryText() : summaryText),
+    [getSummaryText, summaryText, renderKey, language],
+  );
+  const scope = useRequestScope([renderKey, filename, resolvedSummaryText, theme, language]);
   const focus = useDrawerFocus();
 
   const close = () => {
@@ -162,13 +167,13 @@ export function ShareCardModal({
     setCopyResult({});
     setShareResult({});
     try {
-      await globalThis.navigator.clipboard.writeText(summaryText);
+      await globalThis.navigator.clipboard.writeText(resolvedSummaryText);
       if (read.isCurrent()) {
         setCopyResult({ scope, copied: true });
         exportTimer.current = setTimeout(() => { if (scope.isCurrent()) setCopyResult({}); }, 2500);
       }
     } catch {
-      if (read.isCurrent()) setCopyResult({ scope, value: summaryText });
+      if (read.isCurrent()) setCopyResult({ scope, value: resolvedSummaryText });
     } finally {
       read.finish();
     }

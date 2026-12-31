@@ -25,6 +25,156 @@ export function formatAxisTick(value) {
   return String(compactScore(value, 2));
 }
 
+export function formatBeijingShortDate(timestamp) {
+  const parsed = parsePlatformTime(timestamp);
+  if (!Number.isFinite(parsed)) return '';
+  const beijing = new Date(parsed + 8 * 60 * 60 * 1000);
+  const month = String(beijing.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(beijing.getUTCDate()).padStart(2, '0');
+  return `${month}.${day}`;
+}
+
+export function resolveScoreHistoryCompleteness({ scoreHistoryPartial, historyComplete } = {}) {
+  if (scoreHistoryPartial === true || historyComplete === false) return 'partial';
+  if (scoreHistoryPartial === false || historyComplete === true) return 'complete';
+  return 'unknown';
+}
+
+function normalizeHistoryShortDate(item) {
+  if (typeof item?.date === 'string' && item.date.trim()) {
+    return item.date.trim().replace(/[-/]/g, '.');
+  }
+  return formatBeijingShortDate(item?.createdAt ?? item?.submittedAt ?? item?.updatedAt);
+}
+
+/**
+ * Derive chronological verified-score history points (oldest -> newest) for one challenge
+ * from loaded submission history items, always merging the freshest current attempt
+ * so headline score, curve endpoints, and improvement delta stay consistent.
+ */
+export function buildScoreHistoryFromAttempts(attempts = [], currentAttempt = null, { partial = false, upToCurrent = false, now = Date.now() } = {}) {
+  const list = Array.isArray(attempts) ? attempts : [];
+  const attemptsHaveTs = list.some((item) => Number.isFinite(parsePlatformTime(item?.createdAt ?? item?.submittedAt ?? item?.updatedAt)));
+  const byId = new Map();
+  const anonymous = [];
+  let order = 0;
+
+  const ingest = (item, priority = false) => {
+    if (!item || typeof item !== 'object') return;
+    if (currentAttempt?.challengeId && item.challengeId && String(item.challengeId) !== String(currentAttempt.challengeId)) return;
+    const id = item.id ?? null;
+    const idKey = id != null ? String(id) : null;
+    const parsed = attemptScore(item, { now });
+    const score = parsed.finalScore;
+    if (!Number.isFinite(score)) {
+      if (priority && idKey != null && parsed.failed) {
+        byId.delete(idKey);
+      }
+      return;
+    }
+    const createdTs = parsePlatformTime(item.createdAt ?? item.submittedAt);
+    const fallbackTs = parsePlatformTime(item.updatedAt);
+    const hasCreatedTs = Number.isFinite(createdTs);
+    const ts = hasCreatedTs ? createdTs : (Number.isFinite(fallbackTs) ? fallbackTs : null);
+    const hasExplicitDate = typeof item.date === 'string' && Boolean(item.date.trim());
+    const date = normalizeHistoryShortDate(item);
+    const rawLabel = typeof item.label === 'string' ? item.label.trim() : '';
+
+    if (idKey != null) {
+      const previous = byId.get(idKey);
+      if (previous) {
+        if (!priority) {
+          const revOrder = compareAttemptRevisions(previous.row, item);
+          const shouldReplace = revOrder > 0 || (revOrder === 0 && supersedesTransientLateZero(previous.row, item, { now }));
+          if (!shouldReplace) return;
+        }
+        const nextTs = attemptsHaveTs
+          ? (hasCreatedTs ? createdTs : (previous.ts ?? ts))
+          : previous.ts;
+        const nextDate = (hasExplicitDate || hasCreatedTs)
+          ? (date || previous.date)
+          : (previous.date || date);
+        byId.set(idKey, {
+          id: item.id,
+          score,
+          ts: nextTs,
+          date: nextDate,
+          rawLabel: rawLabel || previous.rawLabel,
+          order: previous.order,
+          row: item,
+          isCurrent: Boolean(priority || previous.isCurrent),
+        });
+        return;
+      }
+      byId.set(idKey, {
+        id: item.id,
+        score,
+        ts: priority && list.length > 0 && !attemptsHaveTs ? null : ts,
+        date,
+        rawLabel,
+        order: order++,
+        row: item,
+        isCurrent: Boolean(priority),
+      });
+    } else {
+      anonymous.push({
+        id: null,
+        score,
+        ts: priority && list.length > 0 && !attemptsHaveTs ? null : ts,
+        date,
+        rawLabel,
+        order: order++,
+        row: item,
+        isCurrent: Boolean(priority),
+      });
+    }
+  };
+
+  for (const item of list) ingest(item, false);
+  if (currentAttempt) ingest(currentAttempt, true);
+
+  const combined = [...byId.values(), ...anonymous];
+  combined.sort((a, b) => {
+    if ((a.ts == null) !== (b.ts == null)) return a.ts == null ? 1 : -1;
+    if (a.ts != null && b.ts != null && a.ts !== b.ts) return a.ts - b.ts;
+    const aid = Number(a.id);
+    const bid = Number(b.id);
+    const aNum = a.id != null && Number.isFinite(aid);
+    const bNum = b.id != null && Number.isFinite(bid);
+    if (aNum !== bNum) return aNum ? -1 : 1;
+    if (aNum && bNum && aid !== bid) return aid - bid;
+    return a.order - b.order;
+  });
+
+  let output = combined;
+  if (upToCurrent && currentAttempt && typeof currentAttempt === 'object') {
+    const currentIndex = combined.findIndex((pt) => pt.isCurrent);
+    if (currentIndex >= 0) {
+      output = combined.slice(0, currentIndex + 1);
+    } else {
+      const cutoffTs = parsePlatformTime(currentAttempt.createdAt ?? currentAttempt.submittedAt ?? currentAttempt.updatedAt);
+      const hasCutoffTs = Number.isFinite(cutoffTs);
+      const cutoffId = Number(currentAttempt.id);
+      const hasCutoffId = currentAttempt.id != null && Number.isFinite(cutoffId);
+      if (hasCutoffTs || hasCutoffId) {
+        output = combined.filter((pt) => {
+          if (hasCutoffTs && pt.ts != null && pt.ts !== cutoffTs) return pt.ts < cutoffTs;
+          if (hasCutoffId && pt.id != null && Number.isFinite(Number(pt.id))) return Number(pt.id) <= cutoffId;
+          return !hasCutoffTs || pt.ts != null;
+        });
+      }
+    }
+  }
+
+  return output.map((pt, idx) => ({
+    id: pt.id,
+    n: idx + 1,
+    label: partial ? '' : (pt.rawLabel || `R${idx + 1}`),
+    score: pt.score,
+    date: pt.date,
+  }));
+}
+
 function collapseRows(rows, { now }) {
   const byId = new Map();
   for (const row of rows) {

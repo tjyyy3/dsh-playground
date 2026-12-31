@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildGroups, buildTrail, computeScoreChartGeometry } from '../../src/client/shared/score-history.js';
+import {
+  buildGroups,
+  buildScoreHistoryFromAttempts,
+  buildTrail,
+  computeScoreChartGeometry,
+  resolveScoreHistoryCompleteness,
+} from '../../src/client/shared/score-history.js';
 import { submitCss } from '../../src/client/tasks/submit-styles.js';
 import { deferred, findAll, renderWithEffects, settle, submitFixture, text } from './harness.mjs';
 
@@ -923,6 +929,103 @@ test('[pr258] connected tree: mobile direct-entry Back restores focus to matchin
   }
 });
 
+test('[R05][B05][B06] shared buildScoreHistoryFromAttempts merges fresher scores, filters other challenges, respects partial flag, and resolves completeness safely', () => {
+  const attempts = [
+    { ...makeAttempt(101, 'F05', 50, '2026-12-20T08:00:00Z', 100), updatedAt: '2026-12-20T08:00:00Z' },
+    { ...makeAttempt(102, 'F05', 60, '2026-12-22T08:00:00Z', 100), updatedAt: '2026-12-22T08:00:00Z' },
+    { ...makeAttempt(102, 'F05', 65, '2026-12-22T08:00:00Z', 100), updatedAt: '2026-12-22T09:00:00Z' },
+    makeAttempt(999, 'OTHER', 99, '2026-12-23T08:00:00Z', 100),
+    { id: 103, challengeId: 'F05', status: 'evaluating', score: 0, scoringState: { state: 'evaluating', scoreIsFinal: false }, createdAt: '2026-12-24T08:00:00Z' },
+  ];
+
+  // Without currentAttempt: deduplicates #102 by latest revision (65), skips unscored #103, keeps all challenges.
+  const withoutCurrent = buildScoreHistoryFromAttempts(attempts);
+  assert.deepEqual(
+    withoutCurrent.map((pt) => [pt.id, pt.score, pt.label]),
+    [[101, 50, 'R1'], [102, 65, 'R2'], [999, 99, 'R3']],
+  );
+
+  // With refreshed higher-score currentAttempt (#102 -> 88.5): filters out OTHER, updates #102 in place and keeps date.
+  const refreshed = {
+    ...makeAttempt(102, 'F05', 88.5, undefined, 100),
+    updatedAt: '2026-12-25T10:00:00Z',
+  };
+  const merged = buildScoreHistoryFromAttempts(attempts, refreshed);
+  assert.deepEqual(
+    merged.map((pt) => [pt.id, pt.score, pt.label, pt.date]),
+    [
+      [101, 50, 'R1', '12.20'],
+      [102, 88.5, 'R2', '12.22'],
+    ],
+  );
+
+  // Partial history omits fabricated R1..Rn round labels.
+  const partialMerged = buildScoreHistoryFromAttempts(attempts, refreshed, { partial: true });
+  assert.deepEqual(
+    partialMerged.map((pt) => [pt.id, pt.score, pt.label, pt.date]),
+    [
+      [101, 50, '', '12.20'],
+      [102, 88.5, '', '12.22'],
+    ],
+  );
+
+  // [P2] Reference-only raw attempts lacking status and scoringState must never be plotted as verified points.
+  const rawReferenceOnly = {
+    id: 105,
+    challengeId: 'F05',
+    score: 91.5,
+    createdAt: '2026-12-24T08:00:00Z',
+  };
+  const rawBareScore = { id: 106, score: 99 };
+  const withRawUnverified = buildScoreHistoryFromAttempts([...attempts, rawReferenceOnly, rawBareScore], refreshed);
+  assert.deepEqual(
+    withRawUnverified.map((pt) => [pt.id, pt.score]),
+    [[101, 50], [102, 88.5]],
+    'raw attempts with numeric score lacking status and scoringState are excluded',
+  );
+  const currentReferenceOnly = buildScoreHistoryFromAttempts(attempts, rawReferenceOnly);
+  assert.deepEqual(
+    currentReferenceOnly.map((pt) => [pt.id, pt.score]),
+    [[101, 50], [102, 65]],
+    'reference-only currentAttempt lacking status and scoringState is never plotted as a verified point',
+  );
+
+  // Completeness resolver: explicit partial/incomplete wins, explicit complete enables complete wording, omitted defaults to unknown.
+  assert.equal(resolveScoreHistoryCompleteness(), 'unknown');
+  assert.equal(resolveScoreHistoryCompleteness({ scoreHistoryPartial: true }), 'partial');
+  assert.equal(resolveScoreHistoryCompleteness({ historyComplete: false }), 'partial');
+  assert.equal(resolveScoreHistoryCompleteness({ scoreHistoryPartial: false, historyComplete: false }), 'partial');
+  assert.equal(resolveScoreHistoryCompleteness({ scoreHistoryPartial: false }), 'complete');
+  assert.equal(resolveScoreHistoryCompleteness({ historyComplete: true }), 'complete');
+
+  // [dual-share] upToCurrent truncates chronologically at currentAttempt (by timestamp, then numeric id) and preserves slot for undated refresh.
+  const fourRounds = [
+    makeAttempt(183249, 'F02', 56.76, '2026-12-26T04:00:00Z', 100),
+    makeAttempt(185520, 'F02', 60.67, '2026-12-27T04:00:00Z', 100),
+    makeAttempt(185535, 'F02', 59.84, '2026-12-27T04:00:00Z', 100),
+    makeAttempt(185540, 'F02', 60.46, '2026-12-28T04:00:00Z', 100),
+  ];
+  assert.deepEqual(
+    buildScoreHistoryFromAttempts(fourRounds, fourRounds[0], { upToCurrent: true }).map((pt) => [pt.id, pt.score]),
+    [[183249, 56.76]],
+    'Round 1 with upToCurrent excludes future rounds 2-4',
+  );
+  assert.deepEqual(
+    buildScoreHistoryFromAttempts(fourRounds, fourRounds[1], { upToCurrent: true }).map((pt) => [pt.id, pt.score]),
+    [[183249, 56.76], [185520, 60.67]],
+    'same-timestamp tie-breaker stops at numeric attempt id 185520 before 185535',
+  );
+  const undatedRefreshR1 = {
+    ...makeAttempt(183249, 'F02', 57.25, undefined, 100),
+    updatedAt: '2026-12-29T01:00:00Z',
+  };
+  assert.deepEqual(
+    buildScoreHistoryFromAttempts(fourRounds, undatedRefreshR1, { upToCurrent: true }).map((pt) => [pt.id, pt.score, pt.date]),
+    [[183249, 57.25, '12.26']],
+    'undated refreshed Round 1 retains its original chronological slot and truncates future rounds',
+  );
+});
+
 test('[S1] paginated scoringTotals.attention decrements in place when a newer queued row refreshes to scored and supersedes an earlier missing row', async (t) => {
   const queuedNewer = {
     id: 9002,
@@ -1407,4 +1510,489 @@ test('[S1] filtered and search empty states render centered hierarchy in By-subm
   assert.match(submitCss, /\.pg-history-empty \{[^}]*margin:auto;[^}]*align-items:center;[^}]*text-align:center;[^}]*padding:36px 20px;/);
   assert.match(submitCss, /\.pg-history \.pg-submit-scoring-grid\[data-score-dismissed=true\] \.pg-history-empty \{[^}]*padding:48px 24px;/);
   assert.match(submitCss, /\.pg-history \.pg-submit-scoring-grid\[data-score-dismissed=true\] \.pg-history-list \{ border-inline-end:0; \}/);
+});
+
+test('[dual-share] SubmitPage supports challenge-level best share, per-submission upToCurrent truncation, and complete scoreHistoryPartial propagation', async (t) => {
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  let drawnTexts = [];
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      activeElement: null,
+      documentElement: { lang: 'zh-CN', className: '', hasAttribute: () => false, getAttribute: () => null, style: {} },
+      body: { hasAttribute: () => false, getAttribute: () => null, appendChild() {}, removeChild() {} },
+      addEventListener() {},
+      removeEventListener() {},
+      createElement(tag) {
+        if (tag === 'canvas') {
+          const ctx = {
+            font: '12px sans-serif', fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt',
+            textAlign: 'left', textBaseline: 'top',
+            save() {}, restore() {}, translate() {}, setTransform() {}, scale() {}, clip() {}, setLineDash() {},
+            createRadialGradient() { return { addColorStop() {} }; },
+            createLinearGradient() { return { addColorStop() {} }; },
+            beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, bezierCurveTo() {}, quadraticCurveTo() {},
+            strokeRect() {}, fillRect() {}, fill() {}, stroke() {},
+            fillText(v) { drawnTexts.push(String(v)); },
+            measureText(v) { return { width: Array.from(String(v)).length * 8 }; },
+          };
+          return {
+            width: 0, height: 0, style: {},
+            getContext: (kind) => (kind === '2d' ? ctx : null),
+            toBlob: (cb, type) => cb(new Blob(['png'], { type: type || 'image/png' })),
+            toDataURL: () => 'data:image/png;base64,AAAA',
+          };
+        }
+        throw new Error(`Unexpected tag ${tag}`);
+      },
+    },
+  });
+  t.after(() => {
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc);
+    else delete globalThis.document;
+  });
+
+  // Newest-first complete 4-round history (no nextCursor -> partial: false).
+  const rounds = [
+    makeAttempt(185540, 'F02', 60.46, '2026-12-28T04:00:00Z', 100),
+    makeAttempt(185535, 'F02', 59.84, '2026-12-27T12:00:00Z', 100),
+    makeAttempt(185520, 'F02', 60.67, '2026-12-27T04:00:00Z', 100),
+    makeAttempt(183249, 'F02', 56.76, '2026-12-26T04:00:00Z', 100),
+  ];
+  const f = await submitFixture(t, {
+    query: async (input) => {
+      if (input.action === 'my_attempts') return { ok: true, items: rounds, nextCursor: null };
+      if (input.action === 'challenge_leaderboard') return { ok: true, challengeId: input.challengeId, topScore: 66.43, sampleCount: 12 };
+      if (input.action === 'attempt') return rounds.find((item) => item.id === input.attemptId) || rounds[0];
+      return { ok: true };
+    },
+  });
+  const page = renderWithEffects(f, f.page);
+  t.after(() => page.unmount());
+  f.btn(page.update(), '提交记录与评分').props.onClick();
+  page.update();
+  await settle();
+
+  const paneView = renderWithEffects(f, f.component(page.update(), 'ScoringPane'));
+  t.after(() => paneView.unmount());
+  paneView.update();
+  await settle();
+  let paneTree = paneView.update();
+
+  // 1. Challenge-level share button in By-challenge header shares peak #185520 (60.67) with full 4-round trajectory and complete wording.
+  const challengeShareBtn = f.find(paneTree, (n) => n.props?.['data-action'] === 'challenge-share');
+  assert.ok(challengeShareBtn, 'By-challenge panel head renders challenge-level share button');
+  challengeShareBtn.props.onClick();
+  paneTree = paneView.update();
+  let modal = f.component(paneTree, 'ShareCardModal');
+  assert.ok(modal);
+  assert.match(modal.props.subtitle, /#185520/, 'challenge-level share targets best verified attempt #185520');
+  drawnTexts = [];
+  const challengeOut = modal.props.renderCanvas({ theme: 'light' });
+  assert.equal(challengeOut.model.score, 60.67);
+  assert.equal(challengeOut.model.isChallengeBest, true);
+  assert.equal(challengeOut.model.scoreHistoryPartial, false);
+  assert.equal(challengeOut.model.scoreHistory.length, 4);
+  const challengeCopy = drawnTexts.join('\n');
+  assert.match(challengeCopy, /历史最佳验证分/);
+  assert.match(challengeCopy, /迭代提分轨迹 · 对标公开 SOTA/);
+  assert.match(challengeCopy, /4 轮迭代 · \+3\.91/);
+  assert.doesNotMatch(challengeCopy, /已加载/, 'complete SubmitPage history must not render 已加载');
+  modal.props.onClose();
+  paneTree = paneView.update();
+
+  // 2. Per-row Share on Round 1 (#183249, 56.76) truncates future rounds 2-4 and shows 本次验证得分 + SOTA gauge.
+  const r1ShareBtn = f.find(paneTree, (n) => n.props?.['data-action'] === 'row-share' && n.props?.['aria-label'] === '分享提交 #183249');
+  assert.ok(r1ShareBtn);
+  r1ShareBtn.props.onClick({ stopPropagation() {} });
+  paneTree = paneView.update();
+  modal = f.component(paneTree, 'ShareCardModal');
+  assert.ok(modal);
+  drawnTexts = [];
+  const r1Out = modal.props.renderCanvas({ theme: 'dark' });
+  assert.equal(r1Out.model.score, 56.76);
+  assert.equal(r1Out.model.isChallengeBest, false);
+  assert.equal(r1Out.model.visualMode, 'gauge');
+  assert.deepEqual(r1Out.model.scoreHistory.map((pt) => pt.id), [183249]);
+  const r1Copy = drawnTexts.join('\n');
+  assert.match(r1Copy, /本次验证得分/);
+  assert.match(r1Copy, /SOTA 差距仪表盘/);
+  assert.match(r1Copy, /首轮验证出分/);
+  assert.doesNotMatch(r1Copy, /历史最佳验证分|60\.67|\+3\.9/, 'Round-1 share never claims best score or leaks future rounds');
+  modal.props.onClose();
+  paneTree = paneView.update();
+
+  // 3. Per-row Share on Round 4 (#185540, 60.46 < peak 60.67) shows all 4 rounds up to Round 4 with 本次验证得分 (not 历史最佳验证分).
+  const r4ShareBtn = f.find(paneTree, (n) => n.props?.['data-action'] === 'row-share' && n.props?.['aria-label'] === '分享提交 #185540');
+  assert.ok(r4ShareBtn);
+  r4ShareBtn.props.onClick({ stopPropagation() {} });
+  paneTree = paneView.update();
+  modal = f.component(paneTree, 'ShareCardModal');
+  drawnTexts = [];
+  const r4Out = modal.props.renderCanvas({ theme: 'light' });
+  assert.equal(r4Out.model.score, 60.46);
+  assert.equal(r4Out.model.isChallengeBest, false);
+  assert.equal(r4Out.model.scoreHistory.length, 4);
+  const r4Copy = drawnTexts.join('\n');
+  assert.match(r4Copy, /本次验证得分/);
+  assert.doesNotMatch(r4Copy, /历史最佳验证分/);
+  assert.match(r4Copy, /4 轮迭代 · \+3\.91/);
+  modal.props.onClose();
+  paneTree = paneView.update();
+
+  // 4. Standalone Scorecard fallback (without onShare) also receives scoreHistoryPartial: false and applies upToCurrent + isChallengeBest.
+  const scorecardProto = f.component(paneView.update({ ...f.component(page.update(), 'ScoringPane').props }), 'Scorecard')
+    || (() => {
+      f.btn(paneTree, '按提交').props.onClick();
+      return f.component(paneView.update(), 'Scorecard');
+    })();
+  assert.equal(scorecardProto.props.scoreHistoryPartial, false, 'ScoringPane forwards complete scoreHistoryPartial=false to Scorecard');
+  const standaloneCard = renderWithEffects(f, {
+    ...scorecardProto,
+    props: { ...scorecardProto.props, onShare: undefined, row: { ...scorecardProto.props.row, attempt: rounds[3] } },
+  });
+  t.after(() => standaloneCard.unmount());
+  standaloneCard.update();
+  await settle();
+  const cardTree = standaloneCard.update();
+  f.find(cardTree, (n) => n.props?.['data-action'] === 'share-result').props.onClick();
+  const standaloneModal = f.component(standaloneCard.update(), 'ShareCardModal');
+  assert.ok(standaloneModal);
+  drawnTexts = [];
+  const standaloneOut = standaloneModal.props.renderCanvas({ theme: 'dark' });
+  assert.equal(standaloneOut.model.score, 56.76);
+  assert.equal(standaloneOut.model.isChallengeBest, false);
+  assert.equal(standaloneOut.model.scoreHistoryPartial, false);
+  assert.equal(standaloneOut.model.visualMode, 'gauge');
+  assert.deepEqual(standaloneOut.model.scoreHistory.map((pt) => pt.id), [183249]);
+  assert.match(drawnTexts.join('\n'), /本次验证得分/);
+});
+
+test('[dual-share][P2-1][P2-2] LinkedTaskPane passes scoreHistoryPartial and ScoringPane guards unloaded history before my_attempts settles', async (t) => {
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  let drawnTexts = [];
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      activeElement: null,
+      documentElement: { lang: 'zh-CN', className: '', hasAttribute: () => false, getAttribute: () => null, style: {} },
+      body: { hasAttribute: () => false, getAttribute: () => null, appendChild() {}, removeChild() {} },
+      addEventListener() {},
+      removeEventListener() {},
+      createElement(tag) {
+        if (tag === 'canvas') {
+          const ctx = {
+            font: '12px sans-serif', fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt',
+            textAlign: 'left', textBaseline: 'top',
+            save() {}, restore() {}, translate() {}, setTransform() {}, scale() {}, clip() {}, setLineDash() {},
+            createRadialGradient() { return { addColorStop() {} }; },
+            createLinearGradient() { return { addColorStop() {} }; },
+            beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, bezierCurveTo() {}, quadraticCurveTo() {},
+            strokeRect() {}, fillRect() {}, fill() {}, stroke() {},
+            fillText(v) { drawnTexts.push(String(v)); },
+            measureText(v) { return { width: Array.from(String(v)).length * 8 }; },
+          };
+          return {
+            width: 0, height: 0, style: {},
+            getContext: (kind) => (kind === '2d' ? ctx : null),
+            toBlob: (cb, type) => cb(new Blob(['png'], { type: type || 'image/png' })),
+            toDataURL: () => 'data:image/png;base64,AAAA',
+          };
+        }
+        throw new Error(`Unexpected tag ${tag}`);
+      },
+    },
+  });
+  t.after(() => {
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc);
+    else delete globalThis.document;
+  });
+
+  const rounds = [
+    makeAttempt(185540, 'F02', 60.46, '2026-12-28T04:00:00Z', 100),
+    makeAttempt(185535, 'F02', 59.84, '2026-12-27T12:00:00Z', 100),
+    makeAttempt(185520, 'F02', 60.67, '2026-12-27T04:00:00Z', 100),
+    makeAttempt(183249, 'F02', 56.76, '2026-12-26T04:00:00Z', 100),
+  ];
+
+  // P2-1: LinkedTaskPane passes scoreHistoryPartial=false on complete history (4 rounds) and true on paginated history (4 loaded).
+  for (const [label, nextCursor, expectedPartial, expectedCopy, forbiddenCopy] of [
+    ['complete', null, false, /4 轮迭代 · \+3\.91/, /已加载/],
+    ['paginated', 'cursor-2', true, /已加载 4 轮迭代 · \+3\.91/, null],
+  ]) {
+    const linkedSession = { id: `linked-${label}`, parentId: 'ctrl-1', displayTitle: `Linked ${label}` };
+    const f = await submitFixture(t, {
+      sessions: [],
+      query: async (input) => {
+        if (input.action === 'my_attempts') return { ok: true, items: rounds, nextCursor };
+        if (input.action === 'challenge_leaderboard') return { ok: true, challengeId: input.challengeId, topScore: 66.43, sampleCount: 12 };
+        if (input.action === 'attempt') return rounds.find((item) => item.id === input.attemptId) || rounds[0];
+        return { ok: true };
+      },
+    });
+    const linkedProps = {
+      ...f.page.props,
+      selected: linkedSession.id,
+      byId: { [linkedSession.id]: linkedSession },
+      resolution: {
+        kind: 'linked',
+        link: {
+          parentSessionId: 'ctrl-1',
+          challenge: { id: 'F02', title: 'F02', titleZh: 'F02', baseUrl: f.page.props.platformBase },
+        },
+      },
+    };
+    const pageTree = f.renderElement({ ...f.page, props: linkedProps });
+    const linkedPaneEl = f.component(pageTree, 'LinkedTaskPane');
+    assert.ok(linkedPaneEl, `${label}: LinkedTaskPane renders`);
+    const linkedView = renderWithEffects(f, linkedPaneEl);
+    t.after(() => linkedView.unmount());
+    linkedView.update();
+    await settle();
+    let linkedTree = linkedView.update();
+
+    const taskHistoryEl = f.component(linkedTree, 'TaskHistory');
+    assert.ok(taskHistoryEl);
+    taskHistoryEl.props.openScore(rounds[0]);
+    linkedTree = linkedView.update();
+
+    const cardEl = f.component(linkedTree, 'Scorecard');
+    assert.ok(cardEl, `${label}: LinkedTaskPane mounts standalone Scorecard`);
+    assert.equal(cardEl.props.scoreHistoryPartial, expectedPartial, `${label}: LinkedTaskPane passes scoreHistoryPartial=${expectedPartial}`);
+
+    const cardView = renderWithEffects(f, cardEl);
+    t.after(() => cardView.unmount());
+    cardView.update();
+    await settle();
+    const cardTree = cardView.update();
+    f.find(cardTree, (n) => n.props?.['data-action'] === 'share-result').props.onClick();
+    const modal = f.component(cardView.update(), 'ShareCardModal');
+    assert.ok(modal, `${label}: standalone Scorecard opens ShareCardModal`);
+    drawnTexts = [];
+    const rendered = modal.props.renderCanvas({ theme: 'light' });
+    assert.equal(rendered.model.scoreHistoryPartial, expectedPartial);
+    const joined = drawnTexts.join('\n');
+    assert.match(joined, expectedCopy, `${label}: poster uses expected completeness wording`);
+    if (forbiddenCopy) assert.doesNotMatch(joined, forbiddenCopy, `${label}: complete LinkedTaskPane poster avoids 已加载`);
+    cardView.unmount();
+    linkedView.unmount();
+  }
+
+  // P2-2: ScoringPane with pre-selected picked attempt while initial my_attempts is still in flight
+  // (history.items === undefined, history.busy === true) must keep loading=true, scoreHistoryPartial=true,
+  // and isChallengeBest=false until history settles, never falsely claiming 首轮验证出分 or 历史最佳验证分.
+  {
+    const historyGate = deferred();
+    const f = await submitFixture(t, {
+      query: async (input) => {
+        if (input.action === 'my_attempts') return historyGate.promise;
+        if (input.action === 'challenge_leaderboard') return { ok: true, challengeId: input.challengeId, topScore: 66.43, sampleCount: 12 };
+        if (input.action === 'attempt') return rounds[3];
+        return { ok: true };
+      },
+    });
+    const destProps = {
+      ...f.page.props,
+      destination: { challengeId: 'F02', attempt: rounds[3] },
+      resolution: { kind: 'bound' },
+    };
+    const page = renderWithEffects(f, { ...f.page, props: destProps });
+    t.after(() => page.unmount());
+    page.update(destProps);
+    await settle();
+
+    const paneEl = f.component(page.update(destProps), 'ScoringPane');
+    assert.equal(paneEl.props.history.items, undefined, 'initial my_attempts has not settled yet');
+    assert.equal(paneEl.props.history.busy, true, 'initial my_attempts is in flight');
+
+    const paneView = renderWithEffects(f, paneEl);
+    t.after(() => paneView.unmount());
+    paneView.update(paneEl.props);
+    await settle();
+    let paneTree = paneView.update(paneEl.props);
+
+    // Scorecard receives scoreHistoryPartial: true while history.items is undefined.
+    assert.equal(f.component(paneTree, 'Scorecard').props.scoreHistoryPartial, true);
+
+    // Clicking challenge-share before my_attempts settles must NOT claim 历史最佳验证分 or 首轮验证出分,
+    // and must keep ShareCardModal loading: true while history is in flight.
+    const challengeShareBtn = f.find(paneTree, (n) => n.props?.['data-action'] === 'challenge-share');
+    assert.ok(challengeShareBtn);
+    challengeShareBtn.props.onClick();
+    paneTree = paneView.update(paneEl.props);
+
+    let modal = f.component(paneTree, 'ShareCardModal');
+    assert.ok(modal, 'ShareCardModal opens while history is loading');
+    assert.equal(modal.props.loading, true, 'rowShareLoading reflects in-flight initial history load');
+    const unloadedKey = modal.props.renderKey;
+    drawnTexts = [];
+    const unloadedOut = modal.props.renderCanvas({ theme: 'dark' });
+    assert.equal(unloadedOut.model.scoreHistoryPartial, true);
+    assert.equal(unloadedOut.model.isChallengeBest, false);
+    const unloadedCopy = drawnTexts.join('\n');
+    assert.match(unloadedCopy, /本次验证得分/);
+    assert.match(unloadedCopy, /已加载最早得分/);
+    assert.doesNotMatch(unloadedCopy, /历史最佳验证分|首轮验证出分/, 'never claims best or first score before history settles');
+
+    // Once my_attempts resolves with complete 4-round history, challenge-mode Share upgrades
+    // from fallback #183249 (56.76) to the true challenge best #185520 (60.67), clears loading, and updates renderKey.
+    historyGate.resolve({ ok: true, items: rounds, nextCursor: null });
+    await settle();
+    const settledPaneProps = f.component(page.update(destProps), 'ScoringPane').props;
+    paneTree = paneView.update(settledPaneProps);
+    modal = f.component(paneTree, 'ShareCardModal');
+    assert.ok(modal);
+    assert.equal(modal.props.loading, false, 'loading clears once history settles');
+    assert.notEqual(modal.props.renderKey, unloadedKey, 'renderKey updates once history settles');
+    assert.match(modal.props.subtitle, /#185520/, 'challenge-mode share upgrades subtitle to settled best #185520');
+    drawnTexts = [];
+    const settledOut = modal.props.renderCanvas({ theme: 'dark' });
+    assert.equal(settledOut.model.score, 60.67, 'challenge-mode share upgrades headline score to settled best 60.67');
+    assert.equal(settledOut.model.isChallengeBest, true);
+    assert.equal(settledOut.model.scoreHistoryPartial, false);
+    const settledCopy = drawnTexts.join('\n');
+    assert.match(settledCopy, /RECORD #185520/);
+    assert.match(settledCopy, /历史最佳验证分/);
+    assert.match(settledCopy, /4 轮迭代 · \+3\.91/);
+    paneView.unmount();
+    page.unmount();
+  }
+});
+
+test('[share-lang] switching plugin language zh -> en dynamically updates ScoringPane and standalone Scorecard ShareCardModal renderKey, summaryText, and PNG canvas with zero Chinese UI leaks', async (t) => {
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  let drawnTexts = [];
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      activeElement: null,
+      documentElement: { lang: 'zh-CN', className: '', hasAttribute: () => false, getAttribute: () => null, style: {} },
+      body: { hasAttribute: () => false, getAttribute: () => null, appendChild() {}, removeChild() {} },
+      addEventListener() {},
+      removeEventListener() {},
+      createElement(tag) {
+        if (tag === 'canvas') {
+          const ctx = {
+            font: '12px sans-serif', fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt',
+            textAlign: 'left', textBaseline: 'top',
+            save() {}, restore() {}, translate() {}, setTransform() {}, scale() {}, clip() {}, setLineDash() {},
+            createRadialGradient() { return { addColorStop() {} }; },
+            createLinearGradient() { return { addColorStop() {} }; },
+            beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, bezierCurveTo() {}, quadraticCurveTo() {},
+            strokeRect() {}, fillRect() {}, fill() {}, stroke() {},
+            fillText(v) { drawnTexts.push(String(v)); },
+            measureText(v) { return { width: Array.from(String(v)).length * 8 }; },
+          };
+          return {
+            width: 0, height: 0, style: {},
+            getContext: (kind) => (kind === '2d' ? ctx : null),
+            toBlob: (cb, type) => cb(new Blob(['png'], { type: type || 'image/png' })),
+            toDataURL: () => 'data:image/png;base64,AAAA',
+          };
+        }
+        throw new Error(`Unexpected tag ${tag}`);
+      },
+    },
+  });
+  t.after(() => {
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc);
+    else delete globalThis.document;
+  });
+
+  let activeLocale = 'zh-CN';
+  const localeListeners = new Set();
+  const locale = {
+    register() {},
+    getSnapshot: () => ({ active: activeLocale }),
+    subscribe(listener) { localeListeners.add(listener); return () => localeListeners.delete(listener); },
+    set(next) { activeLocale = next; for (const listener of localeListeners) listener(); },
+  };
+  const rounds = [
+    { ...makeAttempt(185540, 'quantum-neutral-atom-array-joint-control-v4-15b2905b', 60.46, '2026-12-28T04:00:00Z', 100), challengeTitle: 'Quantum Array Delivery', challengeTitleZh: '为量子运算备齐原子', competitionName: '未来产业专项赛' },
+    { ...makeAttempt(184203, 'quantum-neutral-atom-array-joint-control-v4-15b2905b', 60.67, '2026-12-27T04:00:00Z', 100), challengeTitle: 'Quantum Array Delivery', challengeTitleZh: '为量子运算备齐原子', competitionName: '未来产业专项赛' },
+    { ...makeAttempt(183249, 'quantum-neutral-atom-array-joint-control-v4-15b2905b', 56.76, '2026-12-26T04:00:00Z', 100), challengeTitle: 'Quantum Array Delivery', challengeTitleZh: '为量子运算备齐原子', competitionName: '未来产业专项赛' },
+  ];
+  const f = await submitFixture(t, {
+    locale,
+    query: async (input) => {
+      if (input.action === 'my_attempts') return { ok: true, items: rounds, nextCursor: null };
+      if (input.action === 'challenge_leaderboard') return { ok: true, challengeId: input.challengeId, topScore: 66.43, sampleCount: 12 };
+      if (input.action === 'attempt') return rounds.find((item) => item.id === input.attemptId) || rounds[0];
+      return { ok: true };
+    },
+  });
+  f.installEffects();
+
+  const page = renderWithEffects(f, f.page);
+  t.after(() => page.unmount());
+  f.btn(page.update(), '提交记录与评分').props.onClick();
+  page.update();
+  await settle();
+
+  const paneView = renderWithEffects(f, f.component(page.update(), 'ScoringPane'));
+  t.after(() => paneView.unmount());
+  paneView.update();
+  await settle();
+  let paneTree = paneView.update();
+
+  // Open challenge-best Share modal in Chinese first.
+  f.find(paneTree, (n) => n.props?.['data-action'] === 'challenge-share').props.onClick();
+  paneTree = paneView.update();
+  let modal = f.component(paneTree, 'ShareCardModal');
+  assert.ok(modal);
+  const zhKey = modal.props.renderKey;
+  assert.match(modal.props.summaryText, /【Bohrium Playground 战绩】/);
+  drawnTexts = [];
+  modal.props.renderCanvas({ theme: 'light' });
+  assert.match(drawnTexts.join('\n'), /历史最佳验证分/);
+  assert.match(drawnTexts.join('\n'), /未来产业专项赛/);
+
+  // Switch active language to English while the Share modal is open -> renderKey, summaryText,
+  // modal chrome, competition masthead, and drawn canvas all flip to English with zero CJK leaks.
+  locale.set('en-US');
+  paneTree = paneView.update();
+  modal = f.component(paneTree, 'ShareCardModal');
+  assert.ok(modal);
+  assert.notEqual(modal.props.renderKey, zhKey, 'ScoringPane ShareCardModal renderKey updates on language switch');
+  assert.match(modal.props.summaryText, /Bohrium Playground result/);
+  assert.doesNotMatch(modal.props.summaryText, /[\u4e00-\u9fff]/);
+  drawnTexts = [];
+  modal.props.renderCanvas({ theme: 'light' });
+  const enBestDrawn = drawnTexts.join('\n');
+  assert.match(enBestDrawn, /Future Industries Challenge/);
+  assert.match(enBestDrawn, /BEST VERIFIED SCORE/);
+  assert.match(enBestDrawn, /ITERATION TRAJECTORY VS SOTA HORIZON/);
+  assert.doesNotMatch(enBestDrawn, /[\u4e00-\u9fff]/, 'English challenge-best poster has zero Chinese UI strings after zh->en switch');
+  modal.props.onClose();
+  paneTree = paneView.update();
+
+  // Standalone Scorecard (LinkedTaskPane path) also subscribes to usePluginLanguage and updates renderKey + canvas on en->zh switch.
+  f.btn(paneTree, 'By submission').props.onClick();
+  paneTree = paneView.update();
+  const scorecardProto = f.component(paneTree, 'Scorecard');
+  const standalone = renderWithEffects(f, {
+    ...scorecardProto,
+    props: { ...scorecardProto.props, onShare: undefined, row: { ...scorecardProto.props.row, attempt: rounds[2] } },
+  });
+  t.after(() => standalone.unmount());
+  standalone.update();
+  await settle();
+  f.find(standalone.update(), (n) => n.props?.['data-action'] === 'share-result').props.onClick();
+  let standaloneModal = f.component(standalone.update(), 'ShareCardModal');
+  assert.ok(standaloneModal);
+  const enStandaloneKey = standaloneModal.props.renderKey;
+  drawnTexts = [];
+  standaloneModal.props.renderCanvas({ theme: 'dark' });
+  const enR1Drawn = drawnTexts.join('\n');
+  assert.match(enR1Drawn, /\bVERIFIED SCORE\b/);
+  assert.match(enR1Drawn, /SOTA FRONTIER GAUGE/);
+  assert.doesNotMatch(enR1Drawn, /[\u4e00-\u9fff]/);
+
+  locale.set('zh-CN');
+  standaloneModal = f.component(standalone.update(), 'ShareCardModal');
+  assert.notEqual(standaloneModal.props.renderKey, enStandaloneKey, 'standalone Scorecard renderKey updates on en->zh switch');
+  drawnTexts = [];
+  standaloneModal.props.renderCanvas({ theme: 'dark' });
+  assert.match(drawnTexts.join('\n'), /本次验证得分/);
+  assert.match(drawnTexts.join('\n'), /SOTA 差距仪表盘/);
 });
