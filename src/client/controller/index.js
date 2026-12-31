@@ -115,7 +115,6 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
   const revealedPending = feedback?.status === 'fallback';
   const pendingDraftFallback = pendingDraft?.fallback ? h('div', {
     className: 'pg-controller-delegation-notice',
-    role: 'status',
     'data-revealed': revealedPending ? 'true' : undefined,
   },
     h('strong', null, pendingDraft.kind === 'revisit'
@@ -123,7 +122,7 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
       : pendingDraft.kind === 'optimization'
         ? msg('提分提示词已就绪', 'Optimization prompt ready')
         : msg('分析指令已就绪', 'Analysis prompt ready')),
-    h('span', { title: pendingDraft.prompt }, revealedPending
+    h('span', { role: 'status', title: pendingDraft.prompt }, revealedPending
       ? pendingDraft.prompt
       : msg('输入框暂不可自动预填，可复制后粘贴发送给主控。', 'Could not prefill the composer. Copy and paste the prompt to the controller.')),
     copyButton({ label: msg('复制提示词', 'Copy prompt'), copied: feedback?.status === 'copied',

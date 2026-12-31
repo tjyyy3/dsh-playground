@@ -209,7 +209,7 @@ export function CodexChats({ workspaceId, sessionId, query, initial, showHeading
         response.kind === 'sent' ? response.text || msg('暂无最终回复。', 'No final reply yet.') :
         response.kind === 'unknown' && response.code === 'interaction_required' ? msg('该轮需要权限或用户输入，请在原 Codex 会话查看。', 'This turn needs permission or input. Open the original Codex chat.') :
         response.kind === 'unknown' ? msg('发送结果待核实。请先在原 Codex 会话查看该轮，再决定是否重新发送。', 'Delivery is unconfirmed. Check the turn in the original Codex chat before resending.') :
-        reasons()[response.code] || msg('无法连接可接收追问的本机 Codex 服务。请在原会话继续。', 'Could not connect to a local Codex service that accepts follow-ups. Continue in the original chat.')),
-      response.kind === 'unavailable' && draft ? copyButton({ label: msg('复制追问', 'Copy follow-up'),
-        copied: feedback?.status === 'copied', manual: feedback?.status === 'fallback', onClick: () => copyText(draft) }) : null) : null);
+        reasons()[response.code] || msg('无法连接可接收追问的本机 Codex 服务。请在原会话继续。', 'Could not connect to a local Codex service that accepts follow-ups. Continue in the original chat.'))) : null,
+    response?.kind === 'unavailable' && draft ? copyButton({ label: msg('复制追问', 'Copy follow-up'),
+      copied: feedback?.status === 'copied', manual: feedback?.status === 'fallback', onClick: () => copyText(draft) }) : null);
 }

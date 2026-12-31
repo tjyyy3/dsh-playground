@@ -62,30 +62,79 @@ test('copy feedback offers manual fallback without a clipboard and ignores write
   assert.equal(h.f.stateWrites.length, writes);
 });
 
-test('[review-139] diagnostics include a rejected token preview using fixed text', async (t) => {
-  const token = 'pg_synthetic_preview_fixture_only';
-  const privatePath = '/home/fixture/private-preview.txt';
-  let copied;
-  const h = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } } });
-  const element = h.f.find(h.render(), (node) => node.type?.name === 'AuthStatusPanel');
-  const props = { ...element.props, query: async () => ({
-    authenticated: true, tokenSource: 'dsh', user: { id: 'original' },
-  }), previewToken: async (value) => {
-    assert.equal(value, token);
-    return { authenticated: false, reason: 'rejected', message: token + ' ' + privatePath };
-  }, saveToken: () => assert.fail('a rejected token must not be saved') };
-  const auth = () => h.f.render(element.type, props);
-  await h.f.mount({ ...element, props });
-  h.f.find(auth(), (node) => node.type === 'input' && node.props.type === 'password').props.onChange({ target: { value: token } });
-  const form = h.f.find(auth(), (node) => node.type === 'form' && node.props['aria-label'] === '切换账号');
-  await form.props.onSubmit({ preventDefault() {} });
-  assert.match(text(auth()), /Playground 拒绝了新令牌/);
-  auth();
-  await h.copy();
-  assert.match(copied, /最近错误：\n- .*登录检测 · 凭据被拒绝/);
-  assert.equal(h.store.recent().length, 1);
-  assert.equal(copied.includes(token), false);
-  assert.equal(copied.includes(privatePath), false);
+for (const denied of [false, true]) {
+  test(`[review-139] first diagnostics ${denied ? 'manual fallback' : 'copy'} includes a sibling token rejection`, async (t) => {
+    const token = 'pg_synthetic_preview_fixture_only';
+    const privatePath = '/home/fixture/private-preview.txt';
+    let panel, copied;
+    const h = await diagnosticsFixture(t, {
+      onStoreChange: () => { if (panel) panel = h.panel(); },
+      clipboard: { writeText(value) {
+        copied = value;
+        if (denied) throw new Error('clipboard denied');
+      } },
+    });
+    const element = h.f.find(h.render(), (node) => node.type?.name === 'AuthStatusPanel');
+    const props = { ...element.props, query: async () => ({
+      authenticated: true, tokenSource: 'dsh', user: { id: 'original' },
+    }), previewToken: async (value) => {
+      assert.equal(value, token);
+      return { authenticated: false, reason: 'rejected', message: token + ' ' + privatePath };
+    }, saveToken: () => assert.fail('a rejected token must not be saved') };
+    const auth = () => h.f.render(element.type, props);
+    await h.f.mount({ ...element, props });
+    h.f.find(auth(), (node) => node.type === 'input' && node.props.type === 'password').props.onChange({ target: { value: token } });
+    const form = h.f.find(auth(), (node) => node.type === 'form' && node.props['aria-label'] === '切换账号');
+    panel = h.panel();
+    const beforePanel = panel;
+    const before = h.store.getSnapshot();
+    await form.props.onSubmit({ preventDefault() {} });
+    assert.match(text(auth()), /Playground 拒绝了新令牌/);
+    assert.equal(before.length, 0);
+    assert.equal(h.store.getSnapshot().length, 1);
+    assert.notEqual(panel, beforePanel);
+
+    // Use the subscribed tree. Calling h.copy() would render the panel before clicking.
+    const clickTime = '2026-12-31T01:02:03.004Z';
+    t.mock.method(Date.prototype, 'toISOString', () => clickTime);
+    await h.copyButton(panel).props.onClick();
+    assert.equal(copied.split('\n')[0], '生成时间：' + clickTime);
+    assert.match(copied, /最近错误：\n- .*登录检测 · 凭据被拒绝/);
+    assert.equal(copied.includes(token), false);
+    assert.equal(copied.includes(privatePath), false);
+    const result = h.panel();
+    const manual = h.f.find(result, (node) => node.type === 'textarea');
+    if (denied) {
+      assert.equal(manual.props.readOnly, true);
+      assert.equal(manual.props.value, copied);
+      assert.equal(text(h.copyButton(result)), '复制诊断信息');
+    } else {
+      assert.equal(manual, undefined);
+      assert.equal(text(h.copyButton(result)), '已复制');
+    }
+  });
+}
+
+test('[settings-diagnostics] a new error invalidates a pending copy and unmount stops updates', async (t) => {
+  const pending = deferred();
+  let panel;
+  const h = await diagnosticsFixture(t, {
+    onStoreChange: () => { if (panel) panel = h.panel(); },
+    clipboard: { writeText: () => pending.promise },
+  });
+  const component = h.component().type;
+  panel = h.panel();
+  const copying = h.copyButton(panel).props.onClick();
+  h.store.recordDetail('releases', 'Connection failed');
+  const writes = h.f.stateWrites.length;
+  pending.resolve();
+  await copying;
+  assert.equal(h.f.stateWrites.length, writes);
+  assert.equal(text(h.copyButton(panel)), '复制诊断信息');
+  h.f.unmount(component);
+  const lastPanel = panel;
+  h.store.recordDetail('auth', 'Credentials rejected');
+  assert.equal(panel, lastPanel);
 });
 
 test('[settings-diagnostics] copies runtime, installed version, source, channel, system and UTC time', async (t) => {

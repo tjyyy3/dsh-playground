@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store';
 import { cleanDetail } from '../../../lib/redaction.js';
 import { useFeedbackLink } from '../shared/feedback.js';
 import {
@@ -34,8 +35,10 @@ const failureReasons = [
 const conventionalFiles = ['bundle.zip', 'arm_manifest.json'];
 
 export function createDiagnostics() {
-  const errors = [];
+  const errors = createSnapshotStore([]);
   return {
+    subscribe: errors.subscribe,
+    getSnapshot: errors.getSnapshot,
     recordDetail(source, displayedText) {
       if (!Object.hasOwn(sourceLabels, source)) return;
       const cleaned = cleanDetail(displayedText);
@@ -46,10 +49,10 @@ export function createDiagnostics() {
       const files = (cleaned.match(/(?<![\w./\\-])[\w.-]+\.(?:zip|json)(?![\w./\\-])/g) ?? [])
         .filter((name) => conventionalFiles.includes(name));
       const detail = (label) => Array.from([label, ...new Set(files)].join(' · ')).slice(0, 200).join('');
-      errors.unshift({ time: new Date().toISOString(), source, detail: [detail(zh), detail(en)] });
-      if (errors.length > 5) errors.pop();
+      const entry = { time: new Date().toISOString(), source, detail: [detail(zh), detail(en)] };
+      errors.set([entry, ...errors.getSnapshot().slice(0, 4)]);
     },
-    recent() { return errors.slice(); },
+    recent() { return errors.getSnapshot().slice(); },
   };
 }
 
@@ -64,7 +67,7 @@ export function useDisplayedDiagnostic(diagnostics, source, description, event) 
 
 const valueFor = (labels, key) => Object.hasOwn(labels, key) ? labels[key] : undefined;
 
-function summary({ diagnostics, releaseInfo, releaseStatus, configuredBase, authStatus, browser, cliDiag, credentialDrift, envDiag }) {
+function summary({ recent, releaseInfo, releaseStatus, configuredBase, authStatus, browser, cliDiag, credentialDrift, envDiag }) {
   const missing = msg('未提供', 'Not provided');
   const releaseMissing = !releaseInfo && (!releaseStatus || releaseStatus === 'loading' || releaseStatus === 'checking')
     ? msg('读取中', 'Loading') : missing;
@@ -73,7 +76,6 @@ function summary({ diagnostics, releaseInfo, releaseStatus, configuredBase, auth
     git_unpinned: msg('Git（未固定提交）', 'Git (unpinned)'),
     file: msg('本地文件或安装包', 'Local file or archive'), link: msg('本地链接', 'Local link'),
   };
-  const recent = diagnostics?.recent() ?? [];
   const cliText = cliDiag ? cliVersionLabel(cliDiag, { forSummary: true }) : undefined;
   const driftText = driftStatusLabel(credentialDrift);
   return [
@@ -99,10 +101,11 @@ function summary({ diagnostics, releaseInfo, releaseStatus, configuredBase, auth
 
 export function DiagnosticsPanel(props) {
   const {
-    query, cliResult, cliUpdate, checkCli, credentialDrift, authStatus, authReason,
+    diagnostics, query, cliResult, cliUpdate, checkCli, credentialDrift, authStatus, authReason,
     workspace, inspection, diagnosticsResult, diagnosticsChecking, onRunDiagnostics, diagnosticsQuery, onDiagnosticsResult,
     onOpenAccount, onOpenUpdates, onSelectWorkspace, onRecheckSubagent,
   } = props;
+  const recent = React.useSyncExternalStore(diagnostics.subscribe, diagnostics.getSnapshot, diagnostics.getSnapshot);
   const feedback = useFeedbackLink({ copyOnOpenFailure: false });
   const { diagnostics: envDiag, checking: checkingDiag, runCheck } = useEnvironmentDiagnostics({
     query,
@@ -127,6 +130,7 @@ export function DiagnosticsPanel(props) {
 
   const report = summary({
     ...props,
+    recent,
     authStatus: health.effectiveAuthStatus,
     browser: globalThis.navigator,
     cliDiag: health.cliDiag,

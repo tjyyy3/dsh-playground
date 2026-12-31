@@ -1028,8 +1028,13 @@ function renderWithEffects(f, element, render = f.renderElement) {
   };
 }
 
-async function settingsPageFixture(t, { version = null, cliUpdate, configuredBase, view = 'controller', language } = {}) {
-  const f = await clientFixture(t, {}, language ? { localStorage: { getItem: (key) => key === 'dsh-playground.ui-language' ? language : null } } : {});
+async function settingsPageFixture(t, { version = null, cliUpdate, configuredBase, view = 'controller', language, onStoreChange } = {}) {
+  const events = new EventTarget();
+  const f = await clientFixture(t, {}, {
+    ...(language && { localStorage: { getItem: (key) => key === 'dsh-playground.ui-language' ? language : null } }),
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+  }, onStoreChange);
   const main = f.registrations.get('main');
   const props = { ...main.definition.inject(), controllerSelection: { view },
     useControllerTarget: (fn) => fn(null), useWorkspaces: (fn) => fn({ phase: 'ready', items: [] }),
@@ -1064,9 +1069,9 @@ async function settingsPageFixture(t, { version = null, cliUpdate, configuredBas
 }
 
 async function diagnosticsFixture(t, { clipboard, configuredBase = 'https://play.bohrium.com', authStatus = 'authenticated',
-  releaseInfo, browserPlatform = 'Linux x86_64', language } = {}) {
+  releaseInfo, browserPlatform = 'Linux x86_64', language, onStoreChange } = {}) {
   t.mock.getter(globalThis, 'navigator', () => ({ clipboard, platform: browserPlatform }));
-  const h = await settingsPageFixture(t, { configuredBase, language });
+  const h = await settingsPageFixture(t, { configuredBase, language, onStoreChange });
   const component = () => h.f.find(h.render(), (node) => node.type?.name === 'DiagnosticsPanel');
   const render = () => {
     const node = component();

@@ -254,6 +254,9 @@ test('Codex summary reply goes back to its selected source and retains the draft
   assert.equal(calls[0].threadId, source.threadId);
   tree = f.render(card.type, card.props);
   assert.equal(f.find(tree, (n) => n.type === 'textarea').props.value, 'Follow up');
+  const message = f.find(tree, (node) => node.props?.role === 'status');
+  assert.match(text(message), /无法连接/);
+  assert.equal(buttonLabeled(f, message, '复制追问'), undefined);
   const copied = [];
   t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { writeText: (value) => copied.push(value) } }));
   await buttonLabeled(f, tree, '复制追问').props.onClick();

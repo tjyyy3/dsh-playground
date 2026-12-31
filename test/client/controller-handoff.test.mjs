@@ -1577,7 +1577,10 @@ for (const result of ['blocked', 'stale']) {
     assert.equal(id, 'main-one');
     assert.match(prompt, /Optics.*optics.*1 local task.*reuse existing.*latest attempt and scoring feedback.*No submissions.*My goal/s);
     assert.doesNotMatch(prompt, /Best score|SOTA|Known submissions|Latest attempt #|undefined|null|NaN|[\u4e00-\u9fff]/);
-    const notice = h.f.find(fallback, (node) => node.props?.role === 'status' && text(node).includes('Could not prefill'));
+    const notice = h.f.find(fallback, (node) => node.props?.className === 'pg-controller-delegation-notice' && text(node).includes('Could not prefill'));
+    const message = h.f.find(notice, (node) => node.props?.role === 'status');
+    assert.match(text(message), /Could not prefill/);
+    assert.equal(buttonLabeled(h.f, message, 'Copy prompt'), undefined);
     assert.doesNotMatch(text(notice), /[\u4e00-\u9fff]/);
     assert.deepEqual(copied, []);
     await buttonLabeled(h.f, notice, 'Copy prompt').props.onClick();
