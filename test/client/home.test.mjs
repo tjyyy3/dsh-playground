@@ -1191,3 +1191,197 @@ test('[G1] Workbench auto-runs diagnostics once on cold mount, shares results ac
   assert.equal(diagnosticsCalls, 2, 'returning to Home does not trigger another auto-run');
   assert.match(text(page.renderHome()), /0\.1\.62/);
 });
+
+test('[B13][B14][R04] Home health check handles cli_check_unavailable, preserves CLI on transport failure, and renders shared HealthCheckActions', async (t) => {
+  const storage = new Map();
+  t.mock.getter(globalThis, 'navigator', () => ({ platform: 'Linux x86_64', clipboard: { writeText: async () => { throw new Error('denied'); } } }));
+  const page = await homeFixture(t, undefined, {
+    controllerSelection: { view: 'home', workspaceId: 'ws' },
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Lab' }] }),
+  });
+  globalThis.window.localStorage = {
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: (key) => storage.delete(key),
+  };
+
+  const renderWorkHealth = (overrides = {}) => {
+    const homeTree = page.renderHome({ controllerId: 'ctrl-1', ...overrides });
+    const healthEl = page.f.find(homeTree, (node) => node.type?.name === 'MyWorkHealth');
+    return page.f.expand(page.f.render(healthEl.type, healthEl.props), ['EnvironmentHealthList']);
+  };
+
+  // B13: cli_check_unavailable never displays 环境就绪 · 4/4 in initialized MyWorkHealth or uninitialized readiness.
+  const unverifiedDriftProps = {
+    workspace: { workspaceId: 'ws', title: 'Lab' },
+    inspection: { kind: 'existing', codex: 'registered' },
+    cliResult: { status: 'runnable', version: '0.1.62' },
+    authStatus: 'authenticated',
+    credentialDrift: { status: 'cli_check_unavailable' },
+    diagnosticsResult: {
+      hostVersion: '0.2.2-rc.5',
+      hostCompatible: true,
+      hostMinimum: '>=0.2.1-rc.5',
+      cliVersion: '0.1.62',
+      cliStatus: 'runnable',
+      hasDrift: true,
+      credentialDrift: { status: 'cli_check_unavailable' },
+      auth: { authenticated: true },
+    },
+  };
+  const unverifiedWorkHealth = renderWorkHealth(unverifiedDriftProps);
+  assert.equal(unverifiedWorkHealth.props['data-tone'], 'warn');
+  assert.equal(unverifiedWorkHealth.props['data-blocking'], 'false');
+  assert.match(text(unverifiedWorkHealth), /环境体检 · 3\/4（有提示）/);
+  assert.doesNotMatch(text(unverifiedWorkHealth), /环境就绪 · 4\/4/);
+
+  const uninitUnverified = page.renderHome(unverifiedDriftProps);
+  const accountStep = page.f.find(uninitUnverified, (node) => node.props?.['data-check'] === 'account');
+  assert.equal(accountStep.props['data-status'], 'warn');
+  assert.match(text(accountStep), /未核实/);
+  assert.ok(buttonLabeled(page.f, accountStep, '前往账号设置'));
+  assert.doesNotMatch(text(uninitUnverified), /环境就绪 · 4\/4/);
+
+  // Absent drift when CLI is runnable also never produces 4/4 ready.
+  const absentDriftWorkHealth = renderWorkHealth({
+    ...unverifiedDriftProps,
+    credentialDrift: null,
+    diagnosticsResult: {
+      ...unverifiedDriftProps.diagnosticsResult,
+      credentialDrift: null,
+    },
+  });
+  assert.equal(absentDriftWorkHealth.props['data-tone'], 'warn');
+  assert.match(text(absentDriftWorkHealth), /环境体检 · 3\/4（有提示）/);
+  assert.doesNotMatch(text(absentDriftWorkHealth), /环境就绪 · 4\/4/);
+
+  // B14: transport failure preserves previously verified CLI 0.1.62 in MyWorkHealth and never reports 4/4 ready.
+  const transportFailedProps = {
+    ...unverifiedDriftProps,
+    credentialDrift: { status: 'aligned' },
+    diagnosticsResult: {
+      ...unverifiedDriftProps.diagnosticsResult,
+      credentialDrift: { status: 'aligned' },
+      checkFailed: true,
+      checkError: 'transport_failed',
+    },
+  };
+  const failedWorkHealth = renderWorkHealth(transportFailedProps);
+  assert.equal(failedWorkHealth.props['data-tone'], 'warn');
+  assert.match(text(failedWorkHealth), /环境体检 · 4\/4（检测失败）/);
+  assert.doesNotMatch(text(failedWorkHealth), /环境就绪 · 4\/4/);
+  assert.equal(buttonLabeled(page.f, failedWorkHealth, '暂不处理'), undefined, 'transport check failure stays visible until retried');
+  buttonLabeled(page.f, failedWorkHealth, '展开详情').props.onClick();
+  const expandedFailed = renderWorkHealth(transportFailedProps);
+  assert.match(text(expandedFailed), /环境体检通信失败/);
+  assert.match(text(expandedFailed), /可运行 · 0\.1\.62/);
+  assert.doesNotMatch(text(expandedFailed), /无法运行本机 Playground CLI/);
+
+  // R04: readiness CLI clipboard fallback renders via shared HealthCheckActions + HealthCheckCopyFeedback.
+  const fallbackProps = {
+    workspace: { workspaceId: 'ws', title: 'Lab' },
+    inspection: { kind: 'absent', codex: 'registered' },
+    cliResult: { status: 'not_found' },
+    authStatus: 'unauthenticated',
+  };
+  const beforeCopy = page.renderHome(fallbackProps);
+  await buttonLabeled(page.f, beforeCopy, '复制安装命令').props.onClick();
+  const afterCopy = page.renderHome(fallbackProps);
+  const fallbackCode = page.f.find(afterCopy, (node) => node.type === 'code' && node.props.className === 'pg-health-copy-fallback');
+  assert.ok(fallbackCode, 'shared HealthCheckCopyFeedback renders fallback command when clipboard is denied');
+  assert.equal(fallbackCode.props.role, 'status');
+  assert.equal(text(fallbackCode), 'curl -fsSL https://play.bohrium.com/install.sh | bash');
+});
+
+test('[home-polish] readiness renders passing steps compactly while keeping next/warn/fail/optional expanded, and hero anchors stats cleanly', async (t) => {
+  const page = await homeFixture(t, undefined, {
+    controllerSelection: { view: 'home', workspaceId: 'ws' },
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'default-workspace' }] }),
+  });
+
+  // 1. Hero wraps upper content in .pg-home-hero-body and keeps .pg-home-stats as the bottom flex sibling.
+  const tree = page.renderHome({
+    workspace: { workspaceId: 'ws', title: 'default-workspace' },
+    inspection: { kind: 'absent', codex: 'unavailable' },
+    cliResult: { status: 'runnable', version: '0.1.61' },
+    authStatus: 'authenticated',
+    credentialDrift: { status: 'aligned' },
+    diagnosticsResult: {
+      hostVersion: '0.2.2-rc.5',
+      hostCompatible: true,
+      hostMinimum: '>=0.2.1-rc.5',
+      cliVersion: '0.1.61',
+      cliStatus: 'runnable',
+      hasDrift: true,
+      credentialDrift: { status: 'aligned' },
+      auth: { authenticated: true },
+    },
+  });
+  const hero = page.f.find(tree, (node) => node.props?.className === 'pg-home-hero');
+  const heroChildren = hero.props.children.flat(Infinity).filter(Boolean);
+  assert.equal(heroChildren[0].props.className, 'pg-home-hero-body');
+  assert.equal(heroChildren[1].props.className, 'pg-home-stats');
+  const styleNode = page.f.find(tree, (node) => node.type === 'style');
+  const styleCss = (styleNode?.props?.children || []).flat(Infinity).join('');
+  assert.match(styleCss, /\.pg-home-hero\{[^}]*justify-content:space-between|\.pg-home-hero\s*\{[^}]*justify-content:\s*space-between/);
+  assert.doesNotMatch(styleCss, /li\[data-compact=true\]\s+strong\s*\{[^}]*flex:\s*none/, 'compact titles must be shrinkable at 330px card width');
+  assert.match(styleCss, /li\[data-compact=true\]\s+strong\s*\{[^}]*min-width:\s*0[^}]*text-overflow:\s*ellipsis/);
+
+  // 2. Passing steps (host, workspace, cli, account) render as compact single-line rows with inline metadata, keyboard focus access, and full accessible detail.
+  const rowOf = (root, id) => page.f.find(root, (node) => node.type === 'li' && node.props?.['data-check'] === id);
+  for (const [id, expectedMeta] of [
+    ['host', '0.2.2-rc.5'],
+    ['workspace', 'default-workspace'],
+    ['cli', '0.1.61'],
+    ['account', '已登录'],
+  ]) {
+    const row = rowOf(tree, id);
+    assert.equal(row.props['data-compact'], 'true', `${id} should be compact when passing`);
+    assert.equal(page.f.find(row, (node) => node.type === 'small'), undefined, `${id} compact row omits multi-line <small>`);
+    const meta = page.f.find(row, (node) => node.props?.className === 'pg-home-step-meta');
+    assert.equal(text(meta), expectedMeta);
+    const main = page.f.find(row, (node) => node.props?.className === 'pg-home-step-main');
+    assert.equal(main.props.tabIndex, 0, `${id} compact row detail is keyboard-focusable`);
+    assert.ok(typeof main.props.title === 'string' && main.props.title.length > 0, `${id} keeps full detail in title tooltip`);
+    const detailId = main.props['aria-describedby'];
+    assert.ok(typeof detailId === 'string' && detailId.length > 0, `${id} links accessible detail via aria-describedby`);
+    const detailEl = page.f.find(row, (node) => node.props?.id === detailId && node.props?.className === 'pg-home-step-detail');
+    assert.equal(text(detailEl), main.props.title);
+  }
+
+  // 3. Active next step (controller) and optional step (subagent) remain expanded with <small> detail visible.
+  for (const id of ['controller', 'subagent']) {
+    const row = rowOf(tree, id);
+    assert.equal(row.props['data-compact'], undefined, `${id} stays expanded`);
+    assert.ok(page.f.find(row, (node) => node.type === 'small'), `${id} keeps <small> detail`);
+  }
+
+  // 4. Warn, fail, and CLI update-advisory rows remain expanded with full <small> guidance.
+  const issueTree = page.renderHome({
+    workspace: { workspaceId: 'ws', title: 'default-workspace' },
+    inspection: { kind: 'absent', codex: 'registered' },
+    cliResult: { status: 'runnable', version: '0.1.40' },
+    cliUpdate: { current: '0.1.40', latest: '0.1.61' },
+    authStatus: 'unauthenticated',
+    authReason: 'rejected',
+    diagnosticsResult: {
+      hostVersion: '0.1.9',
+      hostCompatible: false,
+      hostMinimum: '>=0.2.1-rc.5',
+      cliVersion: '0.1.40',
+      cliStatus: 'runnable',
+      hasDrift: true,
+      credentialDrift: null,
+      auth: { authenticated: false, reason: 'rejected' },
+    },
+  });
+  for (const id of ['host', 'cli', 'account']) {
+    const row = rowOf(issueTree, id);
+    assert.equal(row.props['data-compact'], undefined, `${id} with fail/advisory stays expanded`);
+    assert.ok(page.f.find(row, (node) => node.type === 'small'), `${id} keeps <small> detail`);
+  }
+  // Passing subagent becomes compact single-line with Codex detected snippet.
+  const readySubagent = rowOf(issueTree, 'subagent');
+  assert.equal(readySubagent.props['data-compact'], 'true');
+  assert.equal(text(page.f.find(readySubagent, (node) => node.props?.className === 'pg-home-step-meta')), '已检测到 Codex');
+});

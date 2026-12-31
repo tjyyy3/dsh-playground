@@ -13,6 +13,7 @@ import { createPlaygroundClient } from './lib/api.js';
 import { createReadCache, defaultReadCacheDir } from './lib/read-cache.js';
 import { normalizeSettings, createTokenResolver, pluginConfigTarget } from './lib/host/settings.js';
 import { inspectHostEnvironment } from './lib/host/diagnostics.js';
+import { resolveAppendPluginRecord } from './lib/host/session.js';
 import { presentationMeta, promptFailure } from './lib/host/views.js';
 import { registerReadOnlyTools, registerTaskTools } from './lib/host/tools.js';
 import { createValidation } from './lib/validation.js';
@@ -91,7 +92,7 @@ export function apply(ctx, config) {
       workspaceRegistry: scope.workspaceRegistry,
       sessionController: scope.sessionController,
       async sessionApi() {
-        const { appendPluginRecord } = await hostModule('@deepseek-ai/dsh-session');
+        const appendPluginRecord = await resolveAppendPluginRecord(hostModule);
         return { appendPluginRecord, sessions: scope.get('sessions'), sessionProjections: scope.sessionProjections };
       },
       cli,
@@ -99,12 +100,26 @@ export function apply(ctx, config) {
       readClient: client,
       site: client.baseUrl,
       async identifyUploadAccount(signal) {
-        const token = await resolveToken();
-        if (!token) return;
-        const auth = await client.getCurrentUser({ token, signal });
-        if (auth.authenticated && token === await resolveToken()) {
-          return { ...auth.user, token };
+        for (let attempt = 0; attempt < 2; attempt++) {
+          signal?.throwIfAborted();
+          const token = await resolveToken();
+          if (!token) return;
+          let auth;
+          let failure;
+          try {
+            auth = await client.getCurrentUser({ token, signal });
+          } catch (error) {
+            failure = error;
+          }
+          signal?.throwIfAborted();
+          const latestToken = await resolveToken();
+          if (!latestToken) return;
+          if (latestToken === token) {
+            if (failure) throw failure;
+            return auth.authenticated ? { ...auth.user, token } : undefined;
+          }
         }
+        return { error: 'account_verification_failed' };
       },
     });
     scope.on?.('credentials/reference-updated', (ref) => {

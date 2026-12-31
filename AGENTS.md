@@ -16,11 +16,12 @@ adds Playground challenge discovery, task sessions, Agent submission requests, a
   freshness, and loads the generated entry in behavior tests.
 - Run `npm run verify:package` to compare the dry-run and actual npm package,
   unpack it, load its Host and Client entries, and verify required resources.
-- CI (`.github/workflows/test.yml`) runs `npm test` on Windows, macOS and Linux
-  with Node 24 and 26 for pull requests and pushes to `main`. CI sets
-  `PLAYGROUND_API_BASE` to an unreachable address, so tests must not depend on
-  the default base URL: inject a fake client or pass `baseUrl` and `fetchImpl`,
-  and set and restore `PLAYGROUND_API_BASE` inside any test that needs it.
+- CI (`.github/workflows/test.yml`) runs `npm test` and `npm run verify:package`
+  on Windows, macOS and Linux with Node 24 and 26 for pull requests and pushes
+  to `main`. CI sets `PLAYGROUND_API_BASE` to an unreachable address, so tests
+  must not depend on the default base URL: inject a fake client or pass `baseUrl`
+  and `fetchImpl`, and set and restore `PLAYGROUND_API_BASE` inside any test
+  that needs it.
 - Run `node scripts/smoke.mjs` only for read-only platform checks.
 - Run `npm run demo:local` for the offline mock API demo.
 
@@ -35,7 +36,9 @@ adds Playground challenge discovery, task sessions, Agent submission requests, a
   shipped in npm tarballs and built release commits on the `dist` branch.
 - `scripts/build-client.mjs`: deterministic Client bundle. The three loader
   dependencies are external. No source maps or new assets are published.
-- `cordis.patch.yml`, `locale/`, `icon.svg`: bundle metadata and client assets.
+- `cordis.patch.yml`, `compatibility.json`, `locale/`, `icon.svg`: bundle metadata,
+  Host compatibility floor/recommendation (`recommendedHost` `0.3.0-rc.2`, floor
+  `>=0.2.1-rc.5`), and client assets.
 - `scripts/`, `test/`: development checks and automated tests.
 - `README.md`: the public installation and usage contract.
 
@@ -128,7 +131,7 @@ title or description uses another language.
 
 ## Current state
 
-Version `0.6.0` was the first stable release, `0.9.0` is the latest stable release on npm under the `latest` dist-tag, and `0.9.0-beta.3` was the last beta release on `beta`. Version `0.6.0-beta.1` was the first version published to npm as `dsh-playground`.
+Version `0.6.0` was the first stable release, `0.9.1` is the latest stable release on npm under the `latest` dist-tag, and `0.9.0-beta.3` was the last beta release on `beta`. Version `0.6.0-beta.1` was the first version published to npm as `dsh-playground`.
 
 The workbench dispatches submission requests to each task's existing Agent,
 passes known material references, and tracks verified attempt IDs and results.

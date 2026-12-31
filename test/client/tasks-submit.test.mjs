@@ -236,8 +236,8 @@ test('[submit-page] history uses concise scores, raw rounded tooltips and non-wr
   const relation = f.find(tree, (node) => node.props?.className === 'pg-submit-relation');
   assert.equal(relation.props.title, '本人 · 本对话');
   assert.equal(text(relation), '本人 本对话');
-  const challenge = f.find(tree, (node) => node.props?.className === 'pg-submit-challenge');
-  assert.equal(challenge.props.title, items[0].challengeTitle);
+  const challenge = f.find(tree, (node) => node.props?.className === 'pg-history-title');
+  assert.equal(f.find(challenge, (node) => node.type === 'strong').props.title, items[0].challengeTitle);
   const badge = f.find(tree, (node) => node.props?.className === 'pg-badge pg-submit-status');
   assert.equal(badge.props['data-tone'], 'scored');
   assert.equal(badge.props['data-shape'], 'square');
@@ -284,7 +284,124 @@ test('[submit-page] computes four totals on the Beijing day boundary and leaves 
   const pane = f.openScores();
   const totals = (history) => findAll(f.renderElement(pane, { history }), (node) => node.type === 'dd').map(text);
   assert.deepEqual(totals({}), ['—', '—', '—', '—']);
-  assert.deepEqual(totals({ items: [submitFinal, submitOlder, { ...submitOlder, id: 19, scoringState: undefined, status: 'failed', bundleNotReceived: true }] }), ['3', '1', '2', '1']);
+  // Earlier missing bundle on the same challenge as submitFinal is superseded -> attention = 0
+  assert.deepEqual(totals({ items: [submitFinal, submitOlder, { ...submitOlder, id: 19, scoringState: undefined, status: 'failed', bundleNotReceived: true }] }), ['3', '1', '2', '0']);
+  // A newer missing bundle after submitFinal remains active -> attention = 1
+  assert.deepEqual(totals({ items: [{ ...submitFinal, id: 22, createdAt: '2026-11-26T16:00:01Z', scoringState: undefined, status: 'failed', bundleNotReceived: true }, submitFinal, submitOlder] }), ['3', '2', '2', '1']);
+});
+
+test('[S1] active attention criteria unify top totals, left-rail badge, status filter, and muted superseded rows in zh and en', async (t) => {
+  const baseA = 'https://play.a.test/api';
+  const baseB = 'https://play.b.test/api';
+  const missing = (id, challengeId, createdAt, baseUrl = baseA) => ({
+    id, challengeId, challengeTitle: `Challenge ${challengeId}`, challengeTitleZh: `赛题 ${challengeId}`,
+    baseUrl, createdAt, status: 'failed', bundleNotReceived: true,
+  });
+  const created = (id, challengeId, createdAt, baseUrl = baseA) => ({
+    id, challengeId, challengeTitle: `Challenge ${challengeId}`, challengeTitleZh: `赛题 ${challengeId}`,
+    baseUrl, createdAt, status: 'draft', submissionState: 'created',
+  });
+  const scored = (id, challengeId, createdAt, score = 80, baseUrl = baseA) => ({
+    id, challengeId, challengeTitle: `Challenge ${challengeId}`, challengeTitleZh: `赛题 ${challengeId}`,
+    baseUrl, createdAt, status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: score, scoreMax: 100 },
+  });
+  const evaluating = (id, challengeId, createdAt, baseUrl = baseA) => ({
+    id, challengeId, challengeTitle: `Challenge ${challengeId}`, challengeTitleZh: `赛题 ${challengeId}`,
+    baseUrl, createdAt, status: 'evaluating', scoringState: { state: 'evaluating', scoreIsFinal: false },
+  });
+  const failed = (id, challengeId, createdAt, baseUrl = baseA) => ({
+    id, challengeId, challengeTitle: `Challenge ${challengeId}`, challengeTitleZh: `赛题 ${challengeId}`,
+    baseUrl, createdAt, status: 'failed', scoringState: { state: 'failed', scoreIsFinal: false },
+  });
+
+  const attentionTotal = (f, tree) => {
+    const totals = f.find(tree, (node) => node.props?.className === 'pg-submit-totals');
+    return text(findAll(totals, (node) => node.type === 'dd').at(-1));
+  };
+  const attentionHint = (f, tree) => {
+    const totals = f.find(tree, (node) => node.props?.className === 'pg-submit-totals');
+    return findAll(totals, (node) => node.props?.['data-hint']).at(-1)?.props['data-hint'];
+  };
+
+  for (const [lang, expectedSuperseded, expectedMissing, expectedCreated, expectedNeedOne, expectedNeedTwo] of [
+    ['zh', '已有更新提交', '未收到评测包，需重新提交', '已创建，上传未确认', '1 待处理', '2 待处理'],
+    ['en', 'Superseded', 'Bundle missing. Submit again.', 'Created. Upload unconfirmed.', '1 need attention', '2 need attention'],
+  ]) {
+    const f = await submitFixture(t, lang === 'en'
+      ? { browser: { localStorage: { getItem: (key) => key.endsWith('language') ? 'en' : null } } }
+      : {});
+    const pane = f.openScores();
+
+    // Case 1: #1 missing -> #2 scored: superseded (attention = 0, no left-rail alert, excluded from status=attention, muted row + Superseded note)
+    const supersededByScored = [scored(2, 'ch-a', '2026-12-20T02:00:00Z'), missing(1, 'ch-a', '2026-12-20T01:00:00Z')];
+    const tree1 = f.renderElement(pane, { history: { items: supersededByScored } });
+    assert.equal(attentionTotal(f, tree1), '0', `scored supersedes missing (${lang})`);
+    assert.doesNotMatch(attentionHint(f, tree1), /同题后来出分，旧记录仍会计入|even after a later submission scores/, `tooltip updated (${lang})`);
+    assert.equal(f.find(tree1, (node) => node.props?.className === 'pg-history-alert'), undefined, `no left-rail alert (${lang})`);
+    const row1 = findAll(tree1, (node) => node.type === 'tr').find((tr) => text(tr).includes('#1'));
+    const badge1 = f.find(row1, (node) => node.props?.className === 'pg-badge pg-submit-status');
+    assert.equal(text(badge1), expectedMissing, `superseded row keeps original label (${lang})`);
+    assert.equal(badge1.props['data-tone'], 'muted', `superseded row uses muted tone (${lang})`);
+    assert.equal(badge1.props['data-superseded'], 'true');
+    assert.equal(text(f.find(row1, (node) => node.props?.className === 'pg-history-superseded')), expectedSuperseded);
+    const filtered1 = f.renderElement(pane, { history: { items: supersededByScored }, status: 'attention' });
+    assert.equal(findAll(filtered1, (node) => node.props?.className === 'pg-history-item').length, 0, `excluded from status=attention (${lang})`);
+
+    // Case 1b: By-Submission list also renders muted badge + Superseded note for #1
+    f.btn(tree1, lang === 'zh' ? '按提交' : 'By submission').props.onClick();
+    const bySubTree = f.renderElement(pane, { history: { items: supersededByScored } });
+    const subItem1 = findAll(bySubTree, (node) => node.props?.className === 'pg-history-item').find((btn) => text(btn).includes('#1'));
+    const subBadge1 = f.find(subItem1, (node) => node.props?.className === 'pg-badge pg-submit-status');
+    assert.equal(text(subBadge1), expectedMissing, `By-Submission keeps original label (${lang})`);
+    assert.equal(subBadge1.props['data-tone'], 'muted', `By-Submission uses muted tone (${lang})`);
+    assert.equal(subBadge1.props['data-superseded'], 'true');
+    assert.equal(text(f.find(subItem1, (node) => node.props?.className === 'pg-history-superseded')), expectedSuperseded);
+    // Switch back to By-Challenge for subsequent cases
+    f.btn(bySubTree, lang === 'zh' ? '按赛题' : 'By challenge').props.onClick();
+
+    // Case 2: #1 missing -> #2 evaluating (platformReceivedBundle, !failed): superseded (attention = 0)
+    const supersededByEval = [evaluating(2, 'ch-a', '2026-12-20T02:00:00Z'), missing(1, 'ch-a', '2026-12-20T01:00:00Z')];
+    const tree2 = f.renderElement(pane, { history: { items: supersededByEval } });
+    assert.equal(attentionTotal(f, tree2), '0', `evaluating supersedes missing (${lang})`);
+    assert.equal(f.find(tree2, (node) => node.props?.className === 'pg-history-alert'), undefined);
+    assert.equal(findAll(f.renderElement(pane, { history: { items: supersededByEval }, status: 'attention' }), (node) => node.props?.className === 'pg-history-item').length, 0);
+
+    // Case 3: #1 missing -> #2 failed: NOT superseded (attention = 1)
+    const notSupersededByFailed = [failed(2, 'ch-a', '2026-12-20T02:00:00Z'), missing(1, 'ch-a', '2026-12-20T01:00:00Z')];
+    const tree3 = f.renderElement(pane, { history: { items: notSupersededByFailed } });
+    assert.equal(attentionTotal(f, tree3), '1', `failed does not supersede missing (${lang})`);
+    assert.equal(text(f.find(tree3, (node) => node.props?.className === 'pg-history-alert')), expectedNeedOne);
+    const activeRow1 = findAll(tree3, (node) => node.type === 'tr').find((tr) => text(tr).includes('#1'));
+    const activeBadge1 = f.find(activeRow1, (node) => node.props?.className === 'pg-badge pg-submit-status');
+    assert.equal(activeBadge1.props['data-tone'], 'warning', `active anomaly keeps warning alert tone (${lang})`);
+    assert.equal(activeBadge1.props['data-superseded'], undefined);
+    assert.equal(f.find(activeRow1, (node) => node.props?.className === 'pg-history-superseded'), undefined);
+    assert.equal(findAll(f.renderElement(pane, { history: { items: notSupersededByFailed }, status: 'attention' }), (node) => node.props?.className === 'pg-history-item').length, 1);
+
+    // Case 4: #2 scored -> #3 missing -> #4 created: #3 and #4 active (attention = 2)
+    const postValidAnomalies = [
+      created(4, 'ch-a', '2026-12-20T04:00:00Z'),
+      missing(3, 'ch-a', '2026-12-20T03:00:00Z'),
+      scored(2, 'ch-a', '2026-12-20T02:00:00Z'),
+    ];
+    const tree4 = f.renderElement(pane, { history: { items: postValidAnomalies } });
+    assert.equal(attentionTotal(f, tree4), '2', `post-scored anomalies stay active (${lang})`);
+    assert.equal(text(f.find(tree4, (node) => node.props?.className === 'pg-history-alert')), expectedNeedTwo);
+    const filtered4 = f.renderElement(pane, { history: { items: postValidAnomalies }, status: 'attention' });
+    assert.equal(findAll(filtered4, (node) => node.props?.className === 'pg-history-item').length, 1);
+    const row4 = findAll(tree4, (node) => node.type === 'tr').find((tr) => text(tr).includes('#4'));
+    const badge4 = f.find(row4, (node) => node.props?.className === 'pg-badge pg-submit-status');
+    assert.equal(text(badge4), expectedCreated);
+    assert.equal(badge4.props['data-tone'], 'warning');
+
+    // Case 5: Cross-challenge and cross-baseUrl isolation
+    const crossChallenge = [scored(2, 'ch-b', '2026-12-20T02:00:00Z'), missing(1, 'ch-a', '2026-12-20T01:00:00Z')];
+    const tree5 = f.renderElement(pane, { history: { items: crossChallenge } });
+    assert.equal(attentionTotal(f, tree5), '1', `other challenge never supersedes (${lang})`);
+    const crossBase = [scored(2, 'ch-a', '2026-12-20T02:00:00Z', 80, baseB), missing(1, 'ch-a', '2026-12-20T01:00:00Z', baseA)];
+    const tree6 = f.renderElement(pane, { history: { items: crossBase } });
+    assert.equal(attentionTotal(f, tree6), '1', `other baseUrl never supersedes (${lang})`);
+  }
 });
 
 test('[B20] an empty task list initially opens scores but keeps every explicit task destination', async (t) => {
@@ -325,7 +442,7 @@ test('[submit-page] compares two explicit final scores and omits dimensions with
   assert.equal(findAll(scorecard, (node) => node.props?.className === 'pg-submit-dimensions').length, 0);
 });
 
-test('[B21] the close control expands history and a row restores its scorecard', async (t) => {
+test('[B21] the close control dismisses the scorecard drawer or pane and a row restores it', async (t) => {
   const f = await submitFixture(t);
   const pane = f.openScores();
   let selectedCalls = 0;
@@ -336,20 +453,23 @@ test('[B21] the close control expands history and a row restores its scorecard',
   let score = f.renderElement(f.component(tree, 'Scorecard'));
   assert.equal(close(score).props['aria-label'], '关闭评分详情');
   assert.equal(grid(tree).props['data-score-dismissed'], false);
+  // In By-challenge mode, closing dismisses the slide-over Scorecard drawer while keeping the trail visible.
   close(score).props.onClick();
   assert.equal(selectedCalls, 1, 'closing consumes an explicit destination via onSelectSubmission');
   tree = render({ picked: null });
   assert.equal(f.component(tree, 'Scorecard'), undefined);
-  assert.equal(grid(tree).props['data-score-dismissed'], true);
   assert.equal(close(tree), undefined);
-
+  // Clicking a submission table row restores the Scorecard drawer.
   f.find(tree, (node) => node.type === 'tr' && text(node).includes('#20')).props.onClick({ target: { closest: () => null } });
   tree = render({ picked: submitOlder });
   assert.equal(f.component(tree, 'Scorecard').props.row.attempt.id, 20);
-  assert.equal(grid(tree).props['data-score-dismissed'], false);
+  // In By-submission mode, closing expands the list (data-score-dismissed=true) and a filter/account change restores Scorecard.
+  f.btn(tree, '按提交').props.onClick();
+  tree = render({ picked: submitOlder });
   close(f.renderElement(f.component(tree, 'Scorecard'))).props.onClick();
   tree = render({ picked: null });
   assert.equal(f.component(tree, 'Scorecard'), undefined);
+  assert.equal(grid(tree).props['data-score-dismissed'], true);
 
   tree = render({ picked: null, challenge: 'fixture' });
   assert.equal(f.component(tree, 'Scorecard').props.row.attempt.id, 21);
@@ -372,8 +492,9 @@ test('[B21] dimension rows wrap cleanly, use 2-decimal precision with raw toolti
   const score = 61.666667;
   const attempt = { ...submitFinal, scoringState: { ...submitFinal.scoringState, displayScore: score, scoreMax: 100 },
     scorecard: JSON.stringify({ dimensions: { harbor_replay_executed: 0.61666667, harbor_score: 61.666667 } }) };
-  const card = await f.mount(f.component(f.renderElement(f.openScores(), { history: { items: [attempt] },
-    query: async (input) => input.action === 'challenge_leaderboard' ? { ok: true, challengeId: 'fixture', sampleCount: 10, topScore: 100 } : attempt }), 'Scorecard'));
+  const extractedCard = f.component(f.renderElement(f.openScores(), { history: { items: [attempt] },
+    query: async (input) => input.action === 'challenge_leaderboard' ? { ok: true, challengeId: 'fixture', sampleCount: 10, topScore: 100 } : attempt }), 'Scorecard');
+  const card = await f.mount({ ...extractedCard, props: { ...extractedCard.props, externalBoard: undefined } });
   const total = f.find(card, (node) => node.props?.className === 'pg-score-total');
   assert.equal(text(total), '61.67 / 100');
   assert.equal(f.find(total, (node) => node.type === 'strong').props.title, '61.666667 / 100');
@@ -1099,7 +1220,8 @@ async function publicScorecard(t, { attempt = submitFinal, board = { ok: true, b
     return input.action === 'attempt' ? attempt : board;
   } });
   const pane = f.renderElement(f.openScores(), { history: { items: [attempt] } });
-  const element = f.component(pane, 'Scorecard');
+  const extracted = f.component(pane, 'Scorecard');
+  const element = { ...extracted, props: { ...extracted.props, onShare: undefined, externalBoard: undefined } };
   const view = renderWithEffects(f, element);
   t.after(() => view.unmount());
   view.update({});
@@ -1537,8 +1659,8 @@ test('[submit-page] history table and scorecard display localized challenge titl
       ? { browser: { localStorage: { getItem: (key) => key.endsWith('language') ? 'en' : null } } }
       : {});
     const scores = f.renderElement(f.openScores(), { history: { items: [bilingual] } });
-    const cell = f.find(scores, (node) => node.props?.className === 'pg-submit-challenge');
-    assert.equal(text(cell), expected, `table challenge title (${lang})`);
+    const cell = f.find(scores, (node) => node.props?.className === 'pg-history-title');
+    assert.equal(text(f.find(cell, (node) => node.type === 'strong')), expected, `list challenge title (${lang})`);
     const card = f.renderElement(f.component(scores, 'Scorecard'));
     assert.equal(text(f.find(card, (node) => node.type === 'h2')), expected, `scorecard heading (${lang})`);
     assert.doesNotMatch(text(cell), new RegExp(unexpected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
@@ -1789,12 +1911,13 @@ test('[G2] Scorecard renders the streamlined next-round optimization card in zh 
       direct: { workspaceId: 'ws-1', workspaceName: 'Lab', sessionId: 'ctrl-1', controllerCount: 1 },
       start: (payload, options) => dispatches.push({ payload, options }),
     };
-    const scoreEl = f.component(f.renderElement(f.openScores(), {
+    const extractedScoreEl = f.component(f.renderElement(f.openScores(), {
       history: { items: [submitFinal] },
       validationFlow: flow,
       handoff,
       onAnalyzeScore: (prompt, kind) => prompts.push({ prompt, kind }),
     }), 'Scorecard');
+    const scoreEl = { ...extractedScoreEl, props: { ...extractedScoreEl.props, externalBoard: undefined } };
     const scoreView = renderWithEffects(f, scoreEl);
     t.after(() => scoreView.unmount());
     scoreView.update();
@@ -1912,7 +2035,7 @@ test('[B28] submissions history caches across tab switches for 60s, revalidates 
   page.update();
   await settle();
   assert.equal(calls, 1);
-  assert.equal(initialLimit, 15);
+  assert.equal(initialLimit, 100);
   let scores = f.renderElement(f.component(page.update(), 'ScoringPane'));
   assert.match(text(scores), /#21/);
 
@@ -2041,7 +2164,8 @@ test('[scorecard] ScoringPane passes same-challenge scoreHistory to V3 Frontier 
       : round2),
   });
   const pane = f.renderElement(f.openScores(), { history: { items: [round2, round1] } });
-  const scoreEl = f.component(pane, 'Scorecard');
+  const extracted = f.component(pane, 'Scorecard');
+  const scoreEl = { ...extracted, props: { ...extracted.props, onShare: undefined, externalBoard: undefined } };
   const view = renderWithEffects(f, scoreEl);
   t.after(() => view.unmount());
   view.update({});
@@ -2058,8 +2182,10 @@ test('[scorecard] ScoringPane passes same-challenge scoreHistory to V3 Frontier 
   const joined = drawnTexts.join('\n');
   assert.match(joined, /未来产业专项赛/);
   assert.match(joined, /60\.67/);
+  assert.match(joined, /历史最佳验证分/);
   assert.match(joined, /2 轮迭代 · \+3\.91/);
-  assert.match(joined, /ITERATION TRAJECTORY VS SOTA HORIZON/);
+  assert.doesNotMatch(joined, /已加载/, 'complete history renders 2 轮迭代 without 已加载');
+  assert.match(joined, /迭代提分轨迹 · 对标公开 SOTA/);
   assert.match(joined, /SOTA 66\.43/);
   assert.doesNotMatch(joined, /\/\s*100\b/, 'no /100 when SOTA exists');
   assert.doesNotMatch(joined, /harbor_replay_executed|harbor_reward|harbor_score/i, 'no raw internal harbor keys on poster');

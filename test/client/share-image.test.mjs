@@ -515,6 +515,7 @@ test('renderScorecardShareCanvas renders V3 Option 1 Frontier Journal with multi
         // Even if raw internal dimensions are passed, they must never leak onto the V3 poster.
         dimensions: [['harbor_replay_executed', 1], ['harbor_reward', 0.6067], ['harbor_score', 60.67]],
         scoreHistory,
+        historyComplete: true,
       },
       { theme, dpr: 2, documentRef: env.documentRef, windowRef: env.windowRef },
     );
@@ -557,7 +558,8 @@ test('renderScorecardShareCanvas renders V3 Option 1 Frontier Journal with multi
     assert.match(joined, /5\.76/);
     assert.match(joined, /冲榜历程/);
     assert.match(joined, /4 轮迭代 · \+3\.91/);
-    assert.match(joined, /ITERATION TRAJECTORY VS SOTA HORIZON/);
+    assert.match(joined, /历史最佳验证分/);
+    assert.match(joined, /迭代提分轨迹 · 对标公开 SOTA/);
     assert.match(joined, /SOTA 66\.43/);
 
     // Official Playground Ag logo tile colors (#1a1a2e tile, #30314a accent bar, #e8c547 gold Ag path)
@@ -598,7 +600,7 @@ test('renderScorecardShareCanvas renders V3 NEW SOTA gold state, single-point SO
   const sotaJoined = sotaRendered.canvas.ctx.texts.map((item) => item.text).join('\n');
   assert.equal(sotaRendered.model.isNewSota, true);
   assert.match(sotaJoined, /★ 刷新公开 SOTA · 超越原榜首 \+2\.67/);
-  assert.match(sotaJoined, /NEW BENCHMARK SCORE/);
+  assert.match(sotaJoined, /新标杆验证分/);
   assert.match(sotaJoined, /领先优势/);
   assert.match(sotaJoined, /\+2\.67/);
   assert.doesNotMatch(sotaJoined, /\/\s*100\b/);
@@ -616,6 +618,7 @@ test('renderScorecardShareCanvas renders V3 NEW SOTA gold state, single-point SO
       },
       topScore: 74.10,
       scoreHistory: [{ id: 185214, score: 68.48, date: '12.28' }],
+      historyComplete: true,
     },
     { theme: 'light', dpr: 2, documentRef: dialEnv.documentRef, windowRef: dialEnv.windowRef },
   );
@@ -624,7 +627,7 @@ test('renderScorecardShareCanvas renders V3 NEW SOTA gold state, single-point SO
   assert.ok(dialRendered.canvas.ctx.ops.some((op) => op.op === 'arc'), 'draws semi-circular SOTA dial arcs');
   assert.ok(!dialRendered.canvas.ctx.ops.some((op) => op.op === 'bezierCurveTo'), 'single point does not draw climb curve');
   const dialJoined = dialRendered.canvas.ctx.texts.map((item) => item.text).join('\n');
-  assert.match(dialJoined, /SOTA FRONTIER GAUGE/);
+  assert.match(dialJoined, /SOTA 差距仪表盘/);
   assert.match(dialJoined, /92\.4%/);
   assert.match(dialJoined, /公开 SOTA 达成率/);
   assert.match(dialJoined, /▲ SOTA 74\.1/);
@@ -723,4 +726,357 @@ test('[B01] buildResultSummaryText strips embedded relative paths and secrets co
   }, 90);
   assert.match(summary, /Model \/ Harness: gpt-test · runner/);
   assert.doesNotMatch(summary, /\.\.\/|\.\/|private|secret|weights\.bin|run\.json|alice@|已隐藏|路径|邮箱/i);
+});
+
+test('[B05][R05] renderScorecardShareCanvas reconciles refreshed higher headline score into stale scoreHistory curve and delta', async (t) => {
+  const { scorecard } = await loadShareModules(t, 'zh');
+  const env = createMockCanvasEnv();
+
+  const refreshedAttempt = {
+    id: 185540,
+    challengeId: 'husihan-hsh-qi-0001-66e37f38',
+    challengeTitleZh: '为量子运算备齐原子',
+    createdAt: '2026-12-28T04:00:00Z',
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 84.5, scoreMax: 100 },
+  };
+  // Stale snapshot still holds the pre-refresh score (60.67) for #185540.
+  const staleScoreHistory = [
+    { id: 185501, label: 'R1', score: 56.5, date: '12.26' },
+    { id: 185540, label: 'R2', score: 60.67, date: '12.28' },
+  ];
+
+  const rendered = scorecard.renderScorecardShareCanvas(
+    {
+      attempt: refreshedAttempt,
+      topScore: 90,
+      scoreHistory: staleScoreHistory,
+      historyComplete: true,
+    },
+    { theme: 'dark', dpr: 2, documentRef: env.documentRef, windowRef: env.windowRef },
+  );
+
+  assert.equal(rendered.model.score, 84.5);
+  assert.deepEqual(rendered.model.scoreHistory.map((pt) => [pt.id, pt.score, pt.best]), [
+    [185501, 56.5, false],
+    [185540, 84.5, true],
+  ]);
+  assert.equal(rendered.model.improvement, 28);
+
+  const joined = rendered.canvas.ctx.texts.map((item) => item.text).join('\n');
+  assert.match(joined, /84\.5/);
+  assert.match(joined, /2 轮迭代 · \+28/);
+  assert.doesNotMatch(joined, /60\.67/, 'stale pre-refresh score must not remain on curve');
+});
+
+test('[B06][B07] share poster distinguishes complete, partial, and unknown history completeness in zh and en without false First verified claims', async (t) => {
+  const { scorecard, prefs } = await loadShareModules(t, 'zh');
+  const singleAttempt = {
+    id: 185214,
+    challengeId: 'reduce-t-count-while-preserving-the-exact-phase-fu-8598d4b7',
+    challengeTitle: 'Fault-Tolerant Gate Reduction',
+    challengeTitleZh: '减少容错量子计算的门开销',
+    createdAt: '2026-12-28T06:00:00Z',
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 68.48, scoreMax: 100 },
+  };
+  const multiHistory = [
+    { id: 185200, label: 'R1', score: 58.48, date: '12.26' },
+    { id: 185214, label: 'R2', score: 68.48, date: '12.28' },
+  ];
+
+  // 1. Unknown completeness (default when omitted) must NOT falsely claim "首轮验证出分" / "First verified score"
+  // or absolute round indices (R1 / rounds).
+  for (const [lang, expectedSingle, forbiddenSingle, expectedMulti, forbiddenMulti] of [
+    ['zh', /已验证得分/, /首轮验证出分/, /已加载 2 轮迭代 · \+10/, /\bR1\b/],
+    ['en', /Verified score/, /First verified score/, /2 loaded · \+10/, /\b(?:R1|rounds)\b/],
+  ]) {
+    prefs.setPreference('language', lang);
+    const env = createMockCanvasEnv();
+    const out = scorecard.renderScorecardShareCanvas(
+      { attempt: singleAttempt, topScore: 74.1, scoreHistory: [{ id: 185214, score: 68.48, date: '12.28' }] },
+      { theme: 'light', dpr: 2, documentRef: env.documentRef, windowRef: env.windowRef },
+    );
+    const joined = out.canvas.ctx.texts.map((item) => item.text).join('\n');
+    assert.equal(out.model.historyComplete, false);
+    assert.equal(out.model.scoreHistoryPartial, true);
+    assert.match(joined, expectedSingle);
+    assert.doesNotMatch(joined, forbiddenSingle);
+    if (lang === 'en') assert.doesNotMatch(joined, /[\u4e00-\u9fff]/, 'English unknown-history single poster has zero CJK leaks');
+
+    const unknownMultiEnv = createMockCanvasEnv();
+    const unknownMultiOut = scorecard.renderScorecardShareCanvas(
+      { attempt: singleAttempt, topScore: 74.1, scoreHistory: multiHistory },
+      { theme: 'dark', dpr: 2, documentRef: unknownMultiEnv.documentRef, windowRef: unknownMultiEnv.windowRef },
+    );
+    const unknownMultiJoined = unknownMultiOut.canvas.ctx.texts.map((item) => item.text).join('\n');
+    assert.match(unknownMultiJoined, expectedMulti);
+    assert.doesNotMatch(unknownMultiJoined, forbiddenMulti, 'unknown multi-point history must not claim absolute R1 or total rounds');
+    if (lang === 'en') assert.doesNotMatch(unknownMultiJoined, /[\u4e00-\u9fff]/, 'English unknown-history multi poster has zero CJK leaks');
+  }
+
+  // 2. Explicit partial history (scoreHistoryPartial: true or historyComplete: false) uses accurate wording for single & multi-point.
+  for (const [lang, singleExpected, multiExpected, forbidden] of [
+    ['zh', /已加载最早得分/, /已加载 2 轮迭代 · \+10/, /首轮验证出分/],
+    ['en', /Earliest loaded score/, /2 loaded · \+10/, /First verified score/],
+  ]) {
+    prefs.setPreference('language', lang);
+    const singleEnv = createMockCanvasEnv();
+    const singleModalProps = scorecard.buildScorecardShareModalProps({
+      attempt: singleAttempt,
+      topScore: 74.1,
+      scoreHistory: [{ id: 185214, score: 68.48, date: '12.28' }],
+      scoreHistoryPartial: true,
+    });
+    const singleOut = scorecard.renderScorecardShareCanvas(
+      { attempt: singleAttempt, topScore: 74.1, scoreHistory: [{ id: 185214, score: 68.48, date: '12.28' }], scoreHistoryPartial: true },
+      { theme: 'dark', dpr: 2, documentRef: singleEnv.documentRef, windowRef: singleEnv.windowRef },
+    );
+    const singleJoined = singleOut.canvas.ctx.texts.map((item) => item.text).join('\n');
+    assert.equal(typeof singleModalProps.renderCanvas, 'function');
+    assert.match(singleJoined, singleExpected);
+    assert.doesNotMatch(singleJoined, forbidden);
+    if (lang === 'en') assert.doesNotMatch(singleJoined, /[\u4e00-\u9fff]/, 'English partial single-point poster has zero CJK leaks');
+
+    const multiEnv = createMockCanvasEnv();
+    const multiOut = scorecard.renderScorecardShareCanvas(
+      { attempt: singleAttempt, topScore: 74.1, scoreHistory: multiHistory, historyComplete: false },
+      { theme: 'dark', dpr: 2, documentRef: multiEnv.documentRef, windowRef: multiEnv.windowRef },
+    );
+    const multiJoined = multiOut.canvas.ctx.texts.map((item) => item.text).join('\n');
+    assert.match(multiJoined, multiExpected);
+    assert.doesNotMatch(multiJoined, /\bR1\b/, 'partial multi-point curve must not fabricate R1 round label');
+    assert.match(multiJoined, /12\.26/, 'partial multi-point curve preserves date tick');
+    if (lang === 'en') {
+      assert.doesNotMatch(multiJoined, /\brounds\b/, 'English partial multi-point poster avoids absolute rounds wording');
+      assert.doesNotMatch(multiJoined, /[\u4e00-\u9fff]/, 'English partial multi-point poster has zero CJK leaks');
+    }
+  }
+
+  // 3. Explicit complete history (scoreHistoryPartial: false / historyComplete: true) retains "首轮验证出分" / "First verified score" and R1..Rn.
+  for (const [lang, expectedSingle, expectedMulti] of [
+    ['zh', /首轮验证出分/, /2 轮迭代 · \+10/],
+    ['en', /First verified score/, /2 rounds · \+10/],
+  ]) {
+    prefs.setPreference('language', lang);
+    const env = createMockCanvasEnv();
+    const out = scorecard.renderScorecardShareCanvas(
+      { attempt: singleAttempt, topScore: 74.1, scoreHistory: [{ id: 185214, score: 68.48, date: '12.28' }], scoreHistoryPartial: false },
+      { theme: 'light', dpr: 2, documentRef: env.documentRef, windowRef: env.windowRef },
+    );
+    const joined = out.canvas.ctx.texts.map((item) => item.text).join('\n');
+    assert.equal(out.model.historyComplete, true);
+    assert.equal(out.model.scoreHistoryPartial, false);
+    assert.match(joined, expectedSingle);
+    if (lang === 'en') assert.doesNotMatch(joined, /[\u4e00-\u9fff]/, 'English complete poster has zero CJK leaks');
+
+    const completeMultiEnv = createMockCanvasEnv();
+    const completeMultiOut = scorecard.renderScorecardShareCanvas(
+      { attempt: singleAttempt, topScore: 74.1, scoreHistory: multiHistory, historyComplete: true },
+      { theme: 'dark', dpr: 2, documentRef: completeMultiEnv.documentRef, windowRef: completeMultiEnv.windowRef },
+    );
+    const completeMultiJoined = completeMultiOut.canvas.ctx.texts.map((item) => item.text).join('\n');
+    assert.match(completeMultiJoined, expectedMulti);
+    assert.match(completeMultiJoined, /R1 · 12\.26/);
+    if (lang === 'en') assert.doesNotMatch(completeMultiJoined, /[\u4e00-\u9fff]/, 'English complete multi poster has zero CJK leaks');
+  }
+});
+
+test('[dual-share] Round-1 per-submission share truncates future rounds, distinguishes VERIFIED vs BEST VERIFIED eyebrows, and localizes zh eyebrows while keeping en chrome', async (t) => {
+  const { scorecard, prefs } = await loadShareModules(t, 'zh');
+  const rounds = [
+    { id: 183249, challengeId: 'husihan-hsh-qi-0001-66e37f38', challengeTitle: 'Quantum Array Delivery', challengeTitleZh: '为量子运算备齐原子', createdAt: '2026-12-26T04:00:00Z', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 56.76, scoreMax: 100 } },
+    { id: 185520, challengeId: 'husihan-hsh-qi-0001-66e37f38', challengeTitle: 'Quantum Array Delivery', challengeTitleZh: '为量子运算备齐原子', createdAt: '2026-12-27T04:00:00Z', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 60.67, scoreMax: 100 } },
+    { id: 185535, challengeId: 'husihan-hsh-qi-0001-66e37f38', challengeTitle: 'Quantum Array Delivery', challengeTitleZh: '为量子运算备齐原子', createdAt: '2026-12-27T12:00:00Z', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 59.84, scoreMax: 100 } },
+    { id: 185540, challengeId: 'husihan-hsh-qi-0001-66e37f38', challengeTitle: 'Quantum Array Delivery', challengeTitleZh: '为量子运算备齐原子', createdAt: '2026-12-28T04:00:00Z', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 60.46, scoreMax: 100 } },
+  ];
+
+  // 1. Round-1 per-submission share (upToCurrent: true, isChallengeBest: false) -> single-point SOTA gauge,
+  //    zero future rounds (no 60.67 / +3.91), and honest non-best eyebrow in both zh and en.
+  const r1History = scorecard.buildScoreHistoryFromAttempts(rounds, rounds[0], { partial: false, upToCurrent: true });
+  assert.deepEqual(r1History.map((pt) => [pt.id, pt.score]), [[183249, 56.76]]);
+
+  for (const [lang, expectedScoreEyebrow, forbiddenScoreEyebrow, expectedRightEyebrow, expectedTraj] of [
+    ['zh', '本次验证得分', '历史最佳验证分', 'SOTA 差距仪表盘', '首轮验证出分'],
+    ['en', 'VERIFIED SCORE', 'BEST VERIFIED SCORE', 'SOTA FRONTIER GAUGE', 'First verified score'],
+  ]) {
+    prefs.setPreference('language', lang);
+    const env = createMockCanvasEnv();
+    const out = scorecard.renderScorecardShareCanvas(
+      {
+        attempt: rounds[0],
+        topScore: 66.43,
+        scoreHistory: r1History,
+        scoreHistoryPartial: false,
+        isChallengeBest: false,
+      },
+      { theme: 'dark', dpr: 2, documentRef: env.documentRef, windowRef: env.windowRef },
+    );
+    assert.equal(out.model.visualMode, 'gauge');
+    assert.equal(out.model.isChallengeBest, false);
+    assert.equal(out.model.improvement, null);
+    const texts = out.canvas.ctx.texts.map((item) => item.text);
+    const joined = texts.join('\n');
+    assert.ok(texts.includes('BOHRIUM PLAYGROUND'), 'keeps brand masthead in English');
+    assert.match(joined, /RECORD #183249/);
+    assert.ok(texts.includes(expectedScoreEyebrow), `${lang}: renders ${expectedScoreEyebrow}`);
+    assert.ok(!texts.includes(forbiddenScoreEyebrow), `${lang}: does not falsely render ${forbiddenScoreEyebrow}`);
+    assert.ok(texts.includes(expectedRightEyebrow), `${lang}: renders ${expectedRightEyebrow}`);
+    assert.match(joined, new RegExp(expectedTraj));
+    assert.doesNotMatch(joined, /60\.67|\+3\.9/, `${lang}: excludes future rounds and future delta`);
+    if (lang === 'en') assert.doesNotMatch(joined, /[\u4e00-\u9fff]/, 'en Round-1 poster has zero CJK leaks');
+  }
+
+  // 2. Challenge-level best share (rounds[1] = 60.67, full trajectory) -> BEST VERIFIED SCORE / 历史最佳验证分 + 4 rounds.
+  const fullHistory = scorecard.buildScoreHistoryFromAttempts(rounds, rounds[1], { partial: false, upToCurrent: false });
+  assert.deepEqual(fullHistory.map((pt) => [pt.id, pt.score]), [
+    [183249, 56.76],
+    [185520, 60.67],
+    [185535, 59.84],
+    [185540, 60.46],
+  ]);
+  for (const [lang, expectedScoreEyebrow, expectedRightEyebrow, expectedTraj] of [
+    ['zh', '历史最佳验证分', '迭代提分轨迹 · 对标公开 SOTA', '4 轮迭代 · +3.91'],
+    ['en', 'BEST VERIFIED SCORE', 'ITERATION TRAJECTORY VS SOTA HORIZON', '4 rounds · +3.91'],
+  ]) {
+    prefs.setPreference('language', lang);
+    const env = createMockCanvasEnv();
+    const out = scorecard.renderScorecardShareCanvas(
+      {
+        attempt: rounds[1],
+        topScore: 66.43,
+        scoreHistory: fullHistory,
+        scoreHistoryPartial: false,
+        isChallengeBest: true,
+      },
+      { theme: 'light', dpr: 2, documentRef: env.documentRef, windowRef: env.windowRef },
+    );
+    assert.equal(out.model.visualMode, 'climb');
+    assert.equal(out.model.isChallengeBest, true);
+    const texts = out.canvas.ctx.texts.map((item) => item.text);
+    const joined = texts.join('\n');
+    assert.ok(texts.includes(expectedScoreEyebrow), `${lang}: renders ${expectedScoreEyebrow}`);
+    assert.ok(texts.includes(expectedRightEyebrow), `${lang}: renders ${expectedRightEyebrow}`);
+    assert.ok(joined.includes(expectedTraj), `${lang}: renders ${expectedTraj}`);
+    assert.doesNotMatch(joined, /loaded|已加载/, `${lang}: complete history avoids loaded qualifier`);
+    if (lang === 'en') assert.doesNotMatch(joined, /[\u4e00-\u9fff]/, 'en challenge-best poster has zero CJK leaks');
+  }
+
+  // 3. Verify remaining eyebrow variants (provisional, no-SOTA climb, no-SOTA gauge, specimen) in zh and en.
+  const variants = [
+    [
+      'provisional-specimen',
+      { attempt: { id: 1, challengeId: 'c1', challengeTitle: 'Bench', challengeTitleZh: '基准', status: 'evaluating', scoringState: { state: 'provisional', provisionalScore: 42, scoreIsFinal: false } }, scoreHistory: [] },
+      ['暂定得分', 'PROVISIONAL SCORE'],
+      ['已验证评测快照', 'VERIFIED EVALUATION SPECIMEN'],
+    ],
+    [
+      'no-sota-climb',
+      { attempt: rounds[1], scoreHistory: fullHistory, scoreHistoryPartial: false, isChallengeBest: true },
+      ['历史最佳验证分', 'BEST VERIFIED SCORE'],
+      ['迭代提分轨迹', 'ITERATION SCORE TRAJECTORY'],
+    ],
+    [
+      'no-sota-gauge',
+      { attempt: rounds[0], scoreHistory: r1History, scoreHistoryPartial: false, isChallengeBest: false },
+      ['本次验证得分', 'VERIFIED SCORE'],
+      ['得分基准仪表盘', 'SCORE BENCHMARK GAUGE'],
+    ],
+  ];
+  for (const [name, payload, [zhScore, enScore], [zhRight, enRight]] of variants) {
+    for (const [lang, scoreLbl, rightLbl] of [['zh', zhScore, zhRight], ['en', enScore, enRight]]) {
+      prefs.setPreference('language', lang);
+      const env = createMockCanvasEnv();
+      const out = scorecard.renderScorecardShareCanvas(payload, { theme: 'dark', dpr: 2, documentRef: env.documentRef, windowRef: env.windowRef });
+      const texts = out.canvas.ctx.texts.map((item) => item.text);
+      assert.ok(texts.includes(scoreLbl), `${name} (${lang}): renders ${scoreLbl}`);
+      assert.ok(texts.includes(rightLbl), `${name} (${lang}): renders ${rightLbl}`);
+      if (lang === 'en') assert.doesNotMatch(texts.join('\n'), /[\u4e00-\u9fff]/, `${name} (en) has zero CJK leaks`);
+    }
+  }
+});
+
+test('[share-lang] resolveScorecardCompetitionName translates stored Chinese competition names in en mode and buildScorecardShareModalProps updates renderKey, summaryText, and canvas on zh->en->zh switch', async (t) => {
+  const { scorecard, prefs } = await loadShareModules(t, 'zh');
+
+  // Stored Chinese competition names (e.g. persisted on a task created in zh mode or copied from zh Starfield)
+  // must localize dynamically when switching to English, while custom unknown names stay intact.
+  const zhStoredAttempt = {
+    id: 184203,
+    challengeId: 'quantum-neutral-atom-array-joint-control-v4-15b2905b',
+    challengeTitle: 'Quantum Array Control',
+    challengeTitleZh: '为量子运算备齐原子',
+    competitionName: '未来产业专项赛',
+    createdAt: '2026-12-27T09:45:00Z',
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 60.67, scoreMax: 100 },
+  };
+  assert.equal(scorecard.resolveScorecardCompetitionName(zhStoredAttempt), '未来产业专项赛');
+  assert.equal(scorecard.resolveScorecardCompetitionName({ id: 1 }, { competitionName: '科学骑士大师赛 · 北大专区' }), '科学骑士大师赛 · 北大专区');
+
+  prefs.setPreference('language', 'en');
+  assert.equal(scorecard.resolveScorecardCompetitionName(zhStoredAttempt), 'Future Industries Challenge');
+  assert.equal(scorecard.resolveScorecardCompetitionName(zhStoredAttempt, { competitionName: '未来产业专项赛' }), 'Future Industries Challenge');
+  assert.equal(scorecard.resolveScorecardCompetitionName({ id: 1 }, { competitionName: '科学骑士大师赛 · 北大专区' }), 'Science Knights Masters · PKU Zone');
+  assert.equal(
+    scorecard.resolveScorecardCompetitionName({ id: 2 }, { competitionName: '玻尔AI产品周赛 · 未来产业专项赛' }),
+    'Bohrium AI Product Weekly Contest · Future Industries Challenge',
+  );
+  assert.equal(scorecard.resolveScorecardCompetitionName({ id: 3 }, { competitionName: 'Custom Lab Challenge' }), 'Custom Lab Challenge');
+
+  // buildScorecardShareModalProps folds active language into renderKey and keeps summaryText + getSummaryText + canvas reactive.
+  prefs.setPreference('language', 'zh');
+  const zhProps = scorecard.buildScorecardShareModalProps({
+    attempt: zhStoredAttempt,
+    topScore: 66.43,
+    competitionName: '未来产业专项赛',
+    scoreHistory: [
+      { id: 183249, score: 56.76, date: '12.26' },
+      { id: 184203, score: 60.67, date: '12.27' },
+    ],
+    scoreHistoryPartial: false,
+    isChallengeBest: true,
+    renderKey: 'base-key',
+  });
+  assert.match(zhProps.renderKey, /\|lang:zh$/);
+  assert.match(zhProps.summaryText, /【Bohrium Playground 战绩】/);
+  assert.match(zhProps.getSummaryText(), /【Bohrium Playground 战绩】/);
+
+  // Switch live preference to English -> even calling existing props' renderCanvas/getSummaryText reflects English immediately,
+  // and newly built props produce a distinct renderKey ending in |lang:en with zero CJK leaks.
+  prefs.setPreference('language', 'en');
+  assert.match(zhProps.getSummaryText(), /Bohrium Playground result/);
+  assert.doesNotMatch(zhProps.getSummaryText(), /[\u4e00-\u9fff]/);
+
+  const enProps = scorecard.buildScorecardShareModalProps({
+    attempt: zhStoredAttempt,
+    topScore: 66.43,
+    competitionName: '未来产业专项赛',
+    scoreHistory: [
+      { id: 183249, score: 56.76, date: '12.26' },
+      { id: 184203, score: 60.67, date: '12.27' },
+    ],
+    scoreHistoryPartial: false,
+    isChallengeBest: true,
+    renderKey: 'base-key',
+  });
+  assert.notEqual(enProps.renderKey, zhProps.renderKey, 'renderKey changes when switching zh -> en');
+  assert.match(enProps.renderKey, /\|lang:en$/);
+  assert.match(enProps.summaryText, /Bohrium Playground result/);
+  assert.doesNotMatch(enProps.summaryText, /[\u4e00-\u9fff]/);
+
+  const enEnv = createMockCanvasEnv();
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const prevWin = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: enEnv.documentRef });
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: enEnv.windowRef });
+  t.after(() => {
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc);
+    else delete globalThis.document;
+    if (prevWin) Object.defineProperty(globalThis, 'window', prevWin);
+    else delete globalThis.window;
+  });
+  const enCanvas = enProps.renderCanvas({ theme: 'light' });
+  const enDrawn = enCanvas.canvas.ctx.texts.map((item) => item.text).join('\n');
+  assert.match(enDrawn, /Future Industries Challenge/);
+  assert.match(enDrawn, /BEST VERIFIED SCORE/);
+  assert.match(enDrawn, /ITERATION TRAJECTORY VS SOTA HORIZON/);
+  assert.doesNotMatch(enDrawn, /[\u4e00-\u9fff]/, 'switched en canvas has zero CJK UI strings even when stored competitionName was Chinese');
 });

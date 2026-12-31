@@ -12,6 +12,22 @@ const store = createSnapshotStore(Object.fromEntries(Object.entries(options).map
 export const getPreference = (kind) => store.getSnapshot()[kind];
 const updatePreference = (kind, value) => store.set({ ...store.getSnapshot(), [kind]: value });
 
+export function syncPreferencesFromStorage() {
+  const current = store.getSnapshot();
+  const next = { ...current };
+  let changed = false;
+  for (const [kind, choices] of Object.entries(options)) {
+    let saved;
+    try { saved = globalThis.window?.localStorage?.getItem(storageKey(kind)); } catch {}
+    const resolved = choices.includes(saved) ? saved : null;
+    if (next[kind] !== resolved) {
+      next[kind] = resolved;
+      changed = true;
+    }
+  }
+  if (changed) store.set(next);
+}
+
 export function setPreference(kind, value) {
   if (value === getPreference(kind) || (value !== null && !options[kind].includes(value))) return;
   try {

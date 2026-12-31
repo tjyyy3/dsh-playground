@@ -10,9 +10,12 @@ import {
   findAll,
   homeSectionReply,
   localizedFixture,
+  railBase,
   releaseReply,
+  renderWithEffects,
   settle,
   starfieldFixture,
+  submitFixture,
   text,
   withReceipt,
 } from './harness.mjs';
@@ -369,6 +372,32 @@ test('HomePanel renders cleanly in English with zero unintended CJK leaks', asyn
     assert.ok(readinessCopy.includes(phrase), `missing HomePanel phrase: ${phrase}`);
   }
 
+  // Compact passing readiness rows render cleanly in English with zero unintended CJK leaks.
+  const compactReadinessTree = expandComponents(f, f.render(homeEl.type, {
+    ...homeEl.props,
+    sections,
+    workspace: { workspaceId: 'ws', title: 'Lab Workspace' },
+    inspection: { kind: 'absent', codex: 'registered', delegation: 'available' },
+    cliResult: { status: 'runnable', version: '0.1.48' },
+    credentialDrift: { status: 'aligned' },
+    diagnosticsResult: {
+      hostVersion: '0.2.1-rc.5',
+      hostCompatible: true,
+      hostMinimum: '>=0.2.1-rc.5',
+      cliVersion: '0.1.48',
+      cliStatus: 'runnable',
+      hasDrift: true,
+      credentialDrift: { status: 'aligned' },
+      auth: { authenticated: true },
+    },
+    authStatus: 'authenticated',
+    account: 'acct-1',
+  }, 'home-readiness-compact'));
+  const compactReadinessCopy = assertNoUnintendedCjk(compactReadinessTree, { label: 'HomePanel (compact readiness)' });
+  for (const phrase of ['0.2.1-rc.5', 'Lab Workspace', '0.1.48', 'Signed in', 'Codex detected']) {
+    assert.ok(compactReadinessCopy.includes(phrase), `missing compact readiness phrase: ${phrase}`);
+  }
+
   // My work view (initialized controller + running task + all 4 health checks passing)
   const myWorkTree = expandComponents(f, f.render(homeEl.type, {
     ...homeEl.props,
@@ -386,6 +415,89 @@ test('HomePanel renders cleanly in English with zero unintended CJK leaks', asyn
   const myWorkCopy = assertNoUnintendedCjk(myWorkTree, { label: 'HomePanel (my work)' });
   for (const phrase of ['Environment ready · 4/4', 'My work', 'Initialized', 'Dispatched tasks', 'Open controller', 'View submissions']) {
     assert.ok(myWorkCopy.includes(phrase), `missing HomePanel my-work phrase: ${phrase}`);
+  }
+
+  // My work with cli_check_unavailable and transport failure renders cleanly in English with zero CJK leaks.
+  const driftUnverifiedTree = expandComponents(f, f.render(homeEl.type, {
+    ...homeEl.props,
+    sections,
+    workspace: { workspaceId: 'ws', title: 'Lab Workspace' },
+    inspection: { kind: 'existing', codex: 'registered' },
+    cliResult: { status: 'runnable', version: '0.1.48' },
+    credentialDrift: { status: 'cli_check_unavailable' },
+    diagnosticsResult: {
+      hostVersion: '0.2.1-rc.5',
+      hostCompatible: true,
+      hostMinimum: '>=0.2.1-rc.5',
+      cliVersion: '0.1.48',
+      cliStatus: 'runnable',
+      hasDrift: true,
+      credentialDrift: { status: 'cli_check_unavailable' },
+      auth: { authenticated: true },
+    },
+    controllerId: 'ctrl-1',
+    taskRows: [{ childId: 'child-1', state: 'running' }],
+    authStatus: 'authenticated',
+    account: 'acct-1',
+  }, 'home-my-work-unverified-drift'));
+  const driftUnverifiedCopy = assertNoUnintendedCjk(driftUnverifiedTree, { label: 'HomePanel (cli_check_unavailable)' });
+  assert.ok(driftUnverifiedCopy.includes('Environment check · 3/4 (advisory)'));
+  assert.equal(driftUnverifiedCopy.includes('Environment ready · 4/4'), false);
+
+  const transportFailedTree = expandComponents(f, f.render(homeEl.type, {
+    ...homeEl.props,
+    sections,
+    workspace: { workspaceId: 'ws', title: 'Lab Workspace' },
+    inspection: { kind: 'absent', codex: 'registered' },
+    cliResult: { status: 'runnable', version: '0.1.48' },
+    credentialDrift: { status: 'aligned' },
+    diagnosticsResult: {
+      hostVersion: '0.2.1-rc.5',
+      hostCompatible: true,
+      hostMinimum: '>=0.2.1-rc.5',
+      cliVersion: '0.1.48',
+      cliStatus: 'runnable',
+      hasDrift: true,
+      credentialDrift: { status: 'aligned' },
+      auth: { authenticated: true },
+      checkFailed: true,
+      checkError: 'transport_failed',
+    },
+    authStatus: 'authenticated',
+    account: 'acct-1',
+  }, 'home-readiness-transport-failed'));
+  const transportFailedCopy = assertNoUnintendedCjk(transportFailedTree, { label: 'HomePanel (transport failure)' });
+  assert.ok(transportFailedCopy.includes('Diagnostics request failed to reach the DSH host.'));
+  assert.ok(transportFailedCopy.includes('Environment check · 4/4 (check failed)'));
+
+  // Unknown/error auth and absent drift with runnable CLI render cleanly in English with zero CJK leaks.
+  for (const [label, extraProps, expectedPhrase] of [
+    ['HomePanel (unknown auth)', { authStatus: 'unknown' }, 'Playground sign-in status is unverified.'],
+    ['HomePanel (error auth)', { authStatus: 'error' }, 'Check failed'],
+    ['HomePanel (absent drift with runnable CLI)', {
+      authStatus: 'authenticated',
+      cliResult: { status: 'runnable', version: '0.1.48' },
+      diagnosticsResult: {
+        hostVersion: '0.2.1-rc.5',
+        hostCompatible: true,
+        hostMinimum: '>=0.2.1-rc.5',
+        cliVersion: '0.1.48',
+        cliStatus: 'runnable',
+        hasDrift: true,
+        credentialDrift: null,
+        auth: { authenticated: true },
+      },
+    }, 'local CLI credential alignment has not been verified'],
+  ]) {
+    const tree = expandComponents(f, f.render(homeEl.type, {
+      ...homeEl.props,
+      sections,
+      workspace: { workspaceId: 'ws', title: 'Lab Workspace' },
+      inspection: { kind: 'absent', codex: 'registered' },
+      ...extraProps,
+    }, label));
+    const copy = assertNoUnintendedCjk(tree, { label });
+    assert.ok(copy.includes(expectedPhrase), `missing phrase "${expectedPhrase}" in ${label}`);
   }
 });
 
@@ -574,10 +686,12 @@ test('SettingsPage renders cleanly in English with only intentional language-pic
     'Settings', 'Back to workbench', 'Account and token', 'Environment health & diagnostics',
     'Playground CLI', 'API address', 'Appearance and alerts', 'Interface language',
     'Interface theme', 'Version and updates', 'DSH host compatibility',
-    'Codex / Subagents', 'Account & credential alignment', 'Copy diagnostics',
+    'Codex / Subagents (optional)', 'Account & credential alignment', 'Copy diagnostics',
   ]) {
     assert.ok(settingsCopy.includes(phrase), `missing SettingsPage phrase: ${phrase}`);
   }
+  const healthOrder = findAll(settingsTree, (node) => node.props?.className === 'pg-health-item').map((node) => node.props['data-check']);
+  assert.deepEqual(healthOrder, ['host', 'cli', 'account', 'subagent']);
 });
 
 test('Authoring shared StarterDock and StarterPreview have English labels, editable prompts and feedback without CJK leaks', async (t) => {
@@ -1127,7 +1241,9 @@ test('[G2] Scorecard next-round optimization card and historical validation disc
     },
   }), (node) => node.type?.name === 'SubmitPage');
   const scoresEl = f.find(f.render(page.type, page.props), (node) => node.type?.name === 'ScoringPane');
-  const scorecardEl = f.find(f.render(scoresEl.type, { ...scoresEl.props, history: { items: [attempt] } }), (node) => node.type?.name === 'Scorecard');
+  const paneTree = f.render(scoresEl.type, { ...scoresEl.props, direct: true, history: { items: [attempt] } });
+  assertNoUnintendedCjk(expandComponents(f, paneTree), { label: 'ScoringPane (ScoreTrail + Scheme B drawer)' });
+  const scorecardEl = f.find(paneTree, (node) => node.type?.name === 'Scorecard');
   const mounted = await f.mount(scorecardEl);
   const fullTree = expandComponents(f, mounted);
   const copy = assertNoUnintendedCjk(fullTree, { label: 'Scorecard (G2 optimization + legacy disclosure)' });
@@ -1166,4 +1282,475 @@ test('Starfield ShareCardModal renders cleanly in English with zero CJK leaks', 
   for (const phrase of ['Share result', 'Light', 'Dark', 'Copy image', 'Download PNG', 'Copy text summary', 'Redacted automatically']) {
     assert.ok(copy.includes(phrase), `missing ShareCardModal English phrase: ${phrase}`);
   }
+
+  // Verify rendered poster canvas strings for both complete and partial history in English have zero CJK leaks.
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  let drawnTexts = [];
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      documentElement: { lang: 'en-US', className: '', hasAttribute: () => false, getAttribute: () => null, style: {} },
+      body: { hasAttribute: () => false, getAttribute: () => null, appendChild() {}, removeChild() {} },
+      createElement(tag) {
+        if (tag === 'canvas') {
+          const ctx = {
+            font: '12px sans-serif', fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt',
+            textAlign: 'left', textBaseline: 'top',
+            save() {}, restore() {}, translate() {}, setTransform() {}, scale() {}, clip() {}, setLineDash() {},
+            createRadialGradient() { return { addColorStop() {} }; },
+            createLinearGradient() { return { addColorStop() {} }; },
+            beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, bezierCurveTo() {}, quadraticCurveTo() {},
+            strokeRect() {}, fillRect() {}, fill() {}, stroke() {},
+            fillText(v) { drawnTexts.push(String(v)); },
+            measureText(v) { return { width: Array.from(String(v)).length * 8 }; },
+          };
+          return {
+            width: 0, height: 0, style: {},
+            getContext: (kind) => (kind === '2d' ? ctx : null),
+            toBlob: (cb, type) => cb(new Blob(['png'], { type: type || 'image/png' })),
+            toDataURL: () => 'data:image/png;base64,AAAA',
+          };
+        }
+        throw new Error(`Unexpected tag ${tag}`);
+      },
+    },
+  });
+  t.after(() => {
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc);
+    else delete globalThis.document;
+  });
+
+  drawnTexts = [];
+  modalEl.props.renderCanvas({ theme: 'dark' });
+  const completeCanvasCopy = drawnTexts.join('\n');
+  assert.match(completeCanvasCopy, /First verified score/);
+  assert.doesNotMatch(completeCanvasCopy, CJK_LEAK_RE, 'complete English Starfield poster has zero CJK leaks');
+
+  const partialAttempt = {
+    id: 78,
+    challengeId: 'lit-partial',
+    challengeTitle: 'Spectra Partial',
+    challengeTitleZh: '光谱分页',
+    baseUrl: railBase,
+    score: 88,
+    createdAt: '2026-12-25T00:00:00Z',
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 88, scoreMax: 100 },
+  };
+  const partialFixture = await submitFixture(t, {
+    account: 'acct-i18n-partial',
+    platformBase: railBase,
+    browser: englishBrowser('en'),
+    sessions: [],
+    query: async (input) => {
+      if (input.action === 'atlas_schedules') {
+        return {
+          ok: true,
+          memberships: {
+            'bohr-product': { periods: [{ slug: '2026-12', labelZh: '2026-12期', challengeIds: ['lit-partial'] }] },
+          },
+        };
+      }
+      if (input.action === 'my_attempts') {
+        return {
+          ok: true,
+          baseUrl: railBase,
+          items: [partialAttempt],
+          attemptEvidence: [partialAttempt],
+          nextCursor: 'page-2',
+        };
+      }
+      if (input.action === 'challenge_leaderboard') return { ok: true, sota: { score: 95 } };
+      if (input.action === 'attempt') return partialAttempt;
+      return { ok: true };
+    },
+  });
+  partialFixture.find(partialFixture.renderElement(partialFixture.page), (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+  const partialView = partialFixture.component(partialFixture.renderElement(partialFixture.page), 'StarfieldView');
+  const partialMounted = renderWithEffects(partialFixture, partialView, (node) => partialFixture.expand(
+    partialFixture.renderElement(node, { workspaceTasks: [] }),
+    ['StarfieldQuickSearch', 'StarfieldInspectorRail', 'OfficialProgressChart'],
+    'i18n-partial-starfield',
+  ));
+  t.after(() => partialMounted.unmount());
+  partialMounted.update();
+  await settle();
+  partialMounted.update();
+  await settle();
+  let pTree = partialMounted.update();
+  partialFixture.find(pTree, (n) => n.props?.['data-challenge-id'] === 'lit-partial' && n.props?.className === 'pg-star-group').props.onClick();
+  pTree = partialMounted.update();
+  partialFixture.find(pTree, (n) => n.props?.['data-action'] === 'share-challenge').props.onClick();
+  pTree = partialMounted.update();
+  const partialModalEl = partialFixture.component(pTree, 'ShareCardModal');
+  assert.ok(partialModalEl);
+  drawnTexts = [];
+  partialModalEl.props.renderCanvas({ theme: 'dark' });
+  const partialCanvasCopy = drawnTexts.join('\n');
+  assert.match(partialCanvasCopy, /Earliest loaded score/);
+  assert.doesNotMatch(partialCanvasCopy, /First verified score/);
+  assert.doesNotMatch(partialCanvasCopy, CJK_LEAK_RE, 'partial English Starfield poster has zero CJK leaks');
+
+  // Also verify multi-point partial Starfield history in English avoids absolute R1 / rounds wording and has zero CJK leaks.
+  const partialMultiAttempts = [
+    {
+      id: 79,
+      challengeId: 'lit-partial-multi',
+      challengeTitle: 'Spectra Multi Partial',
+      challengeTitleZh: '光谱多轮分页',
+      baseUrl: railBase,
+      score: 78,
+      createdAt: '2026-12-23T00:00:00Z',
+      scoringState: { state: 'final', scoreIsFinal: true, displayScore: 78, scoreMax: 100 },
+    },
+    {
+      id: 80,
+      challengeId: 'lit-partial-multi',
+      challengeTitle: 'Spectra Multi Partial',
+      challengeTitleZh: '光谱多轮分页',
+      baseUrl: railBase,
+      score: 88,
+      createdAt: '2026-12-25T00:00:00Z',
+      scoringState: { state: 'final', scoreIsFinal: true, displayScore: 88, scoreMax: 100 },
+    },
+  ];
+  const partialMultiFixture = await submitFixture(t, {
+    account: 'acct-i18n-partial-multi',
+    platformBase: railBase,
+    browser: englishBrowser('en'),
+    sessions: [],
+    query: async (input) => {
+      if (input.action === 'atlas_schedules') {
+        return {
+          ok: true,
+          memberships: {
+            'bohr-product': { periods: [{ slug: '2026-12', labelZh: '2026-12期', challengeIds: ['lit-partial-multi'] }] },
+          },
+        };
+      }
+      if (input.action === 'my_attempts') {
+        return {
+          ok: true,
+          baseUrl: railBase,
+          items: partialMultiAttempts,
+          attemptEvidence: partialMultiAttempts,
+          partial: { reasons: ['history_incomplete'] },
+        };
+      }
+      if (input.action === 'challenge_leaderboard') return { ok: true, sota: { score: 95 } };
+      if (input.action === 'attempt') return partialMultiAttempts[1];
+      return { ok: true };
+    },
+  });
+  partialMultiFixture.find(partialMultiFixture.renderElement(partialMultiFixture.page), (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+  const partialMultiView = partialMultiFixture.component(partialMultiFixture.renderElement(partialMultiFixture.page), 'StarfieldView');
+  const partialMultiMounted = renderWithEffects(partialMultiFixture, partialMultiView, (node) => partialMultiFixture.expand(
+    partialMultiFixture.renderElement(node, { workspaceTasks: [] }),
+    ['StarfieldQuickSearch', 'StarfieldInspectorRail', 'OfficialProgressChart'],
+    'i18n-partial-multi-starfield',
+  ));
+  t.after(() => partialMultiMounted.unmount());
+  partialMultiMounted.update();
+  await settle();
+  partialMultiMounted.update();
+  await settle();
+  let pmTree = partialMultiMounted.update();
+  partialMultiFixture.find(pmTree, (n) => n.props?.['data-challenge-id'] === 'lit-partial-multi' && n.props?.className === 'pg-star-group').props.onClick();
+  pmTree = partialMultiMounted.update();
+  partialMultiFixture.find(pmTree, (n) => n.props?.['data-action'] === 'share-challenge').props.onClick();
+  pmTree = partialMultiMounted.update();
+  const partialMultiModalEl = partialMultiFixture.component(pmTree, 'ShareCardModal');
+  assert.ok(partialMultiModalEl);
+  drawnTexts = [];
+  partialMultiModalEl.props.renderCanvas({ theme: 'dark' });
+  const partialMultiCopy = drawnTexts.join('\n');
+  assert.match(partialMultiCopy, /2 loaded · \+10/);
+  assert.doesNotMatch(partialMultiCopy, /\b(?:R1|rounds)\b/);
+  assert.doesNotMatch(partialMultiCopy, CJK_LEAK_RE, 'partial multi-point English Starfield poster has zero CJK leaks');
+});
+
+test('[S1] ScoringPane active attention, superseded badges, tooltip, and By-Submission view render cleanly in English with zero CJK leaks', async (t) => {
+  const f = await clientFixture(t, {}, englishBrowser('en'));
+  const lib = f.registrations.get('playground.library');
+  const baseUrl = 'https://play.bohrium.com';
+  const items = [
+    {
+      id: 404,
+      challengeId: 'ch-active',
+      challengeTitle: 'Active Optics',
+      challengeTitleZh: '活跃光学',
+      baseUrl,
+      createdAt: '2026-12-20T04:00:00Z',
+      status: 'draft',
+      submissionState: 'created',
+    },
+    {
+      id: 403,
+      challengeId: 'ch-active',
+      challengeTitle: 'Active Optics',
+      challengeTitleZh: '活跃光学',
+      baseUrl,
+      createdAt: '2026-12-20T03:00:00Z',
+      status: 'failed',
+      bundleNotReceived: true,
+    },
+    {
+      id: 402,
+      challengeId: 'ch-superseded',
+      challengeTitle: 'Resolved Spectra',
+      challengeTitleZh: '已解决光谱',
+      baseUrl,
+      createdAt: '2026-12-20T02:00:00Z',
+      status: 'final',
+      scoringState: { state: 'final', scoreIsFinal: true, displayScore: 88, scoreMax: 100 },
+    },
+    {
+      id: 401,
+      challengeId: 'ch-superseded',
+      challengeTitle: 'Resolved Spectra',
+      challengeTitleZh: '已解决光谱',
+      baseUrl,
+      createdAt: '2026-12-20T01:00:00Z',
+      status: 'failed',
+      bundleNotReceived: true,
+    },
+  ];
+  const page = f.find(f.render(lib.Component, {
+    ...lib.definition.inject(),
+    section: 'submissions',
+    active: true,
+    account: 'acct-1',
+    authStatus: 'authenticated',
+    platformBase: baseUrl,
+    useSessions: (select) => select({ ids: [], byId: {}, projectionsBySession: {} }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [], archivedSessionIds: [] }),
+    useSessionAccess: () => true,
+    refreshProjections: async () => {},
+  }), (node) => node.type?.name === 'SubmitPage');
+  const scoresEl = f.find(f.render(page.type, page.props), (node) => node.type?.name === 'ScoringPane');
+
+  // By-Challenge view focusing ch-superseded so #401 superseded row and ch-active 2 need attention badge both render.
+  const byChallenge = f.render(scoresEl.type, { ...scoresEl.props, picked: items[2], history: { items } });
+  const challengeCopy = assertNoUnintendedCjk(expandComponents(f, byChallenge), { label: 'ScoringPane S1 By-Challenge (en)' });
+  for (const phrase of ['Needs attention', '2 need attention', 'Superseded', 'Bundle missing. Submit again.']) {
+    assert.ok(challengeCopy.includes(phrase), `missing S1 By-Challenge English phrase: ${phrase}`);
+  }
+  const totals = f.find(byChallenge, (n) => n.props?.className === 'pg-submit-totals');
+  const hint = findAll(totals, (n) => n.props?.['data-hint']).at(-1)?.props['data-hint'] || '';
+  assert.match(hint, /Counts active anomalous submissions/);
+  assert.doesNotMatch(hint, /even after a later submission scores/);
+
+  // Switch to By-Submission view and verify #401 superseded badge + note in English with zero CJK leaks.
+  buttonLabeled(f, byChallenge, 'By submission').props.onClick();
+  const bySubmission = f.render(scoresEl.type, { ...scoresEl.props, picked: items[3], history: { items } });
+  const subCopy = assertNoUnintendedCjk(expandComponents(f, bySubmission), { label: 'ScoringPane S1 By-Submission (en)' });
+  for (const phrase of ['Superseded', 'Bundle missing. Submit again.', 'Created. Upload unconfirmed.']) {
+    assert.ok(subCopy.includes(phrase), `missing S1 By-Submission English phrase: ${phrase}`);
+  }
+
+  // Filtered empty states in English (both generic status filter and zero-attention status filter) have zero CJK leaks.
+  const emptyFiltered = f.render(scoresEl.type, { ...scoresEl.props, status: 'evaluating', history: { items } });
+  const filteredEmptyCopy = assertNoUnintendedCjk(expandComponents(f, emptyFiltered), { label: 'ScoringPane filtered empty state (en)' });
+  for (const phrase of ['No matching submissions', 'Reset filters']) {
+    assert.ok(filteredEmptyCopy.includes(phrase), `missing filtered empty English phrase: ${phrase}`);
+  }
+
+  const resolvedOnly = [items[2], items[3]];
+  const emptyAttention = f.render(scoresEl.type, { ...scoresEl.props, status: 'attention', history: { items: resolvedOnly } });
+  const attentionEmptyCopy = assertNoUnintendedCjk(expandComponents(f, emptyAttention), { label: 'ScoringPane attention empty state (en)' });
+  for (const phrase of ['No submissions need attention', 'Reset filters']) {
+    assert.ok(attentionEmptyCopy.includes(phrase), `missing attention empty English phrase: ${phrase}`);
+  }
+});
+
+test('[dual-share] SubmitPage challenge-best and Round-1 per-submission posters render cleanly in English with zero CJK leaks', async (t) => {
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  let drawnTexts = [];
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      activeElement: null,
+      documentElement: { lang: 'en-US', className: '', hasAttribute: () => false, getAttribute: () => null, style: {} },
+      body: { hasAttribute: () => false, getAttribute: () => null, appendChild() {}, removeChild() {} },
+      addEventListener() {},
+      removeEventListener() {},
+      createElement(tag) {
+        if (tag === 'canvas') {
+          const ctx = {
+            font: '12px sans-serif', fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt',
+            textAlign: 'left', textBaseline: 'top',
+            save() {}, restore() {}, translate() {}, setTransform() {}, scale() {}, clip() {}, setLineDash() {},
+            createRadialGradient() { return { addColorStop() {} }; },
+            createLinearGradient() { return { addColorStop() {} }; },
+            beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, bezierCurveTo() {}, quadraticCurveTo() {},
+            strokeRect() {}, fillRect() {}, fill() {}, stroke() {},
+            fillText(v) { drawnTexts.push(String(v)); },
+            measureText(v) { return { width: Array.from(String(v)).length * 8 }; },
+          };
+          return {
+            width: 0, height: 0, style: {},
+            getContext: (kind) => (kind === '2d' ? ctx : null),
+            toBlob: (cb, type) => cb(new Blob(['png'], { type: type || 'image/png' })),
+            toDataURL: () => 'data:image/png;base64,AAAA',
+          };
+        }
+        throw new Error(`Unexpected tag ${tag}`);
+      },
+    },
+  });
+  t.after(() => {
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc);
+    else delete globalThis.document;
+  });
+
+  const rounds = [
+    { id: 185540, challengeId: 'quantum-array', challengeTitle: 'Quantum Array Delivery', challengeTitleZh: '为量子运算备齐原子', createdAt: '2026-12-28T04:00:00Z', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 60.46, scoreMax: 100 } },
+    { id: 185535, challengeId: 'quantum-array', challengeTitle: 'Quantum Array Delivery', challengeTitleZh: '为量子运算备齐原子', createdAt: '2026-12-27T12:00:00Z', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 59.84, scoreMax: 100 } },
+    { id: 185520, challengeId: 'quantum-array', challengeTitle: 'Quantum Array Delivery', challengeTitleZh: '为量子运算备齐原子', createdAt: '2026-12-27T04:00:00Z', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 60.67, scoreMax: 100 } },
+    { id: 183249, challengeId: 'quantum-array', challengeTitle: 'Quantum Array Delivery', challengeTitleZh: '为量子运算备齐原子', createdAt: '2026-12-26T04:00:00Z', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 56.76, scoreMax: 100 } },
+  ];
+  const f = await submitFixture(t, {
+    browser: englishBrowser('en'),
+    query: async (input) => {
+      if (input.action === 'my_attempts') return { ok: true, items: rounds, nextCursor: null };
+      if (input.action === 'challenge_leaderboard') return { ok: true, challengeId: input.challengeId, topScore: 66.43, sampleCount: 12 };
+      if (input.action === 'attempt') return rounds.find((item) => item.id === input.attemptId) || rounds[0];
+      return { ok: true };
+    },
+  });
+  const page = renderWithEffects(f, f.page);
+  t.after(() => page.unmount());
+  f.btn(page.update(), 'Submissions and scores').props.onClick();
+  page.update();
+  await settle();
+
+  const paneView = renderWithEffects(f, f.component(page.update(), 'ScoringPane'));
+  t.after(() => paneView.unmount());
+  paneView.update();
+  await settle();
+  let paneTree = paneView.update();
+
+  // 1. Challenge-level share button renders in English and produces zero-CJK complete poster.
+  const challengeShareBtn = f.find(paneTree, (n) => n.props?.['data-action'] === 'challenge-share');
+  assert.ok(challengeShareBtn);
+  assert.equal(text(challengeShareBtn).trim(), 'Share best result');
+  challengeShareBtn.props.onClick();
+  paneTree = paneView.update();
+  let modal = f.component(paneTree, 'ShareCardModal');
+  assert.ok(modal);
+  drawnTexts = [];
+  modal.props.renderCanvas({ theme: 'light' });
+  const bestCopy = drawnTexts.join('\n');
+  assert.match(bestCopy, /BEST VERIFIED SCORE/);
+  assert.match(bestCopy, /ITERATION TRAJECTORY VS SOTA HORIZON/);
+  assert.match(bestCopy, /4 rounds · \+3\.91/);
+  assert.doesNotMatch(bestCopy, /loaded/, 'complete English poster says 4 rounds rather than 4 loaded');
+  assert.doesNotMatch(bestCopy, CJK_LEAK_RE, 'English challenge-best poster has zero CJK leaks');
+  modal.props.onClose();
+  paneTree = paneView.update();
+
+  // 2. Round-1 per-submission share renders VERIFIED SCORE + SOTA FRONTIER GAUGE with zero CJK leaks.
+  const r1Btn = f.find(paneTree, (n) => n.props?.['data-action'] === 'row-share' && n.props?.['aria-label'] === 'Share submission #183249');
+  assert.ok(r1Btn);
+  r1Btn.props.onClick({ stopPropagation() {} });
+  paneTree = paneView.update();
+  modal = f.component(paneTree, 'ShareCardModal');
+  assert.ok(modal);
+  drawnTexts = [];
+  modal.props.renderCanvas({ theme: 'dark' });
+  const r1Copy = drawnTexts.join('\n');
+  assert.match(r1Copy, /\bVERIFIED SCORE\b/);
+  assert.doesNotMatch(r1Copy, /BEST VERIFIED SCORE/);
+  assert.match(r1Copy, /SOTA FRONTIER GAUGE/);
+  assert.match(r1Copy, /First verified score/);
+  assert.doesNotMatch(r1Copy, /60\.67|\+3\.9/, 'Round-1 English poster omits future rounds');
+  assert.doesNotMatch(r1Copy, CJK_LEAK_RE, 'English Round-1 poster has zero CJK leaks');
+});
+
+test('[share-lang] Starfield ShareCardModal dynamically switches zh -> en (including competition masthead, modal chrome, renderKey, and PNG canvas) with zero CJK leaks', async (t) => {
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  let drawnTexts = [];
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      activeElement: null,
+      documentElement: { lang: 'zh-CN', className: '', hasAttribute: () => false, getAttribute: () => null, style: {} },
+      body: { hasAttribute: () => false, getAttribute: () => null, appendChild() {}, removeChild() {} },
+      addEventListener() {},
+      removeEventListener() {},
+      createElement(tag) {
+        if (tag === 'canvas') {
+          const ctx = {
+            font: '12px sans-serif', fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt',
+            textAlign: 'left', textBaseline: 'top',
+            save() {}, restore() {}, translate() {}, setTransform() {}, scale() {}, clip() {}, setLineDash() {},
+            createRadialGradient() { return { addColorStop() {} }; },
+            createLinearGradient() { return { addColorStop() {} }; },
+            beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, bezierCurveTo() {}, quadraticCurveTo() {},
+            strokeRect() {}, fillRect() {}, fill() {}, stroke() {},
+            fillText(v) { drawnTexts.push(String(v)); },
+            measureText(v) { return { width: Array.from(String(v)).length * 8 }; },
+          };
+          return {
+            width: 0, height: 0, style: {},
+            getContext: (kind) => (kind === '2d' ? ctx : null),
+            toBlob: (cb, type) => cb(new Blob(['png'], { type: type || 'image/png' })),
+            toDataURL: () => 'data:image/png;base64,AAAA',
+          };
+        }
+        throw new Error(`Unexpected tag ${tag}`);
+      },
+    },
+  });
+  t.after(() => {
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc);
+    else delete globalThis.document;
+  });
+
+  const locale = fakeLocale('zh-CN');
+  const f = await starfieldFixture(t, {
+    locale,
+    browser: englishBrowser(null),
+    attempts: [
+      { id: 184203, challengeId: 'quantum-neutral-atom-array-joint-control-v4-15b2905b', challengeTitle: 'Quantum Array Delivery', challengeTitleZh: '为量子运算备齐原子', score: 60.67, createdAt: '2026-12-27T09:45:00Z', scoringState: { scoreIsFinal: true, displayScore: 60.67, scoreMax: 100 } },
+      { id: 183249, challengeId: 'quantum-neutral-atom-array-joint-control-v4-15b2905b', challengeTitle: 'Quantum Array Delivery', challengeTitleZh: '为量子运算备齐原子', score: 56.76, createdAt: '2026-12-26T09:45:00Z', scoringState: { scoreIsFinal: true, displayScore: 56.76, scoreMax: 100 } },
+    ],
+    sota: { 'quantum-neutral-atom-array-joint-control-v4-15b2905b': 66.43 },
+  });
+  f.installEffects();
+
+  // Open Starfield Share while UI is in Chinese (previously froze Chinese competitionName into shareTarget).
+  let tree = f.renderStarfield();
+  f.find(tree, (n) => n.props?.['data-challenge-id'] === 'quantum-neutral-atom-array-joint-control-v4-15b2905b' && n.props?.className === 'pg-star-group').props.onClick();
+  tree = f.renderStarfield();
+  const shareBtn = f.find(tree, (n) => n.props?.['data-action'] === 'share-challenge');
+  assert.equal(text(shareBtn), '分享战绩');
+  shareBtn.props.onClick();
+  tree = f.renderStarfield();
+
+  let modalEl = f.component(tree, 'ShareCardModal');
+  assert.ok(modalEl);
+  const zhKey = modalEl.props.renderKey;
+  drawnTexts = [];
+  modalEl.props.renderCanvas({ theme: 'dark' });
+  const zhDrawn = drawnTexts.join('\n');
+  assert.match(zhDrawn, /未来产业专项赛/);
+  assert.match(zhDrawn, /历史最佳验证分/);
+
+  // Switch to English while the Starfield Share modal is still open -> competition masthead,
+  // modal chrome, renderKey, summaryText, and drawn canvas all flip to English with zero CJK leaks.
+  locale.set('en-US');
+  tree = f.renderStarfield();
+  modalEl = f.component(tree, 'ShareCardModal');
+  assert.ok(modalEl);
+  assert.notEqual(modalEl.props.renderKey, zhKey, 'Starfield ShareCardModal renderKey updates on zh -> en switch');
+  assert.doesNotMatch(modalEl.props.summaryText, CJK_LEAK_RE);
+  const modalTree = expandComponents(f, f.render(modalEl.type, modalEl.props));
+  assertNoUnintendedCjk(modalTree, { label: 'Starfield ShareCardModal after zh->en switch' });
+  drawnTexts = [];
+  modalEl.props.renderCanvas({ theme: 'dark' });
+  const enDrawn = drawnTexts.join('\n');
+  assert.match(enDrawn, /Future Industries Challenge/);
+  assert.match(enDrawn, /BEST VERIFIED SCORE/);
+  assert.match(enDrawn, /ITERATION TRAJECTORY VS SOTA HORIZON/);
+  assert.doesNotMatch(enDrawn, CJK_LEAK_RE, 'Starfield poster after zh->en switch must have zero CJK leaks');
 });

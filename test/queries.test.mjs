@@ -11,6 +11,8 @@ import { createAuthoring } from '../lib/authoring.js';
 import { COMPETITION_IDS } from '../lib/competitions.js';
 import { registerWorkbenchQueries } from '../lib/queries.js';
 import { inspectHostEnvironment, sanitizeHostVersion } from '../lib/host/diagnostics.js';
+import { isBrowserInvocation, isVerifiedBrowserPeer } from '../lib/host/peer.js';
+import { resolveAppendPluginRecord } from '../lib/host/session.js';
 import { createWorkflow } from '../lib/workflow.js';
 import { credentialRecords, mountAccountHost } from './fixtures/account-credentials.mjs';
 
@@ -1369,6 +1371,164 @@ test('[submit-page] reads account-wide pages and scoring totals without changing
   assert.equal(query.safeParse({ ...input, challengeId: 'beta' }).success, false);
 });
 
+test('[S1] paginated all-challenge my_attempts excludes superseded anomalies on unloaded pages from scoringTotals.attention', async () => {
+  let service, query;
+  const ctx = {
+    provide: (_, value) => { service = value; },
+    typert: { register: ({ invocations }) => { query = invocations.find((item) => item.method === 'query').parameters[0].codec.create(); } },
+  };
+  const signal = new AbortController().signal;
+  const client = {
+    baseUrl: 'https://example.test/api',
+    getCurrentUser: async () => ({ authenticated: true, user: { id: 'member' } }),
+    getUserSubmissions: async () => [
+      // Page 1 (newest 2): #5 failed on beta (does NOT supersede #3), #4 scored on alpha (DOES supersede #2 on page 2!)
+      { authorId: 'member', attemptId: 5, challengeId: 'beta', time: '2026-11-27T05:00:00Z', status: 'failed', scoringState: { state: 'failed', scoreIsFinal: false } },
+      { authorId: 'member', attemptId: 4, challengeId: 'alpha', time: '2026-11-27T04:00:00Z', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 88 } },
+      // Page 2 (unloaded on first read): #3 missing on beta (active), #2 missing on alpha (superseded by #4), #1 draft on gamma (active)
+      { authorId: 'member', attemptId: 3, challengeId: 'beta', time: '2026-11-27T03:00:00Z', status: 'failed', execStatus: 'failed', execLog: '[Not evaluated - bundle missing]' },
+      { authorId: 'member', attemptId: 2, challengeId: 'alpha', time: '2026-11-27T02:00:00Z', status: 'failed', execStatus: 'failed', execLog: '[Not evaluated - bundle missing]' },
+      { authorId: 'member', attemptId: 1, challengeId: 'gamma', time: '2026-11-27T01:00:00Z', status: 'draft' },
+    ],
+  };
+  registerWorkbenchQueries(ctx, createWorkflow({ ctx, client }));
+  const first = await service.query(query.parse({ action: 'my_attempts', allChallenges: true, limit: 2 }), signal);
+  assert.deepEqual(first.items.map(({ id }) => id), [5, 4]);
+  assert.equal(first.nextCursor, '4');
+  // #2 is superseded by #4 across pages; #3 (followed only by failed #5) and #1 remain active -> attention: 2
+  assert.deepEqual(first.scoringTotals, { final: 1, attention: 2 });
+  // attentionSummary covers unloaded items (#3, #2, #1): #2 is retained in anomalies so a refresh of loaded #4 can still reconcile accurately
+  assert.deepEqual(first.attentionSummary, {
+    superseding: [],
+    anomalies: [
+      { id: 3, challengeId: 'beta', baseUrl: 'https://example.test/api', createdAt: '2026-11-27T03:00:00Z' },
+      { id: 2, challengeId: 'alpha', baseUrl: 'https://example.test/api', createdAt: '2026-11-27T02:00:00Z' },
+      { id: 1, challengeId: 'gamma', baseUrl: 'https://example.test/api', createdAt: '2026-11-27T01:00:00Z' },
+    ],
+    transientLateZero: [],
+  });
+});
+
+test('[S1] paginated my_attempts exports undated higher-ID superseding peer on unloaded tail page in attentionSummary', async () => {
+  let service, query;
+  const ctx = {
+    provide: (_, value) => { service = value; },
+    typert: { register: ({ invocations }) => { query = invocations.find((item) => item.method === 'query').parameters[0].codec.create(); } },
+  };
+  const signal = new AbortController().signal;
+  const client = {
+    baseUrl: 'https://example.test/api',
+    getCurrentUser: async () => ({ authenticated: true, user: { id: 'member' } }),
+    getUserSubmissions: async () => [
+      // Page 1 (newest dated rows): #2 missing on alpha, #3 scored on beta
+      { authorId: 'member', attemptId: 3, challengeId: 'beta', time: '2026-11-27T03:00:00Z', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 90 } },
+      { authorId: 'member', attemptId: 2, challengeId: 'alpha', time: '2026-11-27T02:00:00Z', status: 'failed', execStatus: 'failed', execLog: '[Not evaluated - bundle missing]' },
+      // Page 2 (tail because createdAt is missing): undated higher-ID #9 scored on alpha supersedes dated #2!
+      { authorId: 'member', attemptId: 9, challengeId: 'alpha', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 95 } },
+    ],
+  };
+  registerWorkbenchQueries(ctx, createWorkflow({ ctx, client }));
+  const first = await service.query(query.parse({ action: 'my_attempts', allChallenges: true, limit: 2 }), signal);
+  assert.deepEqual(first.items.map(({ id }) => id), [3, 2]);
+  assert.equal(first.nextCursor, '2');
+  assert.deepEqual(first.scoringTotals, { final: 2, attention: 0 });
+  assert.deepEqual(first.attentionSummary, {
+    superseding: [
+      { id: 9, challengeId: 'alpha', baseUrl: 'https://example.test/api' },
+    ],
+    anomalies: [],
+    transientLateZero: [],
+  });
+});
+
+test('[S1][R2] paginated my_attempts exports unloaded anomalies superseded only by loaded evaluating rows and unloaded transient late-zero peers', async (t) => {
+  const now = Date.parse('2026-12-28T10:05:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  let service, query;
+  const ctx = {
+    provide: (_, value) => { service = value; },
+    typert: { register: ({ invocations }) => { query = invocations.find((item) => item.method === 'query').parameters[0].codec.create(); } },
+  };
+  const signal = new AbortController().signal;
+  const client = {
+    baseUrl: 'https://example.test/api',
+    getCurrentUser: async () => ({ authenticated: true, user: { id: 'member' } }),
+    getUserSubmissions: async () => [
+      // Page 1 (limit 2): #12 evaluating on alpha (supersedes unloaded #10), #11 scored on gamma
+      { authorId: 'member', attemptId: 12, challengeId: 'alpha', time: '2026-12-28T10:04:00Z', status: 'evaluating', scoringState: { state: 'evaluating', scoreIsFinal: false } },
+      { authorId: 'member', attemptId: 11, challengeId: 'gamma', time: '2026-12-28T10:03:00Z', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 80 } },
+      // Page 2 (unloaded): #10 missing on alpha (superseded only by loaded #12!), #9 transient late_scored 0 on beta (5m old), #8 missing on beta (15m old)
+      { authorId: 'member', attemptId: 10, challengeId: 'alpha', time: '2026-12-28T10:01:00Z', status: 'failed', execStatus: 'failed', execLog: '[Not evaluated - bundle missing]' },
+      { authorId: 'member', attemptId: 9, challengeId: 'beta', time: '2026-12-28T10:00:00Z', status: 'late_scored', scoringState: { state: 'late_scored', scoreIsFinal: true, displayScore: 0 } },
+      { authorId: 'member', attemptId: 8, challengeId: 'beta', time: '2026-12-28T09:50:00Z', status: 'failed', execStatus: 'failed', execLog: '[Not evaluated - bundle missing]' },
+    ],
+  };
+  registerWorkbenchQueries(ctx, createWorkflow({ ctx, client }));
+  const first = await service.query(query.parse({ action: 'my_attempts', allChallenges: true, limit: 2 }), signal);
+  assert.deepEqual(first.items.map(({ id }) => id), [12, 11]);
+  assert.equal(first.nextCursor, '11');
+  // #10 is currently superseded by loaded #12 evaluating; #8 is active while #9 is transient -> attention: 1
+  assert.deepEqual(first.scoringTotals, { final: 1, attention: 1 });
+  assert.deepEqual(first.attentionSummary, {
+    superseding: [],
+    anomalies: [
+      { id: 10, challengeId: 'alpha', baseUrl: 'https://example.test/api', createdAt: '2026-12-28T10:01:00Z' },
+      { id: 8, challengeId: 'beta', baseUrl: 'https://example.test/api', createdAt: '2026-12-28T09:50:00Z' },
+    ],
+    transientLateZero: [
+      { id: 9, challengeId: 'beta', baseUrl: 'https://example.test/api', createdAt: '2026-12-28T10:00:00Z', graceExpiresAt: Date.parse('2026-12-28T10:00:00Z') + 10 * 60 * 1000 + 1 },
+    ],
+  });
+});
+
+test('[S1][R3] unloaded 2-minute transient late_scored zero under snake_case scoring_state keeps older draft active and emits grace timer descriptor', async (t) => {
+  const now = Date.parse('2026-12-28T10:02:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const expectedExpiry = Date.parse('2026-12-28T10:00:00Z') + 10 * 60 * 1000 + 1;
+
+  for (const [label, lateRow] of [
+    ['snake_case object (scoreIsFinal: true)', {
+      authorId: 'member', attemptId: 20, challengeId: 'alpha', time: '2026-12-28T10:00:00Z',
+      status: 'late_scored', scoring_state: { state: 'late_scored', scoreIsFinal: true, displayScore: 0 },
+    }],
+    ['snake_case object (scoreIsFinal: false)', {
+      authorId: 'member', attemptId: 20, challengeId: 'alpha', time: '2026-12-28T10:00:00Z',
+      status: 'late_scored', scoring_state: { state: 'late_scored', scoreIsFinal: false, displayScore: 0 },
+    }],
+    ['snake_case string', {
+      authorId: 'member', attemptId: 20, challengeId: 'alpha', time: '2026-12-28T10:00:00Z',
+      status: 'late_scored', scoring_state: 'late_scored', score: 0,
+    }],
+  ]) {
+    let service, query;
+    const ctx = {
+      provide: (_, value) => { service = value; },
+      typert: { register: ({ invocations }) => { query = invocations.find((item) => item.method === 'query').parameters[0].codec.create(); } },
+    };
+    const client = {
+      baseUrl: 'https://example.test/api',
+      getCurrentUser: async () => ({ authenticated: true, user: { id: 'member' } }),
+      getUserSubmissions: async () => [
+        // Page 1 (limit 1): newer scored submission on another challenge
+        { authorId: 'member', attemptId: 21, challengeId: 'other', time: '2026-12-28T10:01:00Z', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 92 } },
+        // Page 2 (unloaded): 2-minute transient late_scored zero under snake_case scoring_state + older draft on alpha
+        lateRow,
+        { authorId: 'member', attemptId: 19, challengeId: 'alpha', time: '2026-12-28T09:50:00Z', status: 'draft' },
+      ],
+    };
+    registerWorkbenchQueries(ctx, createWorkflow({ ctx, client }));
+    const first = await service.query(query.parse({ action: 'my_attempts', allChallenges: true, limit: 1 }), new AbortController().signal);
+    assert.deepEqual(first.items.map(({ id }) => id), [21], label);
+    assert.equal(first.nextCursor, '21', label);
+    assert.deepEqual(first.scoringTotals, { final: 1, attention: 1 }, `${label}: older draft stays active while 2-minute late_scored zero is transient`);
+    assert.deepEqual(first.attentionSummary, {
+      superseding: [],
+      anomalies: [{ id: 19, challengeId: 'alpha', baseUrl: 'https://example.test/api', createdAt: '2026-12-28T09:50:00Z' }],
+      transientLateZero: [{ id: 20, challengeId: 'alpha', baseUrl: 'https://example.test/api', createdAt: '2026-12-28T10:00:00Z', graceExpiresAt: expectedExpiry }],
+    }, label);
+  }
+});
+
 test('controller history includes verified revisions outside the recent page', async () => {
   let service, codec;
   const ctx = { provide: (_, value) => { service = value; },
@@ -2386,6 +2546,16 @@ test('[G1] inspectHostEnvironment checks boot.evaluatePluginCompatibility and sa
   });
   assert.deepEqual(runtimeGetter, { hostVersion: '0.2.2-rc.5', hostCompatible: true, hostMinimum: '>=0.2.1-rc.5' });
 
+  // DSH 0.3.0-rc.2 runtime is compatible with the >=0.2.1-rc.5 host floor.
+  const runtime030 = await inspectHostEnvironment({
+    hostModule: async () => ({
+      getDshRuntimeVersion: () => '0.3.0-rc.2',
+      evaluatePluginCompatibility: () => undefined,
+    }),
+    manifest: { engines: { dsh: '>=0.2.1-rc.5' } },
+  });
+  assert.deepEqual(runtime030, { hostVersion: '0.3.0-rc.2', hostCompatible: true, hostMinimum: '>=0.2.1-rc.5' });
+
   // Rejects arbitrary ancestor package.json versions (such as the plugin's own dsh-playground package.json).
   const pluginEntry = fileURLToPath(new URL('../index.js', import.meta.url));
   const ownPackageCtx = {
@@ -2400,4 +2570,234 @@ test('[G1] inspectHostEnvironment checks boot.evaluatePluginCompatibility and sa
     manifest: { name: 'dsh-playground', version: '0.9.0-beta.3', engines: { dsh: '>=0.2.1-rc.5' } },
   });
   assert.deepEqual(rejectedOwnPkg, { hostVersion: null, hostCompatible: null, hostMinimum: '>=0.2.1-rc.5' });
+});
+
+test('[dsh-0.3.0] browserInvocation accepts 0.2.x browserPeer and 0.3.x per-login owner Peers while rejecting non-owners, headless API peers, aborted peers, missing invocations, and forged objects', async () => {
+  // Mirror DSH 0.3.0-rc.2 @deepseek-ai/dsh-client-connection Peer & HostConnectionService.
+  class DshPeer {
+    constructor({ principal, interactions = 'answer' }) {
+      this.id = crypto.randomUUID();
+      this.principal = principal;
+      this.interactions = interactions;
+      this._abort = new AbortController();
+      this.signal = this._abort.signal;
+    }
+    dispose() {
+      this._abort.abort(new Error(`Peer ${this.id} was disposed`));
+    }
+  }
+  function createV030Connection() {
+    const browserPeer = new DshPeer({ principal: { kind: 'owner' } });
+    return {
+      browserPeer,
+      disposed: false,
+      createPeer(options) {
+        return new DshPeer(options);
+      },
+    };
+  }
+
+  // 1) DSH 0.2.x single-peer connection (no createPeer): exact browserPeer match only.
+  const v020Abort = new AbortController();
+  const v020Peer = { signal: v020Abort.signal };
+  const v020Connection = { browserPeer: v020Peer };
+  assert.equal(isBrowserInvocation({ get: () => v020Connection, invocation: { peer: v020Peer } }), true);
+  assert.equal(isBrowserInvocation({ get: () => v020Connection, invocation: { peer: { principal: { kind: 'owner' }, signal: new AbortController().signal } } }), false);
+  v020Abort.abort();
+  assert.equal(isBrowserInvocation({ get: () => v020Connection, invocation: { peer: v020Peer } }), false);
+
+  // 2) DSH 0.3.x multi-peer connection: desktop/web/remote owner Peers are distinct from browserPeer.
+  const connection = createV030Connection();
+  const desktopPeer = connection.createPeer({ principal: { kind: 'owner' } });
+  const webPeer = connection.createPeer({ principal: { kind: 'owner' } });
+  const shareViewerPeer = connection.createPeer({ principal: { kind: 'share-viewer', shareId: 'share-1', actor: { id: 'viewer-1' } } });
+  const guestPeer = connection.createPeer({ principal: { kind: 'guest' } });
+  const agentPeer = connection.createPeer({ principal: { kind: 'agent' } });
+  const headlessApiPeer = connection.createPeer({ principal: { kind: 'owner' }, interactions: 'none' });
+
+  let service;
+  const ctx = {
+    get: (name) => name === 'connection' ? connection : undefined,
+    invocation: { peer: desktopPeer },
+    provide: (_, value) => { service = value; },
+    typert: { register() {} },
+  };
+  let releaseChecks = 0;
+  let installs = 0;
+  registerWorkbenchQueries(ctx, {
+    startAccountSwitch: () => ({ ok: true, id: 'switch-1' }),
+    verifyAccount: async () => ({ authenticated: true, user: { id: 'u1' } }),
+    auth: async () => ({ authenticated: true }),
+  }, {
+    codexChats: async () => ({ kind: 'ready', chats: [] }),
+  }, async () => { releaseChecks += 1; return { status: 'ready' }; }, async () => { installs += 1; return { status: 'applied' }; }, undefined, {
+    cli: { checkVersion: async () => ({ status: 'runnable', version: '0.1.50' }) },
+    resolveHostInfo: async () => ({ hostVersion: '0.3.0-rc.2', hostCompatible: true, hostMinimum: '>=0.2.1-rc.5' }),
+    resolvePluginConfig: () => ({ editor: { edit: async () => {} }, entry: { options: { name: 'dsh-playground' } } }),
+  });
+
+  // Distinct desktop and web owner Peers pass browser-gated RPCs.
+  for (const ownerPeer of [desktopPeer, webPeer, connection.browserPeer]) {
+    ctx.invocation = { peer: ownerPeer };
+    assert.equal(isBrowserInvocation(ctx), true);
+    assert.equal((await service.query({ action: 'cli_version' })).status, 'runnable');
+    assert.equal((await service.query({ action: 'diagnostics' })).hostVersion, '0.3.0-rc.2');
+    assert.equal((await service.query({ action: 'releases', check: true })).status, 'ready');
+    assert.deepEqual(await service.setReleaseChannel({ channel: 'beta' }), { ok: true, channel: 'beta' });
+    assert.deepEqual(await service.setControllerCodexAccess({ enabled: true }), { ok: true });
+    assert.deepEqual(await service.installRelease({ version: '0.9.0' }), { status: 'applied' });
+    assert.equal((await service.startAccountSwitch()).ok, true);
+    assert.equal((await service.verifyAccount({ id: crypto.randomUUID() })).authenticated, true);
+    assert.equal((await service.codexChats({ workspaceId: 'w', sessionId: 's', action: 'detect' })).kind, 'ready');
+  }
+  assert.equal(releaseChecks, 3);
+  assert.equal(installs, 3);
+
+  // Non-owner principals, headless API peers, missing invocations, and forged plain objects must all fail closed.
+  const forgedPlainOwner = { id: crypto.randomUUID(), principal: { kind: 'owner' }, interactions: 'answer', signal: new AbortController().signal };
+  const forgedNoSignal = Object.assign(Object.create(Object.getPrototypeOf(connection.browserPeer)), {
+    id: crypto.randomUUID(), principal: { kind: 'owner' }, interactions: 'answer', signal: { aborted: false },
+  });
+  const rejectedCallers = [
+    ['missing invocation', undefined],
+    ['missing peer', {}],
+    ['null peer', { peer: null }],
+    ['LiveShare share-viewer', { peer: shareViewerPeer }],
+    ['guest principal', { peer: guestPeer }],
+    ['agent principal', { peer: agentPeer }],
+    ['headless /connect API peer (interactions=none)', { peer: headlessApiPeer }],
+    ['forged plain object owner', { peer: forgedPlainOwner }],
+    ['forged object without AbortSignal', { peer: forgedNoSignal }],
+  ];
+  for (const [label, inv] of rejectedCallers) {
+    ctx.invocation = inv;
+    assert.equal(isBrowserInvocation(ctx), false, label);
+    assert.deepEqual(await service.query({ action: 'cli_version' }), { status: 'failed' }, label);
+    assert.deepEqual(await service.query({ action: 'diagnostics' }), { ok: false, error: 'user_action_required' }, label);
+    assert.deepEqual(await service.query({ action: 'releases', check: true }), { status: 'unavailable', error: 'user_action_required' }, label);
+    assert.deepEqual(await service.installRelease({ version: '0.9.0' }), { status: 'unavailable' }, label);
+    assert.deepEqual(await service.startAccountSwitch(), { ok: false }, label);
+    assert.deepEqual(await service.codexChats({ workspaceId: 'w', sessionId: 's', action: 'detect' }), { kind: 'unavailable', code: 'user_action_required' }, label);
+  }
+
+  // Aborted owner peer must be rejected immediately.
+  desktopPeer.dispose();
+  ctx.invocation = { peer: desktopPeer };
+  assert.equal(isBrowserInvocation(ctx), false);
+  assert.deepEqual(await service.query({ action: 'diagnostics' }), { ok: false, error: 'user_action_required' });
+
+  // Disposed connection rejects all remaining owner peers too.
+  connection.disposed = true;
+  ctx.invocation = { peer: webPeer };
+  assert.equal(isBrowserInvocation(ctx), false);
+  connection.disposed = false;
+  connection.browserPeer.dispose();
+  assert.equal(isBrowserInvocation(ctx), false);
+  assert.equal(isVerifiedBrowserPeer({ get: () => { throw new Error('boom'); } }, webPeer), false);
+});
+
+test('[dsh-0.3.0] resolveAppendPluginRecord and authoring sessionApi support both dsh-session-store (0.3.x) and dsh-session (0.2.x)', async (t) => {
+  // 1) Direct resolver unit checks.
+  const storeFn = () => 'store';
+  const legacyFn = () => 'legacy';
+  assert.equal(
+    await resolveAppendPluginRecord(async (spec) => {
+      if (spec === '@deepseek-ai/dsh-session-store') return { appendPluginRecord: storeFn };
+      if (spec === '@deepseek-ai/dsh-session') return {};
+      throw new Error(`unexpected ${spec}`);
+    }),
+    storeFn,
+  );
+  assert.equal(
+    await resolveAppendPluginRecord(async (spec) => {
+      if (spec === '@deepseek-ai/dsh-session-store') throw Object.assign(new Error('not found'), { code: 'MODULE_NOT_FOUND' });
+      if (spec === '@deepseek-ai/dsh-session') return { appendPluginRecord: legacyFn };
+      throw new Error(`unexpected ${spec}`);
+    }),
+    legacyFn,
+  );
+  await assert.rejects(
+    () => resolveAppendPluginRecord(async () => ({})),
+    /appendPluginRecord is unavailable/,
+  );
+
+  // 2) End-to-end apply() Authoring chat creation against a synthetic 0.3.0-rc.2 host layout
+  //    (appendPluginRecord moved out of @deepseek-ai/dsh-session into @deepseek-ai/dsh-session-store,
+  //    and RPC arrives via a distinct connection.createPeer owner Peer).
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'playground-author-v030-'));
+  const lab = { id: 'lab', path: join(root, 'lab'), sessionIds: ['controller'] };
+  const disposers = [];
+  t.after(async () => {
+    for (const dispose of disposers.reverse()) await dispose();
+    await rm(root, { recursive: true, force: true });
+  });
+  await mkdir(lab.path, { recursive: true });
+  await mkdir(join(root, 'node_modules', '@deepseek-ai', 'dsh-session'), { recursive: true });
+  await writeFile(join(root, 'node_modules', '@deepseek-ai', 'dsh-session', 'index.js'),
+    'exports.SESSION_FORMAT_VERSION = 4;');
+  await mkdir(join(root, 'node_modules', '@deepseek-ai', 'dsh-session-store'), { recursive: true });
+  await writeFile(join(root, 'node_modules', '@deepseek-ai', 'dsh-session-store', 'index.js'),
+    'exports.appendPluginRecord = (session, type, data) => session.record({ type, data, ignorable: true });');
+
+  class HostPeer {
+    constructor(principal) {
+      this.id = crypto.randomUUID();
+      this.principal = principal;
+      this.interactions = 'answer';
+      this.signal = new AbortController().signal;
+    }
+  }
+  const connection = {
+    browserPeer: new HostPeer({ kind: 'owner' }),
+    createPeer: ({ principal }) => new HostPeer(principal),
+  };
+  const desktopPeer = connection.createPeer({ principal: { kind: 'owner' } });
+  const projections = new Map(), sessions = new Map(), records = [];
+  const registry = {
+    list: () => [lab], archivedSessionIds: [],
+    resolveByPath: async (path) => path === lab.path ? lab : null,
+  };
+  const controller = {
+    async create({ workspaceId }) {
+      const sessionId = 'author-030';
+      lab.sessionIds.push(sessionId);
+      const header = { id: sessionId, origin: 'user' };
+      const authoring = projections.get('playgroundAuthoring');
+      const state = { playgroundAuthoring: authoring.init(header, 0), playgroundController: { marker: null }, playgroundTask: { task: null } };
+      sessions.set(sessionId, { header, state, cwd: lab.path, record(event) {
+        const entry = { ...event, seq: records.length };
+        records.push(entry);
+        state.playgroundAuthoring = authoring.stateSchema.parse(authoring.apply(state.playgroundAuthoring, entry));
+      } });
+      assert.equal(workspaceId, 'lab');
+      return { sessionId };
+    },
+  };
+  let service;
+  const services = {
+    connection,
+    sessions: { get: (id) => sessions.get(id), flush: async () => true },
+    profileContext: { installAnchor: join(root, 'package.json') },
+  };
+  const ctx = {
+    get: (name) => services[name],
+    invocation: { peer: desktopPeer },
+    tools: { register() {} }, commands: { register() {} },
+    agents: { get: (id) => ({ id, session: sessions.get(id) }) },
+    sessionController: controller, workspaceRegistry: registry,
+    sessionProjections: { register: (entry) => projections.set(entry.key, entry), stateOf: (session, key) => session.state[key] },
+    systemPrompt: { context() {}, getContextOrder: () => 0 },
+    typert: { register() {} },
+    provide(name, value) { if (name === 'playgroundQueries') service = value; },
+    inject: (_deps, activate) => activate(ctx),
+    on() {},
+    effect: (register) => disposers.push(register()),
+  };
+  apply(ctx, { baseUrl: 'https://example.test/api' });
+  const draftId = crypto.randomUUID();
+  const started = await service.authoring({ action: 'start', workspaceId: 'lab', draftId }, new AbortController().signal);
+  assert.deepEqual(started, { status: 'started', sessionId: 'author-030' });
+  assert.equal(records.length, 1);
+  assert.equal(records[0].type, 'plugin:dsh-playground/authoring');
+  assert.equal(records[0].data.draftId, draftId);
 });

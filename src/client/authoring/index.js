@@ -145,7 +145,16 @@ function AuthoringSwitcher({ chats, activeId, busy, onSelect, onCreate }) {
 
 export function AuthoringPanel(props) {
   usePluginLanguage();
-  const { workspaceId, memory, authoring, pickAuthorDirectory, accountVerified, uploadAccount, accountIdentityMissing } = props;
+  const { workspaceId, memory, authoring, pickAuthorDirectory, accountVerified, uploadAccount, accountIdentityMissing, authStatus } = props;
+  const lastVerifiedAccountRef = React.useRef(null);
+  if (accountVerified && uploadAccount) {
+    lastVerifiedAccountRef.current = uploadAccount;
+  } else if (authStatus === 'unauthenticated' || accountIdentityMissing
+    || (authStatus !== 'checking' && authStatus !== 'unavailable' && !uploadAccount)) {
+    lastVerifiedAccountRef.current = null;
+  }
+  const transientAuth = authStatus === 'checking' || authStatus === 'unavailable';
+  const effectiveUploadAccount = uploadAccount ?? (transientAuth ? lastVerifiedAccountRef.current : undefined);
   const scope = useRequestScope([workspaceId]);
   const panel = React.useRef(null);
   const railId = React.useId();
@@ -319,8 +328,9 @@ export function AuthoringPanel(props) {
       const directory = await pickAuthorDirectory();
       if (!operation.isCurrent() || !directory || directory === draft?.directory) return;
       scope.abort('draft');
-      // Keep an existing chat with the directory it was fixing.
-      const target = !draft || draft.hasFixRequest ? newDraft() : draft;
+      // Keep an existing chat with its initial directory selection; switching away
+      // from a bound directory starts a fresh draft so prior uploads cannot repopulate.
+      const target = !draft || draft.hasFixRequest || draft.hasUpload || draft.directory ? newDraft() : draft;
       target.directory = directory;
       target.hasPreview = false;
       target.preflight = null;
@@ -527,9 +537,13 @@ export function AuthoringPanel(props) {
               : msg('运行预检后显示题目信息。', 'Run preflight to see task details.'))),
         h(Preview, { result, prepare, enabled: canPrepare }),
         h(UploadPanel, {
-          key: JSON.stringify([draft?.id, draft?.directory, result?.snapshotAt, accountVerified, uploadAccount]),
-          authoring, workspaceId, draft, ready: Boolean(result?.archive), archiveSha256: result?.archive?.sha256,
-          uploadAvailable: result?.uploadAvailable === true, accountVerified, accountIdentityMissing, warnings: report?.summary.warnings,
+          key: JSON.stringify([draft?.id, draft?.directory, effectiveUploadAccount ?? null]),
+          authoring, workspaceId, draft, ready: Boolean(result?.archive), snapshotAt: result?.snapshotAt,
+          archiveSha256: result?.archive?.sha256,
+          uploadAvailable: result?.uploadAvailable === true, accountVerified, uploadAccount: effectiveUploadAccount,
+          accountIdentityMissing, authStatus,
+          warnings: report?.summary.warnings,
+          onHasHistory: () => { if (draft) draft.hasUpload = true; },
           expirePreview: () => {
             if (draft) draft.hasPreview = false;
             setResult(null);

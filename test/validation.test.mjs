@@ -774,3 +774,35 @@ test('fresh review rebases a refused planning request after a score or updatedAt
   f.state.score = 9;
   assert.deepEqual(await f.query('confirm', { id }), { kind: 'blocked', code: 'attempt_result_changed' });
 });
+
+test('[dsh-0.3.0] validation accepts per-login owner Peer from connection.createPeer and rejects non-owners, headless peers, aborted peers, and forged objects', async (t) => {
+  class DshPeer {
+    constructor({ principal, interactions = 'answer' }) {
+      this.principal = principal;
+      this.interactions = interactions;
+      this._abort = new AbortController();
+      this.signal = this._abort.signal;
+    }
+    dispose() { this._abort.abort(); }
+  }
+  const f = await fixture(t);
+  const browserPeer = new DshPeer({ principal: { kind: 'owner' } });
+  f.services.connection = {
+    browserPeer,
+    createPeer: (options) => new DshPeer(options),
+  };
+  const desktopPeer = f.services.connection.createPeer({ principal: { kind: 'owner' } });
+  assert.equal((await f.query('list', {}, { peer: desktopPeer })).kind, 'ready');
+  assert.equal((await f.query('preview', { attemptId }, { peer: desktopPeer })).kind, 'preview');
+
+  for (const badPeer of [
+    f.services.connection.createPeer({ principal: { kind: 'share-viewer', shareId: 's1' } }),
+    f.services.connection.createPeer({ principal: { kind: 'owner' }, interactions: 'none' }),
+    { principal: { kind: 'owner' }, interactions: 'answer', signal: new AbortController().signal },
+  ]) {
+    assert.deepEqual(await f.query('list', {}, { peer: badPeer }), { kind: 'blocked', code: 'peer_unverified' });
+  }
+
+  desktopPeer.dispose();
+  assert.deepEqual(await f.query('list', {}, { peer: desktopPeer }), { kind: 'blocked', code: 'peer_unverified' });
+});
